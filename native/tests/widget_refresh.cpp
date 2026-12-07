@@ -31,6 +31,7 @@ TEST(WidgetRefreshTest, MinuteRefreshPolicy)
         {WidgetKind::Weather, false, "Weather does not need minute refresh"},
         {WidgetKind::Bluetooth, false, "Bluetooth does not need minute refresh"},
         {WidgetKind::Network, false, "Network does not need minute refresh"},
+        {WidgetKind::Peripherals, false, "Peripherals does not need minute refresh"},
     };
     for (const Case& c : cases)
         EXPECT_EQ(WidgetNeedsMinuteRefresh(c.kind), c.expected) << c.name;

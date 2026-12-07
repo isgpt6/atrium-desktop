@@ -17,6 +17,7 @@
 #include "resource.h"
 #include "settings_server.h"
 #include "shell/app_catalog.h"
+#include "shell/bluetooth_batteries.h"
 #include "shell/desktop_agent_client.h"
 #include "shell/feishu_source.h"
 #include "shell/jump_list.h"
@@ -569,6 +570,20 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     TaskModel::SetWindowSteps([](HWND w, std::function<void()> step) { return g_app.genie && g_app.genie->Minimize(w, std::move(step)); },
                               [](HWND w, std::function<void()> step) { return g_app.genie && g_app.genie->Restore(w, std::move(step)); });
     g_app.status = std::make_unique<SystemStatusReader>(g_app.host, WM_STATUS, WM_VOLUME);
+    g_app.batteries = std::make_unique<BluetoothBatteries>(g_app.host, WM_PERIPHERAL_BATTERIES);
+    g_app.control->onPeripheralRefresh = [] {
+        if (g_app.batteries)
+            g_app.batteries->RefreshNow();
+    };
+    g_app.control->onActiveChanged = [](bool open) {
+        if (open && g_app.batteries)
+            g_app.batteries->RefreshNow();
+    };
+    g_app.widgets->onPeripheralRefresh = [] {
+        if (g_app.batteries)
+            g_app.batteries->RefreshNow();
+    };
+    g_app.batteries->SetActive(true);
     g_app.usb = std::make_unique<UsbVolumeMonitor>([host = g_app.host] { PostMessageW(host, WM_USB, 0, 0); });
     BindNoteAndWidgetCallbacks();
     g_app.preview = std::make_unique<WindowPreview>(instance);

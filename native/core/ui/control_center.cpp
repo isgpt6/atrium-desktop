@@ -16,6 +16,7 @@ namespace atrium {
 namespace {
 
 using control::kGap;
+using control::kPeriphH;
 using control::kRowH;
 using control::kTopH;
 using control::kW;
@@ -111,7 +112,9 @@ ControlCenter::~ControlCenter()
         CloseHandle(stopEvent_);
 }
 
-float ControlCenter::MainHeight() const { return kTopH + kGap + ModulesHeight() + kSliderH + kGap + kSliderH; }
+float ControlCenter::PeriphOffset() const { return peripherals_.empty() ? 0.f : kPeriphH + kGap; }
+
+float ControlCenter::MainHeight() const { return PeriphOffset() + kTopH + kGap + ModulesHeight() + kSliderH + kGap + kSliderH; }
 
 float ControlCenter::PageHeight(Page page) const
 {
@@ -135,7 +138,8 @@ float ControlCenter::PageHeight(Page page) const
 
 float ControlCenter::MaxHeight() const
 {
-    return std::max({MainHeight(), kHeader + float(kListRows + 2) * kRowH + kFooter + 6,
+    const float mainWithPeripherals = kPeriphH + kGap + kTopH + kGap + ModulesHeight() + kSliderH + kGap + kSliderH;
+    return std::max({mainWithPeripherals, kHeader + float(kListRows + 2) * kRowH + kFooter + 6,
                      kHeader + float(kListRows) * kRowH + kSection + float(kListRows) * kAppRowH + kFooter + 6,
                      kHeader + float(kListRows) * kRowH + kSection + kModeH + kFooter + 6});
 }
@@ -146,12 +150,15 @@ std::vector<ShapeDip> ControlCenter::MainShapes() const
 {
     const float modR = std::min(radius_, 22.f), colW = (kW - kGap) / 2;
     std::vector<ShapeDip> s;
-    s.push_back({D2D1::RectF(0, 0, colW, kTopH), modR});
-    s.push_back({D2D1::RectF(colW + kGap, 0, kW, (kTopH - kGap) / 2), modR});
-    s.push_back({D2D1::RectF(colW + kGap, (kTopH - kGap) / 2 + kGap, kW, kTopH), modR});
+    if (!peripherals_.empty())
+        s.push_back({D2D1::RectF(0, 0, kW, kPeriphH), modR});
+    const float topY = PeriphOffset();
+    s.push_back({D2D1::RectF(0, topY, colW, topY + kTopH), modR});
+    s.push_back({D2D1::RectF(colW + kGap, topY, kW, topY + (kTopH - kGap) / 2), modR});
+    s.push_back({D2D1::RectF(colW + kGap, topY + (kTopH - kGap) / 2 + kGap, kW, topY + kTopH), modR});
     for (const D2D1_RECT_F& r : ModuleRects())
         s.push_back({r, modR});
-    float y = kTopH + kGap + ModulesHeight();
+    float y = topY + kTopH + kGap + ModulesHeight();
     s.push_back({D2D1::RectF(0, y, kW, y + kSliderH), modR});
     y += kSliderH + kGap;
     s.push_back({D2D1::RectF(0, y, kW, y + kSliderH), modR});
@@ -189,6 +196,8 @@ void ControlCenter::Open(RECT anchor, RECT bar, Panel panel)
     StopTimers();
     if (onChanged)
         onChanged();
+    if (onActiveChanged)
+        onActiveChanged(true);
     Place();
     ReadRadios(true);
     ReadModules();
@@ -220,6 +229,8 @@ void ControlCenter::Close()
     finder_.Stop();
     surface_.Hide();
     lastClosed_ = GetTickCount64();
+    if (onActiveChanged)
+        onActiveChanged(false);
 }
 
 void ControlCenter::SetStatus(const SystemStatus& status)
@@ -520,8 +531,34 @@ void ControlCenter::Activate(const std::wstring& id)
     } else if (id == L"battery") {
         Close();
         OpenUri(status_.battery ? L"ms-settings:batterysaver" : L"ms-settings:powersleep");
+    } else if (id == L"peripherals") {
+        if (onPeripheralRefresh)
+            onPeripheralRefresh();
     }
     Log(L"control: %s", id.starts_with(L"net:") ? L"connect" : id.starts_with(L"bt:") ? L"device" : id.starts_with(L"disp:") ? L"project" : id.c_str());
+}
+
+void ControlCenter::SetPeripherals(std::vector<BluetoothBattery> devices)
+{
+    const bool same = devices.size() == peripherals_.size() &&
+                      std::equal(devices.begin(), devices.end(), peripherals_.begin(), [](const BluetoothBattery& a, const BluetoothBattery& b) {
+                          return a.name == b.name && a.kind == b.kind && a.percent == b.percent && a.charging == b.charging && a.asleep == b.asleep;
+                      });
+    if (same)
+        return;
+    const bool countChanged = devices.empty() != peripherals_.empty();
+    peripherals_ = std::move(devices);
+    if (!surface_.Visible())
+        return;
+    if (countChanged && page_ == Page::Main) {
+        const float target = MainHeight();
+        if (std::abs(target - toH_) > 0.5f) {
+            fromH_ = shownH_;
+            toH_ = target;
+            heightMs_ = ClockMs();
+        }
+    }
+    surface_.Invalidate();
 }
 
 void ControlCenter::SetStage(bool on, bool onRight)

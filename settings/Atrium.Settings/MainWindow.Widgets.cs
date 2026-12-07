@@ -39,6 +39,8 @@ public sealed partial class MainWindow
         new("system", "medium", Loc.T("System monitor"), Loc.T("Three rings"), "System"),
         new("bluetooth", "small", Loc.T("Bluetooth devices"), Loc.T("Four device batteries"), "System"),
         new("bluetooth", "medium", Loc.T("Bluetooth devices"), Loc.T("Name and battery"), "System"),
+        new("peripherals", "small", Loc.T("Peripherals"), Loc.T("Device rings with name and level"), "System"),
+        new("peripherals", "medium", Loc.T("Peripherals"), Loc.T("Four device rings across the glass"), "System"),
         new("network", "small", Loc.T("Network"), Loc.T("Down and up rates, with the last minute"), "System"),
         new("network", "medium", Loc.T("Network"), Loc.T("Rates, the last minute and this session's traffic"), "System"),
     ];

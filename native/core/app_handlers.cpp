@@ -12,6 +12,7 @@
 #include "notice_actions.h"
 #include "posted.h"
 #include "settings_server.h"
+#include "shell/bluetooth_batteries.h"
 #include "shell/displays.h"
 #include "shell/feishu_source.h"
 #include "shell/games.h"
@@ -245,7 +246,7 @@ void HandleStatusMessage(LPARAM l)
 
 LRESULT HandleAddWidgetMessage(WPARAM w, LPARAM l)
 {
-    const bool valid = w <= WPARAM(WidgetKind::Network) && l >= 0 && l <= LPARAM(WidgetSize::Large);
+    const bool valid = w <= WPARAM(WidgetKind::Peripherals) && l >= 0 && l <= LPARAM(WidgetSize::Large);
     return valid && g_app.widgetsOn && g_app.widgets->Add(WidgetKind(w), WidgetSize(l)) ? 1 : 0;
 }
 
@@ -600,6 +601,16 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_ATRIUM_AGENT_DROP_FILES: HandleAgentDropFilesMessage(l); return true;
     case WM_LISTENER_ACCESS: ApplyShellSettings(g_app.displaySettings); return true;
     case WM_GAME_WATCH: SyncGamePause(); return true;
+    case WM_PERIPHERAL_BATTERIES:
+        if (g_app.batteries) {
+            const std::vector<BluetoothBattery> devices = g_app.batteries->Latest();
+            const bool ready = g_app.batteries->Read();
+            if (g_app.control)
+                g_app.control->SetPeripherals(devices);
+            if (g_app.widgets)
+                g_app.widgets->SetPeripherals(devices, ready);
+        }
+        return true;
     default: return false;
     }
 }
@@ -613,6 +624,8 @@ bool HandleSystemAndLifecycleMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT
         result = TRUE;
         return true;
     case WM_DEVICECHANGE:
+        if (w == 0x0007 && g_app.batteries) // DBT_DEVNODES_CHANGED
+            g_app.batteries->RefreshNow();
         if (HandleDeviceBroadcast(w, l)) {
             result = TRUE;
             return true;

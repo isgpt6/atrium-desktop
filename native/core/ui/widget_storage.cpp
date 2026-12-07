@@ -33,8 +33,8 @@ struct KindName {
 
 const KindName kKinds[] = {{WidgetKind::Clock, L"clock"},         {WidgetKind::Calendar, L"calendar"}, {WidgetKind::Battery, L"battery"},
                            {WidgetKind::Digital, L"digital"},     {WidgetKind::System, L"system"},     {WidgetKind::Notes, L"notes"},
-                           {WidgetKind::Reminders, L"reminders"}, {WidgetKind::Photos, L"photos"},     {WidgetKind::Weather, L"weather"},
-                           {WidgetKind::Bluetooth, L"bluetooth"}, {WidgetKind::Network, L"network"}};
+                           {WidgetKind::Reminders, L"reminders"}, {WidgetKind::Photos, L"photos"},       {WidgetKind::Weather, L"weather"},
+                           {WidgetKind::Bluetooth, L"bluetooth"}, {WidgetKind::Network, L"network"},     {WidgetKind::Peripherals, L"peripherals"}};
 
 } // namespace
 

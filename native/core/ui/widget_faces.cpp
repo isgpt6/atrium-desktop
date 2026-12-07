@@ -479,18 +479,81 @@ void PaintSystem(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p,
     }
 }
 
-// Bluetooth devices' batteries (macOS's Batteries widget): small, four rings, each the device's
-// symbol over its level; medium, four rows of symbol, name, bar and level. Red at 20 % or less.
-const wchar_t* BluetoothGlyph(BluetoothKind k)
+// Bluetooth & peripheral devices' batteries (macOS / iPadOS Batteries widget).
+const wchar_t* BluetoothGlyph(BluetoothKind k) { return PeripheralGlyph(k); }
+
+void PaintPeripheralRing(Canvas& c, const Pal& p, float cx, float cy, float rad, float stroke, float glyphSize, const BluetoothBattery& d)
 {
-    switch (k) {
-    case BluetoothKind::Headset: return L"\uE7F6";
-    case BluetoothKind::Gamepad: return L"\uE7FC";
-    case BluetoothKind::Keyboard: return L"\uE765";
-    case BluetoothKind::Mouse: return L"\uE962";
-    case BluetoothKind::Pen: return L"\uEDC6";
-    case BluetoothKind::Phone: return L"\uE8EA";
-    default: return L"\uE702";
+    const int pct = std::clamp(d.percent, 0, 100);
+    const D2D1_COLOR_F levelCol = pct <= 20 && !d.charging ? p.red : p.green;
+    const D2D1_COLOR_F arcCol = d.asleep ? Alpha(levelCol, 0.72f) : levelCol;
+    const D2D1_COLOR_F glyphCol = d.asleep ? Alpha(p.text, 0.72f) : p.text;
+    c.Arc(cx, cy, rad, -90, 270, p.track, stroke);
+    if (pct > 0)
+        c.Arc(cx, cy, rad, -90, -90 + 360.f * float(pct) / 100.f, arcCol, stroke);
+    c.Glyph(PeripheralGlyph(d.kind), D2D1::RectF(cx - rad, cy - rad, cx + rad, cy + rad), glyphSize, glyphCol);
+}
+
+void PaintCenteredPercent(Canvas& c, const Pal& p, float cx, float top, float bottom, float fontSize, int pct, bool charging, D2D1_COLOR_F boltCol)
+{
+    const std::wstring pctStr = std::to_wstring(pct) + L"%";
+    const float tw = c.TextWidth(pctStr, fontSize, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    const float boltW = charging ? fontSize * 0.85f : 0.f;
+    const float px = cx - (tw + boltW) / 2.f;
+    if (charging)
+        c.Glyph(L"\uE945", D2D1::RectF(px - 1, top, px + boltW, bottom), fontSize * 0.78f, boltCol);
+    c.Text(pctStr, D2D1::RectF(px + boltW, top, px + boltW + tw + 4, bottom), fontSize, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+}
+
+void PaintPeripherals(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p, float fw, float fh)
+{
+    const auto& devices = w.bluetooth;
+    const size_t n = std::min<size_t>(devices.size(), 4);
+    if (w.bluetoothRead && n == 0) {
+        c.Glyph(L"\uE962", D2D1::RectF(0, fh / 2 - 38, fw, fh / 2 - 2), 26, p.sub);
+        c.Text(Tr(L"No peripherals connected"), D2D1::RectF(kPad, fh / 2 + 4, fw - kPad, fh / 2 + 24), 12.5f, p.sub, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
+        return;
+    }
+    if (size == WidgetSize::Small) {
+        const float cw = (fw - 2 * kPad) / 2, ch = (fh - 2 * kPad) / 2, rad = 17.f;
+        for (size_t i = 0; i < 4; ++i) {
+            const size_t col = i % 2, row = i / 2;
+            const float x0 = kPad + cw * float(col), y0 = kPad + ch * float(row);
+            const float cx = x0 + cw * 0.5f, cy = y0 + 20.f;
+            if (i >= n) {
+                c.Arc(cx, cy, rad, -90, 270, p.track, 4.5f);
+                continue;
+            }
+            const BluetoothBattery& d = devices[i];
+            const int pct = std::clamp(d.percent, 0, 100);
+            const D2D1_COLOR_F levelCol = pct <= 20 && !d.charging ? p.red : p.green;
+            PaintPeripheralRing(c, p, cx, cy, rad, 4.5f, 13.5f, d);
+            c.Text(ShortPeripheralName(d.name), D2D1::RectF(x0 + 1, y0 + 39, x0 + cw - 1, y0 + 52), 10.f, p.sub, DWRITE_FONT_WEIGHT_NORMAL, 1);
+            PaintCenteredPercent(c, p, cx, y0 + 51, y0 + 67, 11.5f, pct, d.charging, levelCol);
+        }
+        return;
+    }
+    constexpr float kMedPad = 16.f;
+    c.Text(Tr(L"Peripherals"), D2D1::RectF(kMedPad + 1, kMedPad - 2, fw - kMedPad - 80, kMedPad + 16), 12.5f, p.sub, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    if (n > 0) {
+        c.Text(TrFormat(L"%d connected", static_cast<int>(devices.size())), D2D1::RectF(fw / 2, kMedPad - 1, fw - kMedPad - 1, kMedPad + 16), 11.f, p.sub,
+               DWRITE_FONT_WEIGHT_NORMAL, 2);
+    }
+    const float colW = (fw - 2 * kMedPad) / 4.f;
+    const float rad = 25.f, cy = 68.f;
+    for (size_t i = 0; i < 4; ++i) {
+        const float cx = kMedPad + colW * (float(i) + 0.5f);
+        if (i >= n) {
+            c.Arc(cx, cy, rad, -90, 270, p.track, 6.f);
+            continue;
+        }
+        const BluetoothBattery& d = devices[i];
+        const int pct = std::clamp(d.percent, 0, 100);
+        const D2D1_COLOR_F levelCol = pct <= 20 && !d.charging ? p.red : p.green;
+        PaintPeripheralRing(c, p, cx, cy, rad, 6.f, 19.f, d);
+        PaintCenteredPercent(c, p, cx, 100.f, 121.f, 15.5f, pct, d.charging, levelCol);
+        c.Text(ShortPeripheralName(d.name), D2D1::RectF(cx - colW / 2 + 2, 122.f, cx + colW / 2 - 2, 140.f), 11.5f, p.sub,
+               DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
     }
 }
 
@@ -844,6 +907,7 @@ bool WidgetSupports(WidgetKind kind, WidgetSize size)
     switch (kind) {
     case WidgetKind::Battery: return size == WidgetSize::Small;
     case WidgetKind::Bluetooth:
+    case WidgetKind::Peripherals:
     case WidgetKind::Network:
     case WidgetKind::Clock:
     case WidgetKind::Digital:
@@ -870,6 +934,7 @@ void PaintWidget(Canvas& c, WidgetKind kind, WidgetSize size, WidgetMaterial mat
     case WidgetKind::Weather: PaintWeatherFace(c, size, world, p, fw, fh); break;
     case WidgetKind::Bluetooth: PaintBluetooth(c, size, world, p, fw, fh); break;
     case WidgetKind::Network: PaintNetworkFace(c, size, world, p, fw, fh); break;
+    case WidgetKind::Peripherals: PaintPeripherals(c, size, world, p, fw, fh); break;
     }
 }
 

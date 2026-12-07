@@ -1,6 +1,7 @@
 #include "shell/bluetooth_batteries.h"
 
 #include "log.h"
+#include "shell/hid_batteries.h"
 
 #include <cfgmgr32.h>
 #include <initguid.h> // the DEVPKEY_ constants defined here
@@ -9,7 +10,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cwctype>
 #include <map>
+#include <string_view>
 
 namespace atrium {
 
@@ -74,9 +77,7 @@ BluetoothKind KindOf(const Container& c)
     return BluetoothKind::Other;
 }
 
-} // namespace
-
-std::vector<BluetoothBattery> ReadBluetoothBatteries()
+std::vector<BluetoothBattery> ReadSetupApiBluetoothOnly()
 {
     // Every device present, grouped by the physical thing it belongs to (its container): the
     // Bluetooth device itself gives the name and whether it is connected, any of its parts the
@@ -101,7 +102,7 @@ std::vector<BluetoothBattery> ReadBluetoothBatteries()
         if (bluetooth) {
             BYTE level = 0;
             if (Property(set, d, kBatteryLevel, level) && level <= 100)
-                c.percent = std::max(c.percent, int(level));
+                c.percent = std::max(c.percent, static_cast<int>(level));
         }
         if (instance.starts_with(L"BTHENUM\\DEV_") || instance.starts_with(L"BTHLE\\DEV_")) {
             c.device = true;
@@ -131,6 +132,14 @@ std::vector<BluetoothBattery> ReadBluetoothBatteries()
     return out;
 }
 
+} // namespace
+
+std::vector<BluetoothBattery> ReadBluetoothBatteries()
+{
+    std::map<std::wstring, BluetoothBattery> unusedCache;
+    return MergePeripheralBatteries(ReadSetupApiBluetoothOnly(), ReadHidBatteries(), ReadOptionalBatteryHubJson(), unusedCache);
+}
+
 BluetoothBatteries::BluetoothBatteries(HWND notify, UINT message) : notify_(notify), message_(message)
 {
     thread_ = std::thread([this] { Run(); });
@@ -158,6 +167,16 @@ void BluetoothBatteries::SetActive(bool on)
     wake_.notify_all();
 }
 
+void BluetoothBatteries::RefreshNow()
+{
+    {
+        std::lock_guard g(lock_);
+        forceRefresh_ = true;
+        active_ = true;
+    }
+    wake_.notify_all();
+}
+
 std::vector<BluetoothBattery> BluetoothBatteries::Latest()
 {
     std::lock_guard g(lock_);
@@ -170,22 +189,40 @@ bool BluetoothBatteries::Read()
     return read_;
 }
 
+std::wstring ShortPeripheralName(const std::wstring& fullName)
+{
+    std::wstring s = CleanHidProductName(fullName, fullName);
+    for (std::wstring_view pfx : {L"MCHOSE ", L"Logitech ", L"Razer ", L"Keychron ", L"ATK ", L"VGN "}) {
+        if (s.size() > pfx.size() && _wcsnicmp(s.c_str(), pfx.data(), pfx.size()) == 0) {
+            s = s.substr(pfx.size());
+            break;
+        }
+    }
+    while (!s.empty() && std::iswspace(s.front()))
+        s.erase(s.begin());
+    return s;
+}
+
 void BluetoothBatteries::Run()
 {
     for (;;) {
         {
             std::unique_lock g(lock_);
-            wake_.wait(g, [&] { return quit_ || active_; }); // nothing to read while no such widget shows
+            wake_.wait(g, [this] { return quit_ || active_ || forceRefresh_; });
             if (quit_)
                 return;
+            forceRefresh_ = false;
         }
-        std::vector<BluetoothBattery> now = ReadBluetoothBatteries();
+        const std::vector<BluetoothBattery> bt = ReadSetupApiBluetoothOnly();
+        const std::vector<HidBatteryReading> hid = ReadHidBatteries();
+        const std::vector<HidBatteryReading> extra = ReadOptionalBatteryHubJson();
         bool changed;
         {
             std::lock_guard g(lock_);
+            std::vector<BluetoothBattery> now = MergePeripheralBatteries(bt, hid, extra, sleepCache_);
             changed = !read_ || now.size() != latest_.size() ||
                       !std::equal(now.begin(), now.end(), latest_.begin(), [](const BluetoothBattery& a, const BluetoothBattery& b) {
-                          return a.name == b.name && a.kind == b.kind && a.percent == b.percent;
+                          return a.name == b.name && a.kind == b.kind && a.percent == b.percent && a.charging == b.charging && a.asleep == b.asleep;
                       });
             latest_ = std::move(now);
             read_ = true;
@@ -193,7 +230,7 @@ void BluetoothBatteries::Run()
         if (changed)
             PostMessageW(notify_, message_, 0, 0);
         std::unique_lock g(lock_);
-        wake_.wait_for(g, kEvery, [&] { return quit_ || !active_; });
+        wake_.wait_for(g, kEvery, [this] { return quit_ || forceRefresh_ || !active_; });
         if (quit_)
             return;
     }

@@ -258,6 +258,44 @@ internal static partial class WidgetFaces
                     }
                     break;
                 }
+            case "peripherals":
+                {
+                    (string Glyph, string Name, int Pct)[] d =
+                    [
+                        ("\uE962", "G3 V2", 44), ("\uE765", "G87 V2", 16),
+                        ("\uE7F6", Loc.T("Headphones"), 82), ("\uE7FC", Loc.T("Gamepad"), 64),
+                    ];
+                    Color Col(int v) => v <= 20 ? p.Red : p.Green;
+                    if (size == "small")
+                    {
+                        double cw = (w - 2 * Pad) / 2, ch = (h - 2 * Pad) / 2, r = 17;
+                        for (int i = 0; i < 4; i++)
+                        {
+                            double x0 = Pad + cw * (i % 2), y0 = Pad + ch * (i / 2);
+                            double cx = x0 + cw * 0.5, cy = y0 + 20;
+                            Arc(c, cx, cy, r, -90, 360, p.Track, 4.5, false);
+                            Arc(c, cx, cy, r, -90, 360 * d[i].Pct / 100.0, Col(d[i].Pct), 4.5, true);
+                            Glyph(c, d[i].Glyph, cx - r, cy - r, cx + r, cy + r, 13.5, p.Text);
+                            Text(c, d[i].Name, x0 + 1, y0 + 39, x0 + cw - 1, y0 + 52, 10, p.Sub, 0, 1, p);
+                            Text(c, $"{d[i].Pct}%", x0 + 1, y0 + 51, x0 + cw - 1, y0 + 67, 11.5, p.Text, 2, 1, p);
+                        }
+                        break;
+                    }
+                    const double medPad = 16;
+                    Text(c, Loc.T("Peripherals"), medPad + 1, medPad - 2, w - medPad - 80, medPad + 16, 12.5, p.Sub, 2, 0, p);
+                    Text(c, "4 · " + Loc.T("Connected"), w / 2, medPad - 1, w - medPad - 1, medPad + 16, 11, p.Sub, 0, 2, p);
+                    double colW = (w - 2 * medPad) / 4, rad = 25, ringY = 68;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        double cx = medPad + colW * (i + 0.5);
+                        Arc(c, cx, ringY, rad, -90, 360, p.Track, 6, false);
+                        Arc(c, cx, ringY, rad, -90, 360 * d[i].Pct / 100.0, Col(d[i].Pct), 6, true);
+                        Glyph(c, d[i].Glyph, cx - rad, ringY - rad, cx + rad, ringY + rad, 19, p.Text);
+                        Text(c, $"{d[i].Pct}%", cx - colW / 2, 100, cx + colW / 2, 121, 15.5, p.Text, 2, 1, p);
+                        Text(c, d[i].Name, cx - colW / 2 + 2, 122, cx + colW / 2 - 2, 140, 11.5, p.Sub, 2, 1, p);
+                    }
+                    break;
+                }
             case "network":
                 {
                     // PaintNetwork, with example data: the gallery reads no counters itself.

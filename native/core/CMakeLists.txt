@@ -148,6 +148,7 @@ add_library(atrium_core_lib STATIC
     ui/window_snapshot.cpp
     shell/weather.cpp
     shell/bluetooth_batteries.cpp
+    shell/hid_batteries.cpp
     shell/network_monitor.cpp
     shell/logon_task.cpp
     ui/window_peek.cpp
@@ -181,7 +182,7 @@ if(ATRIUM_DEVELOPMENT)
 endif()
 target_link_libraries(atrium_core_lib PUBLIC
     windowsapp d3d11 dxgi dxguid dcomp d2d1 dwrite shcore user32 gdi32 shell32 ole32
-    dwmapi version propsys shlwapi xmllite oleaut32 uuid imm32 powrprof wlanapi windowscodecs winhttp setupapi taskschd
+    dwmapi version propsys shlwapi xmllite oleaut32 uuid imm32 powrprof wlanapi windowscodecs winhttp setupapi hid taskschd
     iphlpapi advapi32 comctl32 icu wbemuuid secur32 winsqlite3 bcrypt)
 
 add_executable(atrium_core WIN32 main.cpp app_launch.cpp app_runtime.cpp app_bars.cpp app_handlers.cpp core.rc core.manifest)

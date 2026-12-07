@@ -32,5 +32,6 @@ constexpr UINT WM_ATRIUM_PICK_APPS = WM_APP + 26;
 enum class PickPurpose { MenuBar, Stage };
 constexpr UINT WM_LISTENER_ACCESS = WM_APP + 27; // wParam 1: NotificationListener access is Allowed
 constexpr UINT WM_GAME_WATCH = WM_APP + 28;      // watched game process exited while paused/suppressed
+constexpr UINT WM_PERIPHERAL_BATTERIES = WM_APP + 29; // shared Bluetooth + 2.4 GHz HID batteries updated
 
 } // namespace atrium

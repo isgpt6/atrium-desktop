@@ -26,6 +26,7 @@
 namespace atrium {
 
 class Bar;
+class BluetoothBatteries;
 class CalendarPanel;
 class ControlCenter;
 class DesktopAgentClient;
@@ -89,6 +90,7 @@ struct AppState {
     ULONGLONG shellWaitAt = 0;
     ULONGLONG switchedBarAt = 0; // switching displays must not suppress the first popup click
     std::unique_ptr<SystemStatusReader> status;
+    std::unique_ptr<BluetoothBatteries> batteries;
     std::unique_ptr<SettingsServer> server;
     std::unique_ptr<LifecycleServer> lifecycle;
     std::function<bool()> onRestartStandard;

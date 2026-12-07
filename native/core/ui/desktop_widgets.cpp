@@ -47,7 +47,6 @@ DesktopWidgets::DesktopWidgets(HINSTANCE instance)
       zSentinel_(CreateLayerHelper(instance, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Atrium Z Sentinel")),
       topmostFloor_(CreateLayerHelper(instance, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"Atrium Topmost Floor")),
       weather_(std::make_unique<WeatherSource>(host_, WM_WIDGET_WEATHER)),
-      bluetooth_(std::make_unique<BluetoothBatteries>(host_, WM_WIDGET_BLUETOOTH)),
       network_(std::make_unique<NetworkMonitor>())
 {
     g_widgets = this;
@@ -185,7 +184,6 @@ void DesktopWidgets::SetEnabled(bool on)
         restackPosted_ = false;
         restackFollowupStage_ = 0;
         weather_->SetActive(false);
-        bluetooth_->SetActive(false);
         network_->SetActive(false);
         KillTimer(host_, kCaretTimer);
         if (KillTimer(host_, kSaveTimer))
@@ -227,6 +225,14 @@ void DesktopWidgets::SetStatus(const SystemStatus& status)
     world_.status = status;
     if (batteryChanged)
         InvalidateKind(WidgetKind::Battery);
+}
+
+void DesktopWidgets::SetPeripherals(std::vector<BluetoothBattery> devices, bool read)
+{
+    world_.bluetooth = std::move(devices);
+    world_.bluetoothRead = read;
+    InvalidateKind(WidgetKind::Bluetooth);
+    InvalidateKind(WidgetKind::Peripherals);
 }
 
 void DesktopWidgets::SetOnRight(bool onRight)
@@ -636,11 +642,6 @@ LRESULT CALLBACK DesktopWidgets::HostProc(HWND h, UINT m, WPARAM w, LPARAM l)
         self->InvalidateKind(WidgetKind::Clock);
         self->InvalidateKind(WidgetKind::Digital);
         return 0;
-    case WM_WIDGET_BLUETOOTH:
-        self->world_.bluetooth = self->bluetooth_->Latest();
-        self->world_.bluetoothRead = self->bluetooth_->Read();
-        self->InvalidateKind(WidgetKind::Bluetooth);
-        return 0;
     case WM_TIMECHANGE:
         self->world_.city = self->ResolveWidgetCity();
         self->lastMinute_ = -1;
@@ -668,8 +669,6 @@ void DesktopWidgets::Tick()
                                       (location_.manual && location_.timezone.empty() && (w->kind == WidgetKind::Clock || w->kind == WidgetKind::Digital)));
     });
     weather_->SetActive(needWeather);
-    // The Bluetooth batteries are read while a Bluetooth widget is.
-    bluetooth_->SetActive(std::ranges::any_of(widgets_, [](const auto& w) { return !w->overflowHidden && w->kind == WidgetKind::Bluetooth; }));
     // The link's rates and the minute of them behind them, once a second while a network widget is up.
     const bool watching = std::ranges::any_of(widgets_, [](const auto& w) { return !w->overflowHidden && w->kind == WidgetKind::Network; });
     network_->SetActive(watching);

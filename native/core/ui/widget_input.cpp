@@ -313,6 +313,10 @@ void DesktopWidgets::Activate(Widget& w)
         break;
     case WidgetKind::Battery: open = world_.status.battery ? L"ms-settings:batterysaver" : L"ms-settings:powersleep"; break;
     case WidgetKind::Bluetooth: open = L"ms-settings:bluetooth"; break; // Bluetooth & devices: each device with its battery
+    case WidgetKind::Peripherals:
+        if (onPeripheralRefresh)
+            onPeripheralRefresh();
+        break;
     case WidgetKind::Network: open = L"ms-settings:network-status"; break; // 网络和 Internet: the adapters, their speeds and their usage
     case WidgetKind::Photos:
         if (w.content.photo.empty()) {

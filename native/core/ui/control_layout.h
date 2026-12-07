@@ -5,6 +5,7 @@
 namespace atrium::control {
 
 constexpr float kW = 340, kGap = 10, kTopH = 150, kPad = 14;
+constexpr float kPeriphH = 84; // the top peripheral batteries bar when wireless devices are connected
 constexpr float kModuleH = 58; // a module's tile (Stage Manager, the system's switches)
 constexpr float kRowH = 44;
 

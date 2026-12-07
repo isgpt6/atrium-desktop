@@ -44,6 +44,7 @@ add_executable(atrium_unit_tests
     network_monitor.cpp
     panel_capture_crop.cpp
     parsers.cpp
+    peripheral_batteries.cpp
     persistence_recovery.cpp
     power_card_hit.cpp
     quick_toggles.cpp

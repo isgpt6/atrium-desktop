@@ -107,10 +107,11 @@ float ControlCenter::ModulesHeight() const
 std::vector<D2D1_RECT_F> ControlCenter::ModuleRects() const
 {
     const float colW = (kW - kGap) / 2;
+    const float baseTop = PeriphOffset() + kTopH + kGap;
     std::vector<D2D1_RECT_F> rects;
     for (size_t i = 0; i < modules_.size(); ++i) {
         const size_t row = i / 2;
-        const float top = kTopH + kGap + float(row) * (kModuleH + kGap);
+        const float top = baseTop + float(row) * (kModuleH + kGap);
         const bool alone = i + 1 == modules_.size() && i % 2 == 0;
         const float left = i % 2 ? colW + kGap : 0;
         rects.push_back(D2D1::RectF(left, top, alone ? kW : left + colW, top + kModuleH));

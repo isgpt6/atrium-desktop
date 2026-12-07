@@ -47,6 +47,7 @@ public:
 
     void SetEnabled(bool on);
     void SetStatus(const SystemStatus& status);
+    void SetPeripherals(std::vector<BluetoothBattery> devices, bool read);
     void SetOnRight(bool onRight);
     void SetBarEdge(BarEdge edge);
     // Stage Manager's strip on that side (-1 left, +1 right, 0 none): the grid leaves it room (#255).
@@ -65,6 +66,7 @@ public:
     std::function<void()> onCalendar;    // a calendar widget was clicked
     std::function<void()> onAddWidgets;  // "添加小组件…": the settings app's widget gallery
     std::function<void()> onStatusRequest;
+    std::function<void()> onPeripheralRefresh;
     GlassMenu* menu = nullptr;           // a widget's menu (main's)
 
 private:
@@ -176,7 +178,6 @@ private:
     WidgetLocationConfig location_;
     WidgetMaterial material_ = WidgetMaterial::Glass;
     std::unique_ptr<WeatherSource> weather_;
-    std::unique_ptr<BluetoothBatteries> bluetooth_;
     std::unique_ptr<NetworkMonitor> network_;
     ChineseCalendar lunar_;
     int lastMinute_ = -1;
