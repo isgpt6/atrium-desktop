@@ -1,0 +1,113 @@
+# Atrium Desktop — Fork 协作与深度优化说明（AI / 开发者必读）
+
+本文件用于向后续接手的 AI 编程助手或开发者说明 **`isgpt6/atrium-desktop`** 相比上游 **`wynter-yaxley/atrium-desktop`** 的全部定制改造、性能架构优化、CI/CD 快速构建规则以及上游同步升级的标准流程，避免在后续合并上游更新或重构时误删优化或破坏构建流水线。
+
+---
+
+## 1. 仓库定位与目标运行环境
+
+- **上游仓库**：`https://github.com/wynter-yaxley/atrium-desktop`
+- **当前 Fork**：`https://github.com/isgpt6/atrium-desktop`（独立承载定制优化与自动更新发布）
+- **目标硬件与系统画像**：
+  - **OS**：Windows 11 24H2（64 位）
+  - **CPU**：13th Gen Intel Core i5-13500H（12 核 16 线程，支持 AVX2）
+  - **内存**：16 GB DDR5-5600（2 × 8 GB）
+  - **GPU**：NVIDIA GeForce RTX 4050 Laptop GPU + 核显混合/独显直连扫描输出
+  - **本地部署路径**：`D:\桌面美化\Atrium`（个人数据位于 `%LOCALAPPDATA%\Atrium`）
+  - **本地未安装 MSVC / CMake / Win11 SDK / .NET 10 SDK**：所有正式编译、测试与打包 **一律通过 GitHub Actions 完成**；本地拉取 Releases 时如需加速可通过系统代理（如 `127.0.0.1:10808`）。
+
+---
+
+## 2. 本 Fork 已落地的核心定制与深度优化（同步上游时务必保留）
+
+### 2.1 深度性能优化清单
+
+1. **任务窗口识别后台化与 PID 缓存**
+   - **改动文件**：`native/core/shell/task_model.h`、`native/core/shell/task_model.cpp`、`native/core/shell/task_model_windows.cpp`、`native/core/shell/task_model_icons.cpp`
+   - **设计要点**：
+     - UI 线程的 `Rescan()` 不再同步阻塞执行重型 Shell 查询，而是先调用轻量级 `SeedTaskWinInfoFast(...)`，配合单次扫描内的 `ProcessIdentitySeed` PID 缓存快速分组。
+     - 耗时的 `ComputeTaskWinInfo(...)`（Shell PropertyStore、UWP 子窗口枚举、启动器链回溯）通过 `TaskIconWorker::RequestIdentity` / `RunIdentityJob` / `TakeIdentities` 移交后台工作线程，完成后再安全合并回 `TaskModel::Impl::OnReady()`。
+
+2. **合成器时钟同步与空转降频**
+   - **改动文件**：`native/core/bar_render.cpp`
+   - **设计要点**：
+     - `WaitNextRenderTick` 在 `paced || readback` 时优先调用 `DCompositionWaitForCompositorClock` 与 DWM 刷新节奏对齐；无合成器时钟时的回退等待放宽至 `6 / 10 / 12 ms`，消除 3 ms 轮询导致的无效 CPU 唤醒。
+     - 缓存 `cachedContentKey`（`keyGen` / `keyText` / `keyDark` / `keyDarkIcons`），避免每帧重复构造内容键字符串。
+
+3. **零堆分配可见性比对与时钟格式缓存**
+   - **改动文件**：`native/core/bar.cpp`
+   - **设计要点**：
+     - `Bar::SetItems` 用零分配 `sameVisible(...)` 直接比较 `TaskItem` 关键字段，替代原先逐项拼接 `std::wstring` 签名。
+     - `Bar::ClockStrings` 增加线程安全的 `ClockCache`（含 `Matches(...)` 辅助方法），按分钟/秒与 5 秒区域变化窗口缓存 `GetTimeFormatEx` / `GetDateFormatEx` 结果。
+
+4. **系统状态后台 COM 代理复用与热路径优化**
+   - **改动文件**：`native/core/shell/system_status.cpp`、`native/core/app_runtime.cpp`、`native/core/shell/tray_model.cpp`
+   - **设计要点**：
+     - `SystemStatusReader::Run()` 持有 `StatusComCache`，跨 3 秒轮询周期复用 `IMMDeviceEnumerator` 与 `INetworkListManager`（包含 `RPC_E_DISCONNECTED` / `RPC_S_SERVER_UNAVAILABLE` 断连自恢复）。
+     - 拆分 `ReadNlmConnections` 与 `ReadGlobalNlmNetwork`（保持认知复杂度 `<= 40`），仅在缺失或状态提升时通过 `netName()` 按需调用 COM `GetNetwork()`。
+     - `RecordGames()` 增加 `lookedPids` 去重；`RunningPrograms()` 将 `std::map<DWORD, std::wstring>` 改为 `std::unordered_map`（预留 256 桶）。
+
+5. **针对当前 CPU 的编译优化**
+   - **改动文件**：`native/CMakeLists.txt`
+   - **设计要点**：非 ASan 的 `Release` C++ 构建追加 `/arch:AVX2;/Gw;/GF;/Oi`，配合既有 `/GL` 与 `/OPT:REF;/OPT:ICF` 优化指令吞吐与二进制体积。
+
+---
+
+### 2.2 自更新源切换与版本一致性约束
+
+以下位置均已指向 `isgpt6/atrium-desktop`，**不可恢复成上游仓库地址**，否则用户开启 `autoUpdate: true` 后会拉回原版覆盖优化：
+- `native/core/shell/update_checker.cpp`（`kLatest`）
+- `settings/Atrium.Settings/ReleaseInfo.cs`（`FetchLatestAsync`）
+- `settings/Atrium.Settings/MainWindow.Updates.cs`（`ReleaseNotesLink`）
+
+发版工作流 `.github/workflows/release.yml` 强制校验以下 **5 个文件 / 8 处版本号** 与标签 `vX.Y.Z` 完全一致：
+1. `native/CMakeLists.txt`（`project(atrium_native VERSION X.Y.Z ...)`）
+2. `settings/Atrium.Settings/Atrium.Settings.csproj`（`<Version>X.Y.Z</Version>`）
+3. `native/core/core.manifest`（`version="X.Y.Z.0"`）
+4. `settings/Atrium.Settings/app.manifest`（`version="X.Y.Z.0"`）
+5. `native/core/core.rc`（`FILEVERSION`、`PRODUCTVERSION`、`FileVersion`、`ProductVersion`）
+
+此外，`.github/workflows/release.yml` 已移除 `--draft`，打标签通过测试后直接发布公开 Release，确保 `releases/latest` 接口可被客户端自动检测。
+
+---
+
+## 3. Fork 专属 CI/CD 规则与 Lint 规范（修改代码前必读）
+
+### 3.1 CI 提速与并发规则（`.github/workflows/build.yml` & `release.yml`）
+- **标签并发取消**：`build.yml` 中 `cancel-in-progress` 对所有 `push`（含 tag 重推）均为 `true`，重推同标签时自动取消作废运行，避免阻塞队列。
+- **发版增量静态分析**：`release.yml` 传入 `force_full: false`，`build.yml` 对 `tag` 触发会自动用 `git describe --tags --abbrev=0 'HEAD^'` 回溯上一版本标签作为 `lint.ps1 -Base`，仅对实际变动及受影响单元跑 `clang-tidy`（若改动 `.clang-tidy`、`.clang-format`、`native/CMakeLists.txt` 等全局配置，`tools/lint.ps1` 仍会自动升级为全仓检查）。同时 **全部 488+ 原生测试、Debug、ASan、Settings 检查、打包及真机冒烟验证 100% 保留不删减**。
+- **Fork 缺历史标签兼容**：Fork 创建时通常只复制 `main` 分支而无上游旧标签，`tools/tests/update.tests.ps1` Case 5a 已支持在缺少 `v2.7.0` tag 时回退读取历史提交 `63ea4ed6783823293f1169ecf6e638935b8255e5`。
+
+### 3.2 `tools/lint.ps1` 与 `.clang-tidy` 铁律
+- **编码与换行**：
+  - `.cpp` / `.h` / `.hlsl` / `.cs` / `.xaml` / `.md` / `.yml` / `.json`：**UTF-8 无 BOM + LF (`\n`)**
+  - `.ps1` / `.sln`：**UTF-8（`Update.ps1` 与 `Uninstall.ps1` 强制带 BOM）+ CRLF (`\r\n`)**
+  - 禁止 Tab 缩进、禁止双空行（代码文件）、代码行上限 **160 列**。
+- **C++ `.clang-tidy` / `.clang-format`**：
+  - 函数认知复杂度严格 `<= 40`，语句数 `<= 180`（`tools/lint-baseline.json` 为 `{}`）。
+  - 注意 `clang-analyzer-cplusplus.Move` 与 `AlignAfterOpenBracket: Align` 格式规则（超长多行条件或结构聚合初始化建议拆分为短行或短方法）。
+
+---
+
+## 4. 后续同步上游新版本时的标准 AI 操作流
+
+当用户要求“同步上游 `wynter-yaxley/atrium-desktop` 新版，保留优化并升级”时，请按以下流程执行：
+
+1. **合并而非丢弃覆盖**：
+   - 将上游最新 `main` 合并或变基到本 Fork 的 `main`（**严禁**执行丢弃提交的同步操作）。
+   - 若上游在 `task_model*`、`bar_render.cpp`、`bar.cpp`、`system_status.cpp` 等处有冲突，逐文件合并保留本 Fork 的优化机制（若上游已吸收某项优化，以更清晰高效者为准）。
+2. **核查 Fork 不变量**：
+   - 确认 3 处自更新 URL 仍为 `isgpt6/atrium-desktop`。
+   - 确认 `.github/workflows/release.yml` 保持 `force_full: false`、公开发布（无 `--draft`），`.github/workflows/build.yml` 保持 tag 增量与并发取消逻辑，`tools/tests/update.tests.ps1` 保持历史 commit 回退。
+   - 统一更新 5 处版本号（高于当前版本，如上游 `3.3.0` -> `3.3.0` 或 `3.3.1`）。
+3. **验证与发布**：
+   - 推送 `main` 与对应 `vX.Y.Z` 标签触发 `release` 工作流，确认全绿发布到 Releases。
+   - 使用本地代理下载发布 zip 与 `SHA256SUMS.txt` 校验并部署至 `D:\桌面美化\Atrium`（或提醒用户通过软件内 `autoUpdate` 升级），最后运行 `D:\桌面美化\Monitor-Atrium.ps1` 进行实机健康验证。
+
+---
+
+## 5. 本机运维工具约定
+
+- `D:\桌面美化\Apply-HostOptimization.ps1`：宿主机 GPU 首选项锁定脚本（`UserGpuPreferences` `GpuPreference=1;`）。
+- `D:\桌面美化\Monitor-Atrium.ps1`：按需运行的综合性能、资源、GPU、管道延迟与日志审计脚本（UTF-8 with BOM + CRLF，零常驻开销）。
+- 本机日常默认配置策略：开启 `pauseDuringGames: true`、`autoUpdate: true`、`notifyWeChat` / `notifyQQ` / `notifyListener`，关闭非必要办公通知，桌面小组件数量保持极简。
