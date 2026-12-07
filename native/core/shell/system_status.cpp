@@ -208,15 +208,18 @@ void ReadNlmConnections(INetworkListManager* nlm, std::vector<NlmAdapter>& byAda
         if (FAILED(conn->get_IsConnected(&ok)) || !ok || FAILED(conn->GetAdapterId(&gid)) || FAILED(conn->GetConnectivity(&nc)))
             continue;
         bool inet = (nc & (NLM_CONNECTIVITY_IPV4_INTERNET | NLM_CONNECTIVITY_IPV6_INTERNET)) != 0;
-        winrt::com_ptr<INetwork> net;
-        std::wstring n = SUCCEEDED(conn->GetNetwork(net.put())) ? NetName(net.get()) : L"";
+        auto netName = [&] {
+            winrt::com_ptr<INetwork> net;
+            return SUCCEEDED(conn->GetNetwork(net.put())) ? NetName(net.get()) : std::wstring{};
+        };
         if (auto it = std::ranges::find_if(byAdapter, [&](const NlmAdapter& e) { return IsEqualGUID(e.guid, gid); }); it == byAdapter.end())
-            byAdapter.push_back({gid, std::move(n), inet});
+            byAdapter.push_back({gid, netName(), inet});
         else if (inet && !it->internet) {
             it->internet = true;
-            it->name = n.empty() ? it->name : std::move(n);
-        } else if (it->name.empty() && !n.empty())
-            it->name = std::move(n);
+            if (std::wstring n = netName(); !n.empty())
+                it->name = std::move(n);
+        } else if (it->name.empty())
+            it->name = netName();
     }
 }
 
