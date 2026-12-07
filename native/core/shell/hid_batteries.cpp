@@ -630,7 +630,7 @@ std::optional<std::pair<int, bool>> DecodeMchoseFeatureReply(const uint8_t* data
         return std::nullopt;
     const uint8_t flags = static_cast<uint8_t>(data[10] ^ 0xFF);
     const uint8_t charge = static_cast<uint8_t>(data[12] ^ 0xFF);
-    const bool charging = charge != 0 || (flags == 0 && level <= 100);
+    const bool charging = charge != 0 || flags == 0;
     return std::make_pair(level, charging);
 }
 
@@ -645,8 +645,8 @@ std::vector<HidBatteryReading> ParseBatteryHubJson(const std::wstring& utf16Json
             if (item.ValueType() != json::JsonValueType::Object)
                 continue;
             const json::JsonObject obj = item.GetObject();
-            const std::wstring key = std::wstring(obj.GetNamedString(L"key", L""));
-            const std::wstring name = std::wstring(obj.GetNamedString(L"name", L""));
+            const std::wstring key(obj.GetNamedString(L"key", L""));
+            const std::wstring name(obj.GetNamedString(L"name", L""));
             if (key.empty() || name.empty())
                 continue;
             const bool connected = obj.GetNamedBoolean(L"connected", true);
@@ -793,8 +793,8 @@ std::vector<BluetoothBattery> MergePeripheralBatteries(const std::vector<Bluetoo
 
     std::vector<BluetoothBattery> out;
     out.reserve(byKey.size());
-    for (auto& [k, v] : byKey)
-        out.push_back(std::move(v));
+    for (auto& kv : byKey)
+        out.push_back(std::move(kv.second));
     std::ranges::sort(out, [](const BluetoothBattery& a, const BluetoothBattery& b) {
         const int ra = KindSortRank(a.kind), rb = KindSortRank(b.kind);
         if (ra != rb)
