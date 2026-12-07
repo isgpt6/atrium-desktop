@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: build-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   changes:
@@ -157,6 +157,13 @@ jobs:
                   git merge-base --is-ancestor $before HEAD *> $null
                   if ($LASTEXITCODE -eq 0) { $baseArgs = @{ Base = $before } }
                 }
+              }
+            } elseif ($env:GH_EVENT -eq 'push' -and $env:GH_REF_TYPE -eq 'tag') {
+              $prevTag = @(git describe --tags --abbrev=0 'HEAD^' 2>$null)
+              if ($LASTEXITCODE -eq 0 -and $prevTag.Count -gt 0 -and $prevTag[0]) {
+                $base = $prevTag[0].Trim()
+                git rev-parse --verify --quiet "$base^{commit}" *> $null
+                if ($LASTEXITCODE -eq 0) { $baseArgs = @{ Base = $base } }
               }
             }
           }
