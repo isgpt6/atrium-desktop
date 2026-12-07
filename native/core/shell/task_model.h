@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -180,7 +181,20 @@ struct TaskPin {
     bool webApp = false;
 };
 
+struct ProcessIdentitySeed {
+    std::wstring exePath;
+    std::wstring packagedAumid;
+    ULONGLONG created = 0;
+};
+
+struct TaskIdentityResult {
+    HWND hwnd = nullptr;
+    DWORD pid = 0;
+    TaskWinInfo info;
+};
+
 std::wstring TaskHwndKey(HWND h);
+TaskWinInfo SeedTaskWinInfoFast(HWND h, DWORD pid, const wchar_t* cls, std::unordered_map<DWORD, ProcessIdentitySeed>& pidCache);
 TaskWinInfo ComputeTaskWinInfo(HWND h, DWORD pid, const wchar_t* cls);
 bool IsTaskAppWindow(HWND h, DWORD& pid, wchar_t* cls, int clsCap, std::wstring& title);
 bool ReadTaskLink(const std::wstring& path, std::wstring& target, std::wstring& aumid, std::wstring* args = nullptr);
@@ -210,9 +224,11 @@ public:
 
     IconImage GetOrRequest(const std::wstring& key, int sizePx, const TaskIconSource& source);
     void RequestName(const std::wstring& key, const TaskIconSource& source);
+    void RequestIdentity(HWND hwnd, DWORD pid, const wchar_t* cls);
     void SyncLiveKeys(const std::unordered_set<std::wstring>& liveKeys);
     void RetryFailedIcons();
     void TakeReady(std::vector<std::wstring>& doneIcons, std::vector<std::pair<std::wstring, std::wstring>>& doneNames);
+    void TakeIdentities(std::vector<TaskIdentityResult>& doneIdentities);
 
 private:
     class Impl;

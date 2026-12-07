@@ -21,6 +21,7 @@
 #include <array>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace atrium::detail {
@@ -162,6 +163,42 @@ std::wstring TaskHwndKey(HWND h)
     wchar_t buf[40];
     swprintf_s(buf, L"hwnd:%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
     return buf;
+}
+
+TaskWinInfo SeedTaskWinInfoFast(HWND h, DWORD pid, const wchar_t* cls, std::unordered_map<DWORD, ProcessIdentitySeed>& pidCache)
+{
+    TaskWinInfo wi;
+    wi.pid = pid;
+    if (wcscmp(cls, L"ApplicationFrameWindow") == 0) {
+        wi.key = TaskHwndKey(h);
+        return wi;
+    }
+    auto [it, inserted] = pidCache.try_emplace(pid);
+    if (inserted) {
+        winrt::handle proc(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+        if (proc) {
+            it->second.exePath = TaskProcessImagePath(proc.get());
+            it->second.packagedAumid = PackagedAumid(proc.get());
+            FILETIME c{}, e{}, k{}, u{};
+            if (GetProcessTimes(proc.get(), &c, &e, &k, &u))
+                it->second.created = (static_cast<ULONGLONG>(c.dwHighDateTime) << 32) | c.dwLowDateTime;
+        }
+        if (it->second.exePath.empty())
+            it->second.exePath = ProcessImagePathFromSystemPid(pid);
+    }
+    wi.exePath = it->second.exePath;
+    wi.aumid = it->second.packagedAumid;
+    wi.created = it->second.created;
+    if (wi.aumid.empty() && !wi.exePath.empty() && wcscmp(cls, L"CabinetWClass") == 0 && Lower(PathFindFileNameW(wi.exePath.c_str())) == L"explorer.exe")
+        wi.aumid = L"Microsoft.Windows.Explorer";
+    wi.webApp = IsWebApp(wi.aumid, wi.relaunchCommand);
+    if (!wi.aumid.empty())
+        wi.key = Lower(wi.aumid);
+    else if (!wi.exePath.empty())
+        wi.key = Lower(wi.exePath);
+    else
+        wi.key = TaskHwndKey(h);
+    return wi;
 }
 
 TaskWinInfo ComputeTaskWinInfo(HWND h, DWORD pid, const wchar_t* cls)

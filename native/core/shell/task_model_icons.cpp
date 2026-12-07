@@ -46,14 +46,19 @@ struct ComScope {
     }
 };
 
+enum class JobKind { Icon, Name, Identity };
+
 struct Job {
-    bool name = false; // false: icon
+    JobKind kind = JobKind::Icon;
     std::wstring key;
     int size = 0;
     std::wstring sig, aumid, pinPath, exePath, relaunchIcon, relaunchName;
     bool webApp = false;
     std::vector<HWND> hwnds;
     size_t recheck = 0; // web window icon looks so far
+    HWND hwnd = nullptr;
+    DWORD pid = 0;
+    std::wstring cls;
 };
 
 struct IconEntry {
@@ -231,8 +236,8 @@ public:
             e.lastSource = source;
             e.pendingSig.clear();
             e.pendingSource.reset();
-            jobs_.push_back(
-                Job{false, key, px, sig, source.aumid, source.pinPath, source.exePath, source.relaunchIcon, source.relaunchName, source.webApp, source.hwnds});
+            jobs_.push_back(Job{JobKind::Icon, key, px, sig, source.aumid, source.pinPath, source.exePath, source.relaunchIcon, source.relaunchName,
+                                source.webApp, source.hwnds});
             cv_.notify_one();
         }
         return e.have ? e.image : IconImage{};
@@ -241,7 +246,7 @@ public:
     void RequestName(const std::wstring& key, const TaskIconSource& source)
     {
         Job j;
-        j.name = true;
+        j.kind = JobKind::Name;
         j.key = key;
         j.aumid = source.aumid;
         j.exePath = source.exePath;
@@ -250,6 +255,24 @@ public:
         j.webApp = source.webApp;
         {
             std::lock_guard g(mutex_);
+            jobs_.push_back(std::move(j));
+        }
+        cv_.notify_one();
+    }
+
+    void RequestIdentity(HWND hwnd, DWORD pid, const wchar_t* cls)
+    {
+        if (!hwnd || !cls)
+            return;
+        Job j;
+        j.kind = JobKind::Identity;
+        j.hwnd = hwnd;
+        j.pid = pid;
+        j.cls = cls;
+        {
+            std::lock_guard g(mutex_);
+            if (!pendingIdentities_.insert(hwnd).second)
+                return;
             jobs_.push_back(std::move(j));
         }
         cv_.notify_one();
@@ -273,7 +296,7 @@ public:
                     continue;
                 e.failedAt = 0;
                 e.loading = true;
-                jobs_.push_back(Job{false, iconKey.key, iconKey.size, e.sig, e.lastSource->aumid, e.lastSource->pinPath, e.lastSource->exePath,
+                jobs_.push_back(Job{JobKind::Icon, iconKey.key, iconKey.size, e.sig, e.lastSource->aumid, e.lastSource->pinPath, e.lastSource->exePath,
                                     e.lastSource->relaunchIcon, e.lastSource->relaunchName, e.lastSource->webApp, e.lastSource->hwnds});
                 woke = true;
             }
@@ -287,6 +310,12 @@ public:
         std::lock_guard g(mutex_);
         doneIcons.swap(readyIcons_);
         doneNames.swap(readyNames_);
+    }
+
+    void TakeIdentities(std::vector<TaskIdentityResult>& doneIdentities)
+    {
+        std::lock_guard g(mutex_);
+        doneIdentities.swap(readyIdentities_);
     }
 
 private:
@@ -303,6 +332,8 @@ private:
     uint64_t iconUse_ = 0;
     std::vector<std::wstring> readyIcons_;
     std::vector<std::pair<std::wstring, std::wstring>> readyNames_;
+    std::unordered_set<HWND> pendingIdentities_;
+    std::vector<TaskIdentityResult> readyIdentities_;
     bool stop_ = false;
     std::thread worker_;
 
@@ -359,17 +390,35 @@ private:
                 }
                 job = std::move(jobs_.front());
                 jobs_.pop_front();
-                if (!liveIconKeys_.contains(job.key)) {
-                    if (!job.name)
+                if (job.kind != JobKind::Identity && !liveIconKeys_.contains(job.key)) {
+                    if (job.kind == JobKind::Icon)
                         icons_.erase(IconKey{job.key, job.size});
                     continue;
                 }
             }
-            if (job.name)
+            if (job.kind == JobKind::Identity)
+                RunIdentityJob(job);
+            else if (job.kind == JobKind::Name)
                 RunNameJob(job);
             else
                 RunIconJob(job);
         }
+    }
+
+    void RunIdentityJob(const Job& job)
+    {
+        std::optional<TaskIdentityResult> result;
+        if (IsWindow(job.hwnd))
+            result = TaskIdentityResult{job.hwnd, job.pid, ComputeTaskWinInfo(job.hwnd, job.pid, job.cls.c_str())};
+        {
+            std::lock_guard g(mutex_);
+            pendingIdentities_.erase(job.hwnd);
+            if (!result)
+                return;
+            readyIdentities_.push_back(std::move(*result));
+        }
+        if (ui_)
+            PostMessageW(ui_, readyMsg_, 0, 0);
     }
 
     void RunNameJob(const Job& job)
@@ -449,8 +498,8 @@ private:
                 e.failedAt = 0;
                 e.sig = std::move(nextSig);
                 e.lastSource = nextSource;
-                jobs_.push_back(Job{false, job.key, job.size, e.sig, nextSource.aumid, nextSource.pinPath, nextSource.exePath, nextSource.relaunchIcon,
-                                    nextSource.relaunchName, nextSource.webApp, nextSource.hwnds});
+                jobs_.push_back(Job{JobKind::Icon, job.key, job.size, e.sig, nextSource.aumid, nextSource.pinPath, nextSource.exePath,
+                                    nextSource.relaunchIcon, nextSource.relaunchName, nextSource.webApp, nextSource.hwnds});
                 notifyWorker = true;
             } else if (hostOnly && job.recheck < std::size(kWebIconRecheckMs)) {
                 Job again = job;
@@ -474,6 +523,8 @@ IconImage TaskIconWorker::GetOrRequest(const std::wstring& key, int sizePx, cons
 
 void TaskIconWorker::RequestName(const std::wstring& key, const TaskIconSource& source) { impl_->RequestName(key, source); }
 
+void TaskIconWorker::RequestIdentity(HWND hwnd, DWORD pid, const wchar_t* cls) { impl_->RequestIdentity(hwnd, pid, cls); }
+
 void TaskIconWorker::SyncLiveKeys(const std::unordered_set<std::wstring>& liveKeys) { impl_->SyncLiveKeys(liveKeys); }
 
 void TaskIconWorker::RetryFailedIcons() { impl_->RetryFailedIcons(); }
@@ -482,5 +533,7 @@ void TaskIconWorker::TakeReady(std::vector<std::wstring>& doneIcons, std::vector
 {
     impl_->TakeReady(doneIcons, doneNames);
 }
+
+void TaskIconWorker::TakeIdentities(std::vector<TaskIdentityResult>& doneIdentities) { impl_->TakeIdentities(doneIdentities); }
 
 } // namespace atrium::detail

@@ -246,7 +246,20 @@ void TaskModel::Impl::OnReady()
 {
     std::vector<std::wstring> doneIcons;
     std::vector<std::pair<std::wstring, std::wstring>> doneNames;
+    std::vector<detail::TaskIdentityResult> doneIdentities;
     iconWorker->TakeReady(doneIcons, doneNames);
+    iconWorker->TakeIdentities(doneIdentities);
+    for (detail::TaskIdentityResult& res : doneIdentities) {
+        auto it = infos.find(res.hwnd);
+        if (it == infos.end() || it->second.pid != res.pid)
+            continue;
+        MergeTaskWinInfo(it->second, std::move(res.info), res.hwnd);
+        if (!InfoNeedsReidentify(it->second))
+            reidentify.erase(res.hwnd);
+        for (TaskScanRec& rec : scan)
+            if (rec.hwnd == res.hwnd && rec.info.pid == res.pid)
+                rec.info = it->second;
+    }
     for (const auto& key : doneIcons)
         if (meta.contains(key))
             ++iconVersion[key];
@@ -295,6 +308,7 @@ void TaskModel::Impl::Rescan()
     EnumWindows(&Impl::CollectWindow, reinterpret_cast<LPARAM>(&all));
     scan.clear();
     std::unordered_set<HWND> seen;
+    std::unordered_map<DWORD, detail::ProcessIdentitySeed> pidCache;
     const ULONGLONG nowMs = GetTickCount64();
     int z = 0;
     for (HWND h : all) {
@@ -306,17 +320,15 @@ void TaskModel::Impl::Rescan()
             continue;
         auto it = infos.find(h);
         if (it == infos.end() || it->second.pid != pid) {
-            it = infos.insert_or_assign(h, detail::ComputeTaskWinInfo(h, pid, cls)).first;
+            it = infos.insert_or_assign(h, detail::SeedTaskWinInfoFast(h, pid, cls, pidCache)).first;
+            iconWorker->RequestIdentity(h, pid, cls);
             if (InfoNeedsReidentify(it->second))
                 reidentify[h].ScheduleInitial(nowMs);
             else
                 reidentify.erase(h);
         } else if (auto rt = reidentify.find(h); rt != reidentify.end() && rt->second.Due(nowMs)) {
-            MergeTaskWinInfo(it->second, detail::ComputeTaskWinInfo(h, pid, cls), h);
-            if (!InfoNeedsReidentify(it->second))
-                reidentify.erase(rt);
-            else
-                rt->second.RecordRetryFailure(nowMs);
+            iconWorker->RequestIdentity(h, pid, cls);
+            rt->second.RecordRetryFailure(nowMs);
         }
         seen.insert(h);
         scan.push_back(TaskScanRec{h, z, std::move(title), it->second});

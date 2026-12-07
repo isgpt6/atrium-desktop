@@ -787,12 +787,13 @@ struct BarRender {
         }
         const bool owed = barOwed || owedBody || owedMusic || panelHost.AnyOwed();
         const bool paced = animating || panelsMoving || owed || genieActive;
-        if (paced && kWaitForCompositorClock) {
+        const bool readback = renderer.ReadbackPending() || panelHost.AnyReadbackPending();
+        if ((paced || readback) && kWaitForCompositorClock) {
             DWORD w = kWaitForCompositorClock(hc, handles, 100);
             if (w == WAIT_OBJECT_0 + hc || w == WAIT_TIMEOUT)
                 ++tick;
             else if (w > WAIT_OBJECT_0 + hc) {
-                w = WaitForMultipleObjects(hc, handles, FALSE, 6); // no clock (the display is off)
+                w = WaitForMultipleObjects(hc, handles, FALSE, paced ? 6 : 12); // no clock (the display is off)
                 ++tick;
             }
             return w;
@@ -819,8 +820,7 @@ struct BarRender {
         }
         if (panelHost.InkDue())
             idle = std::min<DWORD>(idle, 250);
-        const bool readback = renderer.ReadbackPending() || panelHost.AnyReadbackPending();
-        const DWORD w = WaitForMultipleObjects(hc, handles, FALSE, paced ? 6 : readback ? 3 : idle);
+        const DWORD w = WaitForMultipleObjects(hc, handles, FALSE, paced ? 6 : readback ? 10 : idle);
         ++tick;
         return w;
     }

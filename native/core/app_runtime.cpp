@@ -95,14 +95,22 @@ std::optional<RECT> GenieIconTarget(HWND window)
 void RecordGames(const std::vector<TaskItem>& all)
 {
     static std::unordered_set<HWND> looked;
+    static std::unordered_set<DWORD> lookedPids;
     if (looked.size() > 4096)
         looked.clear();
+    if (lookedPids.size() > 2048)
+        lookedPids.clear();
     std::vector<std::wstring> found;
     for (const TaskItem& t : all)
         for (HWND h : t.windows)
-            if (looked.insert(h).second)
+            if (looked.insert(h).second) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(h, &pid);
+                if (pid && !lookedPids.insert(pid).second)
+                    continue;
                 if (std::wstring entry = GameListEntry(h); !entry.empty() && std::ranges::find(found, entry) == found.end())
                     found.push_back(std::move(entry));
+            }
     if (found.empty() || !g_app.server)
         return;
     g_app.server->Modify([&](Settings& s) {

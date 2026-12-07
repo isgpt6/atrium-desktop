@@ -34,15 +34,59 @@ namespace atrium {
 
 namespace {
 
-winrt::com_ptr<IAudioEndpointVolume> DefaultVolume(std::wstring* name = nullptr, std::wstring* id = nullptr)
-{
-    winrt::com_ptr<IMMDeviceEnumerator> devices;
-    if (const HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(devices.put())); FAILED(hr) || !devices) {
-        Log(L"status: CoCreateInstance(MMDeviceEnumerator) failed (0x%08X)", unsigned(hr));
-        return nullptr;
+struct StatusComCache {
+    winrt::com_ptr<IMMDeviceEnumerator> audioDevices;
+    winrt::com_ptr<INetworkListManager> networkList;
+
+    IMMDeviceEnumerator* AudioEnumerator()
+    {
+        if (!audioDevices) {
+            if (const HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(audioDevices.put()));
+                FAILED(hr) || !audioDevices) {
+                Log(L"status: CoCreateInstance(MMDeviceEnumerator) failed (0x%08X)", unsigned(hr));
+                audioDevices = nullptr;
+            }
+        }
+        return audioDevices.get();
     }
+
+    INetworkListManager* NetworkManager()
+    {
+        if (!networkList) {
+            if (const HRESULT hr = CoCreateInstance(CLSID_NetworkListManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(networkList.put()));
+                FAILED(hr) || !networkList) {
+                Log(L"status: CoCreateInstance(NetworkListManager) failed (0x%08X)", unsigned(hr));
+                networkList = nullptr;
+            }
+        }
+        return networkList.get();
+    }
+
+    void Clear()
+    {
+        audioDevices = nullptr;
+        networkList = nullptr;
+    }
+};
+
+winrt::com_ptr<IAudioEndpointVolume> DefaultVolume(std::wstring* name = nullptr, std::wstring* id = nullptr, StatusComCache* cache = nullptr)
+{
+    winrt::com_ptr<IMMDeviceEnumerator> localDevices;
+    IMMDeviceEnumerator* devices = cache ? cache->AudioEnumerator() : nullptr;
+    if (!cache) {
+        if (const HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(localDevices.put()));
+            FAILED(hr) || !localDevices) {
+            Log(L"status: CoCreateInstance(MMDeviceEnumerator) failed (0x%08X)", unsigned(hr));
+            return nullptr;
+        }
+        devices = localDevices.get();
+    }
+    if (!devices)
+        return nullptr;
     winrt::com_ptr<IMMDevice> device;
     if (const HRESULT hr = devices->GetDefaultAudioEndpoint(eRender, eConsole, device.put()); FAILED(hr) || !device) {
+        if (cache && (hr == RPC_E_DISCONNECTED || hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE)))
+            cache->audioDevices = nullptr;
         Log(L"status: GetDefaultAudioEndpoint failed (0x%08X)", unsigned(hr));
         return nullptr;
     }
@@ -149,18 +193,26 @@ struct NlmAdapter {
     bool internet = false;
 };
 
-void ReadNlm(bool needGlobalNet, bool& online, bool& connected, std::wstring& globalNet, std::vector<NlmAdapter>& byAdapter)
+void ReadNlm(bool needGlobalNet, bool& online, bool& connected, std::wstring& globalNet, std::vector<NlmAdapter>& byAdapter, StatusComCache* cache = nullptr)
 {
-    winrt::com_ptr<INetworkListManager> nlm;
-    if (const HRESULT hr = CoCreateInstance(CLSID_NetworkListManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(nlm.put())); FAILED(hr) || !nlm) {
-        Log(L"status: CoCreateInstance(NetworkListManager) failed (0x%08X)", unsigned(hr));
-        return;
+    winrt::com_ptr<INetworkListManager> localNlm;
+    INetworkListManager* nlm = cache ? cache->NetworkManager() : nullptr;
+    if (!cache) {
+        if (const HRESULT hr = CoCreateInstance(CLSID_NetworkListManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(localNlm.put())); FAILED(hr) || !localNlm) {
+            Log(L"status: CoCreateInstance(NetworkListManager) failed (0x%08X)", unsigned(hr));
+            return;
+        }
+        nlm = localNlm.get();
     }
+    if (!nlm)
+        return;
     NLM_CONNECTIVITY c{};
     if (const HRESULT hr = nlm->GetConnectivity(&c); SUCCEEDED(hr)) {
         online = (c & (NLM_CONNECTIVITY_IPV4_INTERNET | NLM_CONNECTIVITY_IPV6_INTERNET)) != 0;
         connected = c != NLM_CONNECTIVITY_DISCONNECTED;
     } else {
+        if (cache && (hr == RPC_E_DISCONNECTED || hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE)))
+            cache->networkList = nullptr;
         Log(L"status: NLM GetConnectivity failed (0x%08X)", unsigned(hr));
     }
     winrt::com_ptr<IEnumNetworkConnections> conns;
@@ -204,7 +256,7 @@ void ReadNlm(bool needGlobalNet, bool& online, bool& connected, std::wstring& gl
     }
 }
 
-void QueryNetwork(SystemStatus& s)
+void QueryNetwork(SystemStatus& s, StatusComCache* cache = nullptr)
 {
     std::vector<GUID> guids;
     PMIB_IF_TABLE2 ifTable = nullptr;
@@ -240,7 +292,7 @@ void QueryNetwork(SystemStatus& s)
     bool online = false, connected = false;
     std::wstring globalNet;
     std::vector<NlmAdapter> nlm;
-    ReadNlm(s.links.empty(), online, connected, globalNet, nlm);
+    ReadNlm(s.links.empty(), online, connected, globalNet, nlm, cache);
     if (s.links.empty()) {
         DeriveNetworkStatus(s, online, connected, globalNet, QueryWifi());
         return;
@@ -267,6 +319,41 @@ void QueryNetwork(SystemStatus& s)
         return std::tuple(!a.primary, !a.internet, a.luid) < std::tuple(!b.primary, !b.internet, b.luid);
     });
     DeriveNetworkStatus(s, online, connected, globalNet, {});
+}
+
+SystemStatus QuerySystemStatusWithCache(StatusComCache* cache)
+{
+    SystemStatus s;
+    SYSTEM_POWER_STATUS ps{};
+    if (GetSystemPowerStatus(&ps)) {
+        // 128: no system battery; 255: unknown.
+        s.battery = ps.BatteryFlag != 128 && ps.BatteryFlag != 255 && ps.BatteryLifePercent <= 100;
+        s.batteryPercent = s.battery ? ps.BatteryLifePercent : -1;
+        s.charging = ps.ACLineStatus == 1;
+        s.batteryMinutes = s.battery && !s.charging && ps.BatteryLifeTime != DWORD(-1) ? int(ps.BatteryLifeTime / 60) : -1;
+    } else {
+        Log(L"status: GetSystemPowerStatus failed (%lu)", GetLastError());
+    }
+    s.airplane = ReadAirplaneModeFast();
+    QueryNetwork(s, cache);
+    // Read interactive volume last: a slower network query must not
+    // deliver a volume value captured before the user's latest input.
+    if (auto v = DefaultVolume(&s.audioDevice, nullptr, cache)) {
+        float level = 0;
+        BOOL mute = FALSE;
+        const HRESULT levelHr = v->GetMasterVolumeLevelScalar(&level);
+        const HRESULT muteHr = v->GetMute(&mute);
+        if (FAILED(levelHr))
+            Log(L"status: GetMasterVolumeLevelScalar failed (0x%08X)", unsigned(levelHr));
+        if (FAILED(muteHr))
+            Log(L"status: GetMute failed (0x%08X)", unsigned(muteHr));
+        if (SUCCEEDED(levelHr)) {
+            s.audio = true;
+            s.volume = int(std::lround(std::clamp(level, 0.f, 1.f) * 100));
+            s.muted = SUCCEEDED(muteHr) && mute != FALSE;
+        }
+    }
+    return s;
 }
 
 } // namespace
@@ -355,9 +442,10 @@ void SystemStatusReader::Run()
         Log(L"status: CoInitializeEx failed (0x%08X)", unsigned(com));
         return;
     }
+    StatusComCache comCache;
     HANDLE events[] = {quit_, wake_};
     while (WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
-        auto status = std::make_unique<SystemStatus>(QuerySystemStatus());
+        auto status = std::make_unique<SystemStatus>(QuerySystemStatusWithCache(&comCache));
         WatchVolume();
         if (WaitForSingleObject(quit_, 0) == WAIT_OBJECT_0)
             break;
@@ -365,44 +453,12 @@ void SystemStatusReader::Run()
     }
     UnwatchVolume();
     callback_ = nullptr;
+    comCache.Clear();
     if (SUCCEEDED(com))
         CoUninitialize();
 }
 
-SystemStatus QuerySystemStatus()
-{
-    SystemStatus s;
-    SYSTEM_POWER_STATUS ps{};
-    if (GetSystemPowerStatus(&ps)) {
-        // 128: no system battery; 255: unknown.
-        s.battery = ps.BatteryFlag != 128 && ps.BatteryFlag != 255 && ps.BatteryLifePercent <= 100;
-        s.batteryPercent = s.battery ? ps.BatteryLifePercent : -1;
-        s.charging = ps.ACLineStatus == 1;
-        s.batteryMinutes = s.battery && !s.charging && ps.BatteryLifeTime != DWORD(-1) ? int(ps.BatteryLifeTime / 60) : -1;
-    } else {
-        Log(L"status: GetSystemPowerStatus failed (%lu)", GetLastError());
-    }
-    s.airplane = ReadAirplaneModeFast();
-    QueryNetwork(s);
-    // Read interactive volume last: a slower network query must not
-    // deliver a volume value captured before the user's latest input.
-    if (auto v = DefaultVolume(&s.audioDevice)) {
-        float level = 0;
-        BOOL mute = FALSE;
-        const HRESULT levelHr = v->GetMasterVolumeLevelScalar(&level);
-        const HRESULT muteHr = v->GetMute(&mute);
-        if (FAILED(levelHr))
-            Log(L"status: GetMasterVolumeLevelScalar failed (0x%08X)", unsigned(levelHr));
-        if (FAILED(muteHr))
-            Log(L"status: GetMute failed (0x%08X)", unsigned(muteHr));
-        if (SUCCEEDED(levelHr)) {
-            s.audio = true;
-            s.volume = int(std::lround(std::clamp(level, 0.f, 1.f) * 100));
-            s.muted = SUCCEEDED(muteHr) && mute != FALSE;
-        }
-    }
-    return s;
-}
+SystemStatus QuerySystemStatus() { return QuerySystemStatusWithCache(nullptr); }
 
 int AdjustVolume(int delta)
 {
