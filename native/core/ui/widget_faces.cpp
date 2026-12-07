@@ -552,8 +552,7 @@ void PaintPeripherals(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pa
         const D2D1_COLOR_F levelCol = pct <= 20 && !d.charging ? p.red : p.green;
         PaintPeripheralRing(c, p, cx, cy, rad, 6.f, 19.f, d);
         PaintCenteredPercent(c, p, cx, 100.f, 121.f, 15.5f, pct, d.charging, levelCol);
-        c.Text(ShortPeripheralName(d.name), D2D1::RectF(cx - colW / 2 + 2, 122.f, cx + colW / 2 - 2, 140.f), 11.5f, p.sub,
-               DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
+        c.Text(ShortPeripheralName(d.name), D2D1::RectF(cx - colW / 2 + 2, 122.f, cx + colW / 2 - 2, 140.f), 11.5f, p.sub, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
     }
 }
 

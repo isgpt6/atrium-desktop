@@ -85,10 +85,10 @@ struct HidApi {
             fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(GetProcAddress(mod, name));
             return fn != nullptr;
         };
-        const bool ok = load(getHidGuid, "HidD_GetHidGuid") && load(getAttributes, "HidD_GetAttributes") &&
-                        load(getPreparsedData, "HidD_GetPreparsedData") && load(freePreparsedData, "HidD_FreePreparsedData") &&
-                        load(getCaps, "HidP_GetCaps") && load(getProductString, "HidD_GetProductString") &&
-                        load(flushQueue, "HidD_FlushQueue") && load(getFeature, "HidD_GetFeature") && load(setFeature, "HidD_SetFeature");
+        bool ok = load(getHidGuid, "HidD_GetHidGuid") && load(getAttributes, "HidD_GetAttributes");
+        ok = ok && load(getPreparsedData, "HidD_GetPreparsedData") && load(freePreparsedData, "HidD_FreePreparsedData");
+        ok = ok && load(getCaps, "HidP_GetCaps") && load(getProductString, "HidD_GetProductString");
+        ok = ok && load(flushQueue, "HidD_FlushQueue") && load(getFeature, "HidD_GetFeature") && load(setFeature, "HidD_SetFeature");
         if (!ok) {
             FreeLibrary(mod);
             mod = nullptr;
@@ -735,10 +735,8 @@ std::vector<HidBatteryReading> ReadOptionalBatteryHubJson()
     return ParseBatteryHubJson(WideFromUtf8(raw));
 }
 
-std::vector<BluetoothBattery> MergePeripheralBatteries(const std::vector<BluetoothBattery>& bt,
-                                                       const std::vector<HidBatteryReading>& hid,
-                                                       const std::vector<HidBatteryReading>& extraJson,
-                                                       std::map<std::wstring, BluetoothBattery>& sleepCache)
+std::vector<BluetoothBattery> MergePeripheralBatteries(const std::vector<BluetoothBattery>& bt, const std::vector<HidBatteryReading>& hid,
+                                                       const std::vector<HidBatteryReading>& extraJson, std::map<std::wstring, BluetoothBattery>& sleepCache)
 {
     std::map<std::wstring, BluetoothBattery> byKey;
     std::set<std::wstring> activeKeys;

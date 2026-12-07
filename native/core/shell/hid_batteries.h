@@ -39,10 +39,8 @@ std::vector<HidBatteryReading> ParseBatteryHubJson(const std::wstring& utf16Json
 std::vector<HidBatteryReading> ReadHidBatteries();
 
 // Merges Bluetooth SetupAPI, native HID, and optional BatteryHub JSON readings, retaining last values while sleeping.
-std::vector<BluetoothBattery> MergePeripheralBatteries(const std::vector<BluetoothBattery>& bt,
-                                                       const std::vector<HidBatteryReading>& hid,
-                                                       const std::vector<HidBatteryReading>& extraJson,
-                                                       std::map<std::wstring, BluetoothBattery>& sleepCache);
+std::vector<BluetoothBattery> MergePeripheralBatteries(const std::vector<BluetoothBattery>& bt, const std::vector<HidBatteryReading>& hid,
+                                                       const std::vector<HidBatteryReading>& extraJson, std::map<std::wstring, BluetoothBattery>& sleepCache);
 
 // Reads optional `batteryhub-json.exe` when available alongside Atrium or in BatteryHub's install directory.
 std::vector<HidBatteryReading> ReadOptionalBatteryHubJson();
