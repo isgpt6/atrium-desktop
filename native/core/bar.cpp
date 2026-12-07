@@ -902,6 +902,15 @@ void Bar::ClockStrings(std::wstring& time, std::wstring& date, bool seconds)
         WORD year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
         ULONGLONG checkedAtMs = 0;
         std::wstring time, date;
+
+        bool Matches(bool sec, const SYSTEMTIME& st, WORD secKey, ULONGLONG nowMs) const
+        {
+            if (!valid || seconds != sec || nowMs - checkedAtMs >= 5000)
+                return false;
+            if (year != st.wYear || month != st.wMonth || day != st.wDay)
+                return false;
+            return hour == st.wHour && minute == st.wMinute && second == secKey;
+        }
     };
     static std::mutex cacheMutex;
     static ClockCache cache;
@@ -912,8 +921,7 @@ void Bar::ClockStrings(std::wstring& time, std::wstring& date, bool seconds)
     const ULONGLONG nowMs = GetTickCount64();
     {
         std::lock_guard g(cacheMutex);
-        if (cache.valid && cache.seconds == seconds && cache.year == st.wYear && cache.month == st.wMonth && cache.day == st.wDay &&
-            cache.hour == st.wHour && cache.minute == st.wMinute && cache.second == secKey && nowMs - cache.checkedAtMs < 5000) {
+        if (cache.Matches(seconds, st, secKey, nowMs)) {
             time = cache.time;
             date = cache.date;
             return;

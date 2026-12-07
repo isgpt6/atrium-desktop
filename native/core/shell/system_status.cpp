@@ -193,6 +193,53 @@ struct NlmAdapter {
     bool internet = false;
 };
 
+void ReadNlmConnections(INetworkListManager* nlm, std::vector<NlmAdapter>& byAdapter)
+{
+    winrt::com_ptr<IEnumNetworkConnections> conns;
+    const HRESULT hr = nlm->GetNetworkConnections(conns.put());
+    if (FAILED(hr) || !conns) {
+        Log(L"status: NLM GetNetworkConnections failed (0x%08X)", unsigned(hr));
+        return;
+    }
+    for (winrt::com_ptr<INetworkConnection> conn; conns->Next(1, conn.put(), nullptr) == S_OK; conn = nullptr) {
+        VARIANT_BOOL ok = VARIANT_FALSE;
+        GUID gid{};
+        NLM_CONNECTIVITY nc{};
+        if (FAILED(conn->get_IsConnected(&ok)) || !ok || FAILED(conn->GetAdapterId(&gid)) || FAILED(conn->GetConnectivity(&nc)))
+            continue;
+        bool inet = (nc & (NLM_CONNECTIVITY_IPV4_INTERNET | NLM_CONNECTIVITY_IPV6_INTERNET)) != 0;
+        winrt::com_ptr<INetwork> net;
+        std::wstring n = SUCCEEDED(conn->GetNetwork(net.put())) ? NetName(net.get()) : L"";
+        if (auto it = std::ranges::find_if(byAdapter, [&](const NlmAdapter& e) { return IsEqualGUID(e.guid, gid); }); it == byAdapter.end())
+            byAdapter.push_back({gid, std::move(n), inet});
+        else if (inet && !it->internet) {
+            it->internet = true;
+            it->name = n.empty() ? it->name : std::move(n);
+        } else if (it->name.empty() && !n.empty())
+            it->name = std::move(n);
+    }
+}
+
+void ReadGlobalNlmNetwork(INetworkListManager* nlm, std::wstring& globalNet)
+{
+    winrt::com_ptr<IEnumNetworks> nets;
+    const HRESULT hr = nlm->GetNetworks(NLM_ENUM_NETWORK_CONNECTED, nets.put());
+    if (FAILED(hr) || !nets) {
+        Log(L"status: NLM GetNetworks failed (0x%08X)", unsigned(hr));
+        return;
+    }
+    for (winrt::com_ptr<INetwork> net; nets->Next(1, net.put(), nullptr) == S_OK; net = nullptr) {
+        NLM_CONNECTIVITY nc{};
+        net->GetConnectivity(&nc);
+        std::wstring n = NetName(net.get());
+        if (nc & (NLM_CONNECTIVITY_IPV4_INTERNET | NLM_CONNECTIVITY_IPV6_INTERNET)) {
+            globalNet = std::move(n);
+            return;
+        }
+        globalNet = globalNet.empty() ? std::move(n) : globalNet;
+    }
+}
+
 void ReadNlm(bool needGlobalNet, bool& online, bool& connected, std::wstring& globalNet, std::vector<NlmAdapter>& byAdapter, StatusComCache* cache = nullptr)
 {
     winrt::com_ptr<INetworkListManager> localNlm;
@@ -215,45 +262,9 @@ void ReadNlm(bool needGlobalNet, bool& online, bool& connected, std::wstring& gl
             cache->networkList = nullptr;
         Log(L"status: NLM GetConnectivity failed (0x%08X)", unsigned(hr));
     }
-    winrt::com_ptr<IEnumNetworkConnections> conns;
-    if (const HRESULT hr = nlm->GetNetworkConnections(conns.put()); SUCCEEDED(hr) && conns) {
-        for (winrt::com_ptr<INetworkConnection> conn; conns->Next(1, conn.put(), nullptr) == S_OK; conn = nullptr) {
-            VARIANT_BOOL ok = VARIANT_FALSE;
-            GUID gid{};
-            NLM_CONNECTIVITY nc{};
-            if (FAILED(conn->get_IsConnected(&ok)) || !ok || FAILED(conn->GetAdapterId(&gid)) || FAILED(conn->GetConnectivity(&nc)))
-                continue;
-            bool inet = (nc & (NLM_CONNECTIVITY_IPV4_INTERNET | NLM_CONNECTIVITY_IPV6_INTERNET)) != 0;
-            winrt::com_ptr<INetwork> net;
-            std::wstring n = SUCCEEDED(conn->GetNetwork(net.put())) ? NetName(net.get()) : L"";
-            if (auto it = std::ranges::find_if(byAdapter, [&](const NlmAdapter& e) { return IsEqualGUID(e.guid, gid); }); it == byAdapter.end())
-                byAdapter.push_back({gid, std::move(n), inet});
-            else if (inet && !it->internet) {
-                it->internet = true;
-                it->name = n.empty() ? it->name : std::move(n);
-            } else if (it->name.empty() && !n.empty())
-                it->name = std::move(n);
-        }
-    } else {
-        Log(L"status: NLM GetNetworkConnections failed (0x%08X)", unsigned(hr));
-    }
-    if (needGlobalNet) {
-        winrt::com_ptr<IEnumNetworks> nets;
-        if (const HRESULT hr = nlm->GetNetworks(NLM_ENUM_NETWORK_CONNECTED, nets.put()); SUCCEEDED(hr) && nets) {
-            for (winrt::com_ptr<INetwork> net; nets->Next(1, net.put(), nullptr) == S_OK; net = nullptr) {
-                NLM_CONNECTIVITY nc{};
-                net->GetConnectivity(&nc);
-                std::wstring n = NetName(net.get());
-                if (nc & (NLM_CONNECTIVITY_IPV4_INTERNET | NLM_CONNECTIVITY_IPV6_INTERNET)) {
-                    globalNet = std::move(n);
-                    return;
-                }
-                globalNet = globalNet.empty() ? std::move(n) : globalNet;
-            }
-        } else {
-            Log(L"status: NLM GetNetworks failed (0x%08X)", unsigned(hr));
-        }
-    }
+    ReadNlmConnections(nlm, byAdapter);
+    if (needGlobalNet)
+        ReadGlobalNlmNetwork(nlm, globalNet);
 }
 
 void QueryNetwork(SystemStatus& s, StatusComCache* cache = nullptr)

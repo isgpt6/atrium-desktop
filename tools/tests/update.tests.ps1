@@ -296,7 +296,10 @@ static class Stub {
     # Case 5a: Real v2.7.0 in-place Update.ps1 baseline reproduction (confirms old script deletes user files)
     $c = New-CaseLayout 'case5a-v270-baseline'; $tracked = New-Object System.Collections.ArrayList
     try {
-        $v270Lines = & git -C $project show 'v2.7.0:tools/Update.ps1'
+        $v270Ref = 'v2.7.0'
+        $null = & git -C $project rev-parse --verify --quiet "$v270Ref^{commit}"
+        if ($LASTEXITCODE -ne 0) { $v270Ref = '63ea4ed6783823293f1169ecf6e638935b8255e5' }
+        $v270Lines = & git -C $project show "${v270Ref}:tools/Update.ps1"
         if ($LASTEXITCODE -ne 0 -or -not $v270Lines) { throw 'Case 5a: failed to read v2.7.0:tools/Update.ps1' }
         [IO.File]::WriteAllText($c.Script, ($v270Lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding $true))
         Populate-App $c.Install @{ version = 'v1'; respect_exit = '1'; exit_signal = $c.Exit; events_log = $c.Log }

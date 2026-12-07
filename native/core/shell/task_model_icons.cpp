@@ -498,8 +498,19 @@ private:
                 e.failedAt = 0;
                 e.sig = std::move(nextSig);
                 e.lastSource = nextSource;
-                jobs_.push_back(Job{JobKind::Icon, job.key, job.size, e.sig, nextSource.aumid, nextSource.pinPath, nextSource.exePath,
-                                    nextSource.relaunchIcon, nextSource.relaunchName, nextSource.webApp, nextSource.hwnds});
+                Job nextJob;
+                nextJob.kind = JobKind::Icon;
+                nextJob.key = job.key;
+                nextJob.size = job.size;
+                nextJob.sig = e.sig;
+                nextJob.aumid = nextSource.aumid;
+                nextJob.pinPath = nextSource.pinPath;
+                nextJob.exePath = nextSource.exePath;
+                nextJob.relaunchIcon = nextSource.relaunchIcon;
+                nextJob.relaunchName = nextSource.relaunchName;
+                nextJob.webApp = nextSource.webApp;
+                nextJob.hwnds = nextSource.hwnds;
+                jobs_.push_back(std::move(nextJob));
                 notifyWorker = true;
             } else if (hostOnly && job.recheck < std::size(kWebIconRecheckMs)) {
                 Job again = job;
