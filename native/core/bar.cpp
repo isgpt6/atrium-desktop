@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -512,14 +513,19 @@ void Bar::SetItems(std::vector<TaskItem> items)
 {
     // Title changes (a browser switching tabs) only affect the tooltips; skip
     // the relayout and the redraw unless something visible changed.
-    auto visible = [](const std::vector<TaskItem>& v) {
-        std::wstring sig;
-        for (const auto& t : v)
-            sig += t.key + L"|" + std::to_wstring(!t.windows.empty()) + std::to_wstring(t.active) + std::to_wstring(t.attention) + L"|" +
-                   std::to_wstring(t.badge) + L"|" + std::to_wstring(t.iconVersion) + L"\n";
-        return sig;
+    auto sameVisible = [](const std::vector<TaskItem>& a, const std::vector<TaskItem>& b) {
+        if (a.size() != b.size())
+            return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const TaskItem& x = a[i];
+            const TaskItem& y = b[i];
+            if (x.key != y.key || x.windows.empty() != y.windows.empty() || x.active != y.active || x.attention != y.attention || x.badge != y.badge ||
+                x.iconVersion != y.iconVersion)
+                return false;
+        }
+        return true;
     };
-    bool same = visible(items) == visible(allItems_);
+    bool same = sameVisible(items, allItems_);
     allItems_ = std::move(items);
     if (filterTasks_)
         same = false; // monitor membership can change without the group's window count changing
@@ -890,11 +896,35 @@ void Bar::Publish(bool bar)
 // gets them added after the minutes, so the switch always shows a difference.
 void Bar::ClockStrings(std::wstring& time, std::wstring& date, bool seconds)
 {
+    struct ClockCache {
+        bool valid = false;
+        bool seconds = false;
+        WORD year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+        ULONGLONG checkedAtMs = 0;
+        std::wstring time, date;
+    };
+    static std::mutex cacheMutex;
+    static ClockCache cache;
+
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    const WORD secKey = seconds ? st.wSecond : 0;
+    const ULONGLONG nowMs = GetTickCount64();
+    {
+        std::lock_guard g(cacheMutex);
+        if (cache.valid && cache.seconds == seconds && cache.year == st.wYear && cache.month == st.wMonth && cache.day == st.wDay &&
+            cache.hour == st.wHour && cache.minute == st.wMinute && cache.second == secKey && nowMs - cache.checkedAtMs < 5000) {
+            time = cache.time;
+            date = cache.date;
+            return;
+        }
+    }
+
     wchar_t t[64] = {}, d[64] = {};
-    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, seconds ? 0 : TIME_NOSECONDS, nullptr, nullptr, t, 64);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, seconds ? 0 : TIME_NOSECONDS, &st, nullptr, t, 64);
     if (seconds) {
         wchar_t plain[64] = {};
-        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, nullptr, nullptr, plain, 64);
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, plain, 64);
         if (std::wstring(t) == plain) {
             wchar_t pattern[64] = {};
             if (GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_STIMEFORMAT, pattern, ARRAYSIZE(pattern)) > 0) {
@@ -902,14 +932,18 @@ void Bar::ClockStrings(std::wstring& time, std::wstring& date, bool seconds)
                 const size_t minute = withSeconds.rfind(L'm');
                 if (minute != std::wstring::npos) {
                     withSeconds.insert(minute + 1, L":ss");
-                    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, nullptr, withSeconds.c_str(), t, ARRAYSIZE(t));
+                    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, withSeconds.c_str(), t, ARRAYSIZE(t));
                 }
             }
         }
     }
-    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, nullptr, nullptr, d, 64, nullptr);
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, d, 64, nullptr);
     time = t;
     date = d;
+    {
+        std::lock_guard g(cacheMutex);
+        cache = {true, seconds, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, secKey, nowMs, time, date};
+    }
 }
 
 std::unique_ptr<GlassRenderer> Bar::TryCreatePanelGlass(const Gpu& gpu, HWND hwnd, int width, int height, bool desktop) const

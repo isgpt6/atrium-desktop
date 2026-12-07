@@ -544,7 +544,14 @@ struct BarRender {
         const bool forceBody = owedBody && !anim.body;
         BarAnimation drawAnim = anim;
         drawAnim.music = anim.music || wasMusic || owedMusic;
-        const std::wstring contentKey = std::to_wstring(snap.generation) + textKey + (dark ? L"d" : L"l") + (darkIcons ? L"d" : L"l");
+        if (cachedContentKey.empty() || keyGen != snap.generation || keyText != textKey || keyDark != dark || keyDarkIcons != darkIcons) {
+            keyGen = snap.generation;
+            keyText = textKey;
+            keyDark = dark;
+            keyDarkIcons = darkIcons;
+            cachedContentKey = std::to_wstring(snap.generation) + textKey + (dark ? L"d" : L"l") + (darkIcons ? L"d" : L"l");
+        }
+        const std::wstring& contentKey = cachedContentKey;
         bool genieMidLost = false;
         const auto midLayer = hasGenieFlights ? std::function<bool(ID3D11RenderTargetView*, int, int)>([&](ID3D11RenderTargetView* rtv, int, int) {
             return genieRenderer.DrawIntoTarget(genieSnap, frameNowMs, rtv, snap.window, genieMidLost);
@@ -836,10 +843,10 @@ struct BarRender {
     bool blackOut = false;
     bool freeze = false;
 
-    unsigned drawnGeneration = 0;
+    unsigned drawnGeneration = 0, keyGen = 0;
     float backdropBrightest = 1; // the brightest cell of the last backdrop read back
-    std::wstring drawnText;
-    bool darkClock = false, darkApps = false, drawnDark = false, drawnDarkIcons = false, animating = false;
+    std::wstring drawnText, keyText, cachedContentKey;
+    bool darkClock = false, darkApps = false, drawnDark = false, drawnDarkIcons = false, keyDark = false, keyDarkIcons = false, animating = false;
     InkFade clockInk, appsInk; // the inks fade to a new colour, not switch
     Readback dotBackdrop;      // newest completed luminance grid, reused while the desktop is still
     ULONGLONG lastPresent = 0;

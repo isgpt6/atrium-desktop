@@ -21,6 +21,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <unordered_map>
 
 namespace atrium {
 
@@ -152,7 +153,8 @@ struct Program {
 
 std::map<std::wstring, Program> RunningPrograms()
 {
-    std::map<DWORD, std::wstring> paths;
+    std::unordered_map<DWORD, std::wstring> paths;
+    paths.reserve(256);
     std::map<std::wstring, Program> out;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W pe{sizeof(pe)};
@@ -174,7 +176,7 @@ std::map<std::wstring, Program> RunningPrograms()
         CloseHandle(snap);
     }
     struct Ctx {
-        std::map<DWORD, std::wstring>* paths;
+        std::unordered_map<DWORD, std::wstring>* paths;
         std::map<std::wstring, Program>* out;
         bool titles;
     } ctx{&paths, &out, true};

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(atrium_native VERSION 3.2.0 LANGUAGES CXX RC)
+project(atrium_native VERSION 3.2.1 LANGUAGES CXX RC)
 option(ATRIUM_DEVELOPMENT "Run without changing installed-app registration or Windows startup" ON)
 option(ATRIUM_ASAN "Build with AddressSanitizer" OFF)
 
@@ -14,6 +14,7 @@ if(ATRIUM_ASAN)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/fsanitize=address>")
     add_link_options("$<$<CONFIG:Release>:/DEBUG;/INCREMENTAL:NO;/OPT:NOICF>")
 else()
+    add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:/arch:AVX2;/Gw;/GF;/Oi>")
     add_link_options("$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
 endif()
 
