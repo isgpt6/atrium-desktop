@@ -4,7 +4,6 @@
 #include "win32_path.h"
 
 #include <windows.h>
-#include <hidsdi.h>
 #include <setupapi.h>
 #include <shlobj.h>
 
@@ -36,6 +35,75 @@ constexpr uint16_t kPidA5Ultra = 0x4762;
 constexpr DWORD kHidIoTimeoutMs = 350;
 constexpr DWORD kJsonHelperTimeoutMs = 2500;
 
+constexpr LONG kHidpStatusSuccess = 0x00110000L;
+
+struct HiddAttributes {
+    ULONG size = sizeof(HiddAttributes);
+    USHORT vendorId = 0;
+    USHORT productId = 0;
+    USHORT versionNumber = 0;
+};
+static_assert(sizeof(HiddAttributes) == 12);
+
+struct HidpCaps {
+    USHORT usage = 0;
+    USHORT usagePage = 0;
+    USHORT inputReportByteLength = 0;
+    USHORT outputReportByteLength = 0;
+    USHORT featureReportByteLength = 0;
+    USHORT reserved[17]{};
+    USHORT numberLinkCollectionNodes = 0;
+    USHORT numberInputButtonCaps = 0;
+    USHORT numberInputValueCaps = 0;
+    USHORT numberInputDataIndices = 0;
+    USHORT numberOutputButtonCaps = 0;
+    USHORT numberOutputValueCaps = 0;
+    USHORT numberOutputDataIndices = 0;
+    USHORT numberFeatureButtonCaps = 0;
+    USHORT numberFeatureValueCaps = 0;
+    USHORT numberFeatureDataIndices = 0;
+};
+static_assert(sizeof(HidpCaps) == 64);
+
+struct HidApi {
+    HMODULE mod = nullptr;
+    void(__stdcall* getHidGuid)(GUID*) = nullptr;
+    BOOLEAN(__stdcall* getAttributes)(HANDLE, HiddAttributes*) = nullptr;
+    BOOLEAN(__stdcall* getPreparsedData)(HANDLE, void**) = nullptr;
+    BOOLEAN(__stdcall* freePreparsedData)(void*) = nullptr;
+    LONG(__stdcall* getCaps)(void*, HidpCaps*) = nullptr;
+    BOOLEAN(__stdcall* getProductString)(HANDLE, void*, ULONG) = nullptr;
+    BOOLEAN(__stdcall* flushQueue)(HANDLE) = nullptr;
+    BOOLEAN(__stdcall* getFeature)(HANDLE, void*, ULONG) = nullptr;
+    BOOLEAN(__stdcall* setFeature)(HANDLE, void*, ULONG) = nullptr;
+
+    HidApi() : mod(LoadLibraryExW(L"hid.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
+    {
+        if (!mod)
+            return;
+        auto load = [this](auto& fn, const char* name) {
+            fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(GetProcAddress(mod, name));
+            return fn != nullptr;
+        };
+        const bool ok = load(getHidGuid, "HidD_GetHidGuid") && load(getAttributes, "HidD_GetAttributes") &&
+                        load(getPreparsedData, "HidD_GetPreparsedData") && load(freePreparsedData, "HidD_FreePreparsedData") &&
+                        load(getCaps, "HidP_GetCaps") && load(getProductString, "HidD_GetProductString") &&
+                        load(flushQueue, "HidD_FlushQueue") && load(getFeature, "HidD_GetFeature") && load(setFeature, "HidD_SetFeature");
+        if (!ok) {
+            FreeLibrary(mod);
+            mod = nullptr;
+        }
+    }
+    ~HidApi()
+    {
+        if (mod)
+            FreeLibrary(mod);
+    }
+    HidApi(const HidApi&) = delete;
+    HidApi& operator=(const HidApi&) = delete;
+    explicit operator bool() const { return mod != nullptr; }
+};
+
 struct UniqueHandle {
     HANDLE handle = nullptr;
     UniqueHandle() = default;
@@ -65,12 +133,16 @@ struct UniqueHandle {
 };
 
 struct UniquePreparsed {
-    PHIDP_PREPARSED_DATA data = nullptr;
+    const HidApi& api;
+    void* data = nullptr;
+    explicit UniquePreparsed(const HidApi& a) : api(a) {}
     ~UniquePreparsed()
     {
-        if (data)
-            HidD_FreePreparsedData(data);
+        if (data && api.freePreparsedData)
+            api.freePreparsedData(data);
     }
+    UniquePreparsed(const UniquePreparsed&) = delete;
+    UniquePreparsed& operator=(const UniquePreparsed&) = delete;
 };
 
 struct HidColl {
@@ -179,10 +251,12 @@ bool ReadReportTimed(HANDLE h, std::vector<uint8_t>& buf, DWORD timeoutMs)
     return false;
 }
 
-std::vector<HidColl> EnumerateHidCollections()
+std::vector<HidColl> EnumerateHidCollections(const HidApi& api)
 {
+    if (!api)
+        return {};
     GUID hidGuid{};
-    HidD_GetHidGuid(&hidGuid);
+    api.getHidGuid(&hidGuid);
     HDEVINFO set = SetupDiGetClassDevsW(&hidGuid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (set == INVALID_HANDLE_VALUE)
         return {};
@@ -205,29 +279,28 @@ std::vector<HidColl> EnumerateHidCollections()
         UniqueHandle h(CreateFileW(det->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
         if (!h)
             continue;
-        HIDD_ATTRIBUTES attr{};
-        attr.Size = sizeof(attr);
-        if (!HidD_GetAttributes(h.Get(), &attr))
+        HiddAttributes attr{};
+        if (!api.getAttributes(h.Get(), &attr))
             continue;
-        UniquePreparsed pp;
-        HIDP_CAPS caps{};
-        if (!HidD_GetPreparsedData(h.Get(), &pp.data) || HidP_GetCaps(pp.data, &caps) != HIDP_STATUS_SUCCESS)
+        UniquePreparsed pp(api);
+        HidpCaps caps{};
+        if (!api.getPreparsedData(h.Get(), &pp.data) || api.getCaps(pp.data, &caps) != kHidpStatusSuccess)
             continue;
         std::array<wchar_t, 128> prodBuf{};
         std::wstring prod;
-        if (HidD_GetProductString(h.Get(), prodBuf.data(), static_cast<ULONG>(prodBuf.size() * sizeof(wchar_t))))
+        if (api.getProductString(h.Get(), prodBuf.data(), static_cast<ULONG>(prodBuf.size() * sizeof(wchar_t))))
             prod = Trim(prodBuf.data());
 
         HidColl c;
         c.path = det->DevicePath;
         c.product = std::move(prod);
-        c.vid = attr.VendorID;
-        c.pid = attr.ProductID;
-        c.page = caps.UsagePage;
-        c.usage = caps.Usage;
-        c.inLen = caps.InputReportByteLength;
-        c.outLen = caps.OutputReportByteLength;
-        c.featLen = caps.FeatureReportByteLength;
+        c.vid = attr.vendorId;
+        c.pid = attr.productId;
+        c.page = caps.usagePage;
+        c.usage = caps.usage;
+        c.inLen = caps.inputReportByteLength;
+        c.outLen = caps.outputReportByteLength;
+        c.featLen = caps.featureReportByteLength;
         out.push_back(std::move(c));
     }
     return out;
@@ -240,12 +313,12 @@ UniqueHandle OpenHidRw(const std::wstring& path)
     return UniqueHandle(raw);
 }
 
-std::optional<std::pair<int, bool>> QueryMchoseG3(const HidColl& c)
+std::optional<std::pair<int, bool>> QueryMchoseG3(const HidApi& api, const HidColl& c)
 {
     UniqueHandle h = OpenHidRw(c.path);
     if (!h)
         return std::nullopt;
-    HidD_FlushQueue(h.Get());
+    api.flushQueue(h.Get());
     std::vector<uint8_t> req(c.outLen, 0);
     constexpr std::array<uint8_t, 9> kFrame = {0x00, 0x55, 0x30, 0xA5, 0x0B, 0x2E, 0x01, 0x01, 0x01};
     std::copy(kFrame.begin(), kFrame.end(), req.begin());
@@ -261,12 +334,12 @@ std::optional<std::pair<int, bool>> QueryMchoseG3(const HidColl& c)
     return std::nullopt;
 }
 
-std::optional<std::pair<int, bool>> QueryMchoseGlw(const HidColl& c)
+std::optional<std::pair<int, bool>> QueryMchoseGlw(const HidApi& api, const HidColl& c)
 {
     UniqueHandle h = OpenHidRw(c.path);
     if (!h)
         return std::nullopt;
-    HidD_FlushQueue(h.Get());
+    api.flushQueue(h.Get());
     std::vector<uint8_t> req(c.outLen, 0);
     constexpr std::array<uint8_t, 9> kFrame = {0x00, 0x55, 0x05, 0x00, 0x38, 0x38, 0x00, 0x00, 0x00};
     std::copy(kFrame.begin(), kFrame.end(), req.begin());
@@ -282,7 +355,7 @@ std::optional<std::pair<int, bool>> QueryMchoseGlw(const HidColl& c)
     return std::nullopt;
 }
 
-std::optional<std::pair<int, bool>> QueryMchoseFeature(const HidColl& c, uint8_t reportId, bool isA5Ultra)
+std::optional<std::pair<int, bool>> QueryMchoseFeature(const HidApi& api, const HidColl& c, uint8_t reportId, bool isA5Ultra)
 {
     UniqueHandle h = OpenHidRw(c.path);
     if (!h)
@@ -290,7 +363,7 @@ std::optional<std::pair<int, bool>> QueryMchoseFeature(const HidColl& c, uint8_t
     std::vector<uint8_t> feat(c.featLen, 0xFF);
     feat[0] = reportId;
     feat[1] = static_cast<uint8_t>(0x06 ^ 0xFF);
-    if (!HidD_SetFeature(h.Get(), feat.data(), static_cast<ULONG>(feat.size())))
+    if (!api.setFeature(h.Get(), feat.data(), static_cast<ULONG>(feat.size())))
         return std::nullopt;
 
     UniqueHandle waitEvt(CreateEventW(nullptr, TRUE, FALSE, nullptr));
@@ -299,12 +372,12 @@ std::optional<std::pair<int, bool>> QueryMchoseFeature(const HidColl& c, uint8_t
 
     std::vector<uint8_t> reply(c.featLen, 0);
     reply[0] = reportId;
-    if (!HidD_GetFeature(h.Get(), reply.data(), static_cast<ULONG>(reply.size())))
+    if (!api.getFeature(h.Get(), reply.data(), static_cast<ULONG>(reply.size())))
         return std::nullopt;
     return DecodeMchoseFeatureReply(reply.data(), reply.size(), isA5Ultra);
 }
 
-void PollMchoseG3(const std::vector<HidColl>& colls, std::vector<HidBatteryReading>& out, std::set<uint32_t>& claimedVidPid)
+void PollMchoseG3(const HidApi& api, const std::vector<HidColl>& colls, std::vector<HidBatteryReading>& out, std::set<uint32_t>& claimedVidPid)
 {
     const std::wstring key = L"mchose:g3v2";
     for (uint16_t pid : {kPidG3Cable, kPidG3Receiver}) {
@@ -317,7 +390,7 @@ void PollMchoseG3(const std::vector<HidColl>& colls, std::vector<HidBatteryReadi
             if (c.vid == kVidMchose && c.pid == pid && c.page == 0xFF01 && c.usage == 0x0010 && c.outLen >= 65 && c.inLen >= 65) {
                 hasMatchingColl = true;
                 if (!reading)
-                    reading = QueryMchoseG3(c);
+                    reading = QueryMchoseG3(api, c);
             }
         }
         if (!hasMatchingColl)
@@ -344,7 +417,7 @@ void PollMchoseG3(const std::vector<HidColl>& colls, std::vector<HidBatteryReadi
     }
 }
 
-void PollMchoseGlwKeyboards(const std::vector<HidColl>& colls, std::vector<HidBatteryReading>& out, std::set<uint32_t>& claimedVidPid)
+void PollMchoseGlwKeyboards(const HidApi& api, const std::vector<HidColl>& colls, std::vector<HidBatteryReading>& out, std::set<uint32_t>& claimedVidPid)
 {
     for (uint16_t pid : {kPidGlwKeyboard, kPidMix87Keyboard}) {
         const uint32_t vp = (static_cast<uint32_t>(kVidMchose) << 16) | pid;
@@ -367,7 +440,7 @@ void PollMchoseGlwKeyboards(const std::vector<HidColl>& colls, std::vector<HidBa
         if (ContainsInsensitive(name, L"k87s"))
             continue;
         claimedVidPid.insert(vp);
-        const std::optional<std::pair<int, bool>> res = QueryMchoseGlw(*target);
+        const std::optional<std::pair<int, bool>> res = QueryMchoseGlw(api, *target);
         HidBatteryReading r;
         r.key = L"mchose:" + Hex4(kVidMchose) + L":" + Hex4(pid);
         r.name = name;
@@ -402,7 +475,7 @@ bool MatchesMchoseFeatureTarget(const HidColl& c, bool& outIsA5Ultra)
     return false;
 }
 
-void PollMchoseFeatureMice(const std::vector<HidColl>& colls, std::vector<HidBatteryReading>& out, std::set<uint32_t>& claimedVidPid)
+void PollMchoseFeatureMice(const HidApi& api, const std::vector<HidColl>& colls, std::vector<HidBatteryReading>& out, std::set<uint32_t>& claimedVidPid)
 {
     for (const HidColl& c : colls) {
         bool isA5Ultra = false;
@@ -416,7 +489,7 @@ void PollMchoseFeatureMice(const std::vector<HidColl>& colls, std::vector<HidBat
         std::optional<std::pair<int, bool>> res;
         const std::array<uint8_t, 2> reports = isA5Ultra ? std::array<uint8_t, 2>{0x11, 0x11} : std::array<uint8_t, 2>{0x12, 0x11};
         for (size_t i = 0; i < (isA5Ultra ? 1u : 2u) && !res; ++i)
-            res = QueryMchoseFeature(c, reports[i], isA5Ultra);
+            res = QueryMchoseFeature(api, c, reports[i], isA5Ultra);
 
         HidBatteryReading r;
         r.key = L"mchose:" + Hex4(c.vid) + L":" + Hex4(c.pid);
@@ -597,12 +670,13 @@ std::vector<HidBatteryReading> ParseBatteryHubJson(const std::wstring& utf16Json
 
 std::vector<HidBatteryReading> ReadHidBatteries()
 {
-    const std::vector<HidColl> colls = EnumerateHidCollections();
+    const HidApi api;
+    const std::vector<HidColl> colls = EnumerateHidCollections(api);
     std::vector<HidBatteryReading> out;
     std::set<uint32_t> claimedVidPid;
-    PollMchoseG3(colls, out, claimedVidPid);
-    PollMchoseGlwKeyboards(colls, out, claimedVidPid);
-    PollMchoseFeatureMice(colls, out, claimedVidPid);
+    PollMchoseG3(api, colls, out, claimedVidPid);
+    PollMchoseGlwKeyboards(api, colls, out, claimedVidPid);
+    PollMchoseFeatureMice(api, colls, out, claimedVidPid);
     return out;
 }
 

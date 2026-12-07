@@ -281,13 +281,13 @@ internal static partial class WidgetFaces
                         }
                         break;
                     }
-                    const double medPad = 16;
-                    Text(c, Loc.T("Peripherals"), medPad + 1, medPad - 2, w - medPad - 80, medPad + 16, 12.5, p.Sub, 2, 0, p);
-                    Text(c, "4 · " + Loc.T("Connected"), w / 2, medPad - 1, w - medPad - 1, medPad + 16, 11, p.Sub, 0, 2, p);
-                    double colW = (w - 2 * medPad) / 4, rad = 25, ringY = 68;
+                    const double MedPad = 16;
+                    Text(c, Loc.T("Peripherals"), MedPad + 1, MedPad - 2, w - MedPad - 80, MedPad + 16, 12.5, p.Sub, 2, 0, p);
+                    Text(c, "4 · " + Loc.T("Connected"), w / 2, MedPad - 1, w - MedPad - 1, MedPad + 16, 11, p.Sub, 0, 2, p);
+                    double colW = (w - 2 * MedPad) / 4, rad = 25, ringY = 68;
                     for (int i = 0; i < 4; i++)
                     {
-                        double cx = medPad + colW * (i + 0.5);
+                        double cx = MedPad + colW * (i + 0.5);
                         Arc(c, cx, ringY, rad, -90, 360, p.Track, 6, false);
                         Arc(c, cx, ringY, rad, -90, 360 * d[i].Pct / 100.0, Col(d[i].Pct), 6, true);
                         Glyph(c, d[i].Glyph, cx - rad, ringY - rad, cx + rad, ringY + rad, 19, p.Text);
