@@ -112,10 +112,7 @@ std::vector<uint8_t> ReadEdid(const std::wstring& deviceId)
     return bytes;
 }
 
-wchar_t EdidLetter(unsigned value)
-{
-    return value >= 1 && value <= 26 ? wchar_t(L'A' + wchar_t(value) - 1) : L'\0';
-}
+wchar_t EdidLetter(unsigned value) { return value >= 1 && value <= 26 ? wchar_t(L'A' + wchar_t(value) - 1) : L'\0'; }
 
 // "AOC 24G15" where the EDID says so, empty otherwise: the caller falls back to its own wording.
 std::wstring DisplayName(const std::wstring& deviceId)

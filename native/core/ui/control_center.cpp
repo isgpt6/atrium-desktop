@@ -118,10 +118,7 @@ float ControlCenter::PeriphOffset() const { return peripherals_.empty() ? 0.f : 
 // none plugged in means no room taken at all.
 float ControlCenter::DdcHeight() const { return float(ddc_.size()) * (kSliderH + kGap); }
 
-float ControlCenter::MainHeight() const
-{
-    return PeriphOffset() + kTopH + kGap + ModulesHeight() + kSliderH + kGap + DdcHeight() + kSliderH;
-}
+float ControlCenter::MainHeight() const { return PeriphOffset() + kTopH + kGap + ModulesHeight() + kSliderH + kGap + DdcHeight() + kSliderH; }
 
 float ControlCenter::PageHeight(Page page) const
 {
