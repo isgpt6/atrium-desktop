@@ -638,11 +638,11 @@ std::optional<std::pair<int, bool>> DecodeMchoseFeatureReply(const uint8_t* data
     const auto payload = std::span(data, len).subspan(2, 11);
     if (std::ranges::all_of(payload, [](uint8_t b) { return (b ^ 0xFF) == 0; }))
         return std::make_pair(-1, false);
-    const uint16_t vid = static_cast<uint16_t>((data[2] ^ 0xFF) | ((data[3] ^ 0xFF) << 8));
+    const auto vid = static_cast<uint16_t>((data[2] ^ 0xFF) | ((data[3] ^ 0xFF) << 8));
     if (isA5Ultra) {
         if (vid != 0x0001 && vid != 0x0BDA)
             return std::nullopt;
-        const uint16_t pid = static_cast<uint16_t>((data[4] ^ 0xFF) | ((data[5] ^ 0xFF) << 8));
+        const auto pid = static_cast<uint16_t>((data[4] ^ 0xFF) | ((data[5] ^ 0xFF) << 8));
         if (pid != kPidA5Ultra)
             return std::nullopt;
     } else if (vid != kVidMchose && vid != kVidMchoseAlt && vid != kVidA5V2Ultra) {
