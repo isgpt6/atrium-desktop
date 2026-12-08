@@ -1,5 +1,6 @@
 #include "shell/hid_batteries.h"
 
+#include "log.h"
 #include "win32_path.h"
 
 #include <windows.h>
@@ -184,6 +185,52 @@ std::wstring Hex4(uint16_t v)
     return out;
 }
 
+// ATRIUM_HID_DEBUG=1 turns on a raw dump of every request and reply, so a report whose bytes do not
+// mean what the decoder assumes can be matched against the vendor utility's own reading.
+bool BatteryTraceEnabled()
+{
+    static const bool on = [] {
+        std::array<wchar_t, 8> value{};
+        const DWORD n = GetEnvironmentVariableW(L"ATRIUM_HID_DEBUG", value.data(), static_cast<DWORD>(value.size()));
+        return n > 0 && n < value.size() && std::wstring_view(value.data(), n) != L"0";
+    }();
+    return on;
+}
+
+void AppendHexBytes(std::wstring& out, const uint8_t* data, size_t len)
+{
+    constexpr std::wstring_view kDigits = L"0123456789abcdef";
+    for (size_t i = 0; i < len; ++i) {
+        if (i)
+            out.push_back(L' ');
+        out.push_back(kDigits[(data[i] >> 4) & 0xFU]);
+        out.push_back(kDigits[data[i] & 0xFU]);
+    }
+}
+
+void TraceReport(const wchar_t* tag, const wchar_t* dir, const uint8_t* data, size_t len, size_t cap)
+{
+    if (!BatteryTraceEnabled())
+        return;
+    const size_t shown = len < cap ? len : cap;
+    std::wstring hex;
+    hex.reserve(shown * 3);
+    AppendHexBytes(hex, data, shown);
+    if (shown < len)
+        hex += L" ...";
+    Log(L"hid[%s] %s %u/%u: %s", tag, dir, static_cast<unsigned>(shown), static_cast<unsigned>(len), hex.c_str());
+}
+
+void TraceVerdict(const wchar_t* tag, const std::optional<std::pair<int, bool>>& res)
+{
+    if (!BatteryTraceEnabled())
+        return;
+    if (res)
+        Log(L"hid[%s] -> %d%% charging=%d", tag, res->first, res->second ? 1 : 0);
+    else
+        Log(L"hid[%s] -> no reply", tag);
+}
+
 std::wstring Trim(std::wstring s)
 {
     while (!s.empty() && std::iswspace(s.front()))
@@ -326,18 +373,26 @@ std::optional<std::pair<int, bool>> QueryMchoseG3(const HidApi& api, const HidCo
     if (!h)
         return std::nullopt;
     api.flushQueue(h.get());
+    const std::wstring tag = L"g3:" + Hex4(c.pid);
     std::vector<uint8_t> req(c.outLen, 0);
     constexpr std::array<uint8_t, 9> kFrame = {0x00, 0x55, 0x30, 0xA5, 0x0B, 0x2E, 0x01, 0x01, 0x01};
     std::ranges::copy(kFrame, req.begin());
-    if (!WriteReportTimed(h.get(), req))
+    if (!WriteReportTimed(h.get(), req)) {
+        TraceVerdict(tag.c_str(), std::nullopt);
         return std::nullopt;
+    }
+    TraceReport(tag.c_str(), L"tx", req.data(), req.size(), 12);
     std::vector<uint8_t> inBuf(c.inLen, 0);
     for (int attempt = 0; attempt < 5; ++attempt) {
         if (!ReadReportTimed(h.get(), inBuf, kHidIoTimeoutMs))
             break;
-        if (auto res = DecodeMchoseG3Reply(inBuf.data(), inBuf.size()))
+        TraceReport(tag.c_str(), L"rx", inBuf.data(), inBuf.size(), 40);
+        if (auto res = DecodeMchoseG3Reply(inBuf.data(), inBuf.size())) {
+            TraceVerdict(tag.c_str(), res);
             return res;
+        }
     }
+    TraceVerdict(tag.c_str(), std::nullopt);
     return std::nullopt;
 }
 
@@ -347,18 +402,27 @@ std::optional<std::pair<int, bool>> QueryMchoseGlw(const HidApi& api, const HidC
     if (!h)
         return std::nullopt;
     api.flushQueue(h.get());
+    const std::wstring tag = L"glw:" + Hex4(c.pid);
     std::vector<uint8_t> req(c.outLen, 0);
     constexpr std::array<uint8_t, 9> kFrame = {0x00, 0x55, 0x05, 0x00, 0x38, 0x38, 0x00, 0x00, 0x00};
     std::ranges::copy(kFrame, req.begin());
-    if (!WriteReportTimed(h.get(), req))
+    if (!WriteReportTimed(h.get(), req)) {
+        TraceVerdict(tag.c_str(), std::nullopt);
         return std::nullopt;
+    }
+    TraceReport(tag.c_str(), L"tx", req.data(), req.size(), 12);
     std::vector<uint8_t> inBuf(c.inLen, 0);
     for (int attempt = 0; attempt < 5; ++attempt) {
         if (!ReadReportTimed(h.get(), inBuf, kHidIoTimeoutMs))
             break;
-        if (auto res = DecodeMchoseGlwReply(inBuf.data(), inBuf.size()))
+        // The level byte sits at payload[32], past the head a short read shows: dump the whole frame.
+        TraceReport(tag.c_str(), L"rx", inBuf.data(), inBuf.size(), 48);
+        if (auto res = DecodeMchoseGlwReply(inBuf.data(), inBuf.size())) {
+            TraceVerdict(tag.c_str(), res);
             return res;
+        }
     }
+    TraceVerdict(tag.c_str(), std::nullopt);
     return std::nullopt;
 }
 
@@ -367,11 +431,15 @@ std::optional<std::pair<int, bool>> QueryMchoseFeature(const HidApi& api, const 
     UniqueHandle h = OpenHidRw(c.path);
     if (!h)
         return std::nullopt;
+    const std::wstring tag = std::wstring(L"feature:") + Hex4(reportId);
     std::vector<uint8_t> feat(c.featLen, 0xFF);
     feat[0] = reportId;
     feat[1] = static_cast<uint8_t>(0x06 ^ 0xFF);
-    if (!api.setFeature(h.get(), feat.data(), static_cast<ULONG>(feat.size())))
+    if (!api.setFeature(h.get(), feat.data(), static_cast<ULONG>(feat.size()))) {
+        TraceVerdict(tag.c_str(), std::nullopt);
         return std::nullopt;
+    }
+    TraceReport(tag.c_str(), L"tx", feat.data(), feat.size(), 16);
 
     UniqueHandle waitEvt = WrapHandle(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     if (waitEvt)
@@ -379,9 +447,14 @@ std::optional<std::pair<int, bool>> QueryMchoseFeature(const HidApi& api, const 
 
     std::vector<uint8_t> reply(c.featLen, 0);
     reply[0] = reportId;
-    if (!api.getFeature(h.get(), reply.data(), static_cast<ULONG>(reply.size())))
+    if (!api.getFeature(h.get(), reply.data(), static_cast<ULONG>(reply.size()))) {
+        TraceVerdict(tag.c_str(), std::nullopt);
         return std::nullopt;
-    return DecodeMchoseFeatureReply(reply.data(), reply.size(), isA5Ultra);
+    }
+    TraceReport(tag.c_str(), L"rx", reply.data(), reply.size(), 16);
+    const auto res = DecodeMchoseFeatureReply(reply.data(), reply.size(), isA5Ultra);
+    TraceVerdict(tag.c_str(), res);
+    return res;
 }
 
 void PollMchoseG3(const HidApi& api, const std::vector<HidColl>& colls, std::vector<HidBatteryReading>& out, std::set<uint32_t>& claimedVidPid)
@@ -702,6 +775,11 @@ std::vector<HidBatteryReading> ReadHidBatteries()
     PollMchoseG3(api, colls, out, claimedVidPid);
     PollMchoseGlwKeyboards(api, colls, out, claimedVidPid);
     PollMchoseFeatureMice(api, colls, out, claimedVidPid);
+    if (BatteryTraceEnabled()) {
+        Log(L"hid: %u collections, %u readings", static_cast<unsigned>(colls.size()), static_cast<unsigned>(out.size()));
+        for (const HidBatteryReading& r : out)
+            Log(L"hid: %s -> %d%% charging=%d present=%d", r.name.c_str(), r.percent, r.charging ? 1 : 0, r.present ? 1 : 0);
+    }
     return out;
 }
 
