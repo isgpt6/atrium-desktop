@@ -150,6 +150,11 @@ add_library(atrium_core_lib STATIC
     shell/bluetooth_batteries.cpp
     shell/hid_batteries.cpp
     shell/ddc_brightness.cpp
+    shell/earbuds/earbuds_config.cpp
+    shell/earbuds/earbuds_fake.cpp
+    shell/earbuds/earbuds_frame.cpp
+    shell/earbuds/earbuds_messages.cpp
+    shell/earbuds/earbuds_session.cpp
     shell/network_monitor.cpp
     shell/logon_task.cpp
     ui/window_peek.cpp

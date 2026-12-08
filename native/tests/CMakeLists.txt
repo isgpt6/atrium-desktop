@@ -46,6 +46,7 @@ add_executable(atrium_unit_tests
     parsers.cpp
     peripheral_batteries.cpp
     ddc_brightness.cpp
+    earbuds_protocol.cpp
     persistence_recovery.cpp
     power_card_hit.cpp
     quick_toggles.cpp

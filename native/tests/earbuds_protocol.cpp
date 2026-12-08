@@ -1,0 +1,361 @@
+#include "shell/earbuds/earbuds_fake.h"
+#include "shell/earbuds/earbuds_frame.h"
+#include "shell/earbuds/earbuds_messages.h"
+#include "shell/earbuds/earbuds_session.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdint>
+#include <vector>
+
+using atrium::earbuds::Battery;
+using atrium::earbuds::Cell;
+using atrium::earbuds::Decoder;
+using atrium::earbuds::DefaultConfig;
+using atrium::earbuds::EncodePacket;
+using atrium::earbuds::FakeDevice;
+using atrium::earbuds::MaskOfIndex;
+using atrium::earbuds::NoiseMode;
+using atrium::earbuds::Packet;
+using atrium::earbuds::ParseBattery;
+using atrium::earbuds::ParseNoise;
+using atrium::earbuds::Session;
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+using Clock = std::chrono::steady_clock;
+
+// The query the protocol notes recorded on an Enco X4, and the answer it drew.
+const Bytes kQueryBattery{0xAA, 0x07, 0x00, 0x00, 0x06, 0x01, 0xF0, 0x00, 0x00};
+const Bytes kAnswerBattery{0xAA, 0x0F, 0x00, 0x00, 0x06, 0x81, 0xF0, 0x08, 0x00, 0x00, 0x03, 0x01, 0xC6, 0x02, 0xC6, 0x03, 0x46};
+
+Bytes Fragment(uint8_t control, uint8_t number, const Bytes& chunk)
+{
+    Bytes out{0xAA, uint8_t(chunk.size() + 3), control, 0x00, number};
+    out.insert(out.end(), chunk.begin(), chunk.end());
+    return out;
+}
+
+Bytes Concat(Bytes a, const Bytes& b)
+{
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+} // namespace
+
+TEST(EarbudsFrameTest, EncodesTheQueryTheNotesRecorded)
+{
+    EXPECT_EQ(EncodePacket(0x0106, 0xF0, {}), kQueryBattery);
+}
+
+TEST(EarbudsFrameTest, DecodesTheAnswerTheNotesRecorded)
+{
+    Decoder decoder;
+    decoder.Feed(kAnswerBattery);
+    Packet packet;
+    ASSERT_TRUE(decoder.Next(packet));
+    EXPECT_EQ(packet.command, 0x8106);
+    EXPECT_EQ(packet.seq, 0xF0);
+    const Bytes payload{0x00, 0x00, 0x03, 0x01, 0xC6, 0x02, 0xC6, 0x03, 0x46};
+    EXPECT_EQ(packet.payload, payload);
+    EXPECT_FALSE(decoder.Next(packet)); // nothing else in the stream
+}
+
+TEST(EarbudsFrameTest, WaitsForAHalfArrivedFrame)
+{
+    Decoder decoder;
+    for (size_t i = 0; i < kAnswerBattery.size(); ++i) {
+        decoder.Feed(&kAnswerBattery[i], 1);
+        Packet packet;
+        if (i + 1 < kAnswerBattery.size())
+            EXPECT_FALSE(decoder.Next(packet)) << "answered at byte " << i;
+        else
+            EXPECT_TRUE(decoder.Next(packet));
+    }
+}
+
+TEST(EarbudsFrameTest, TakesTwoFramesFromOneRead)
+{
+    Decoder decoder;
+    decoder.Feed(Concat(kAnswerBattery, kAnswerBattery));
+    Packet packet;
+    EXPECT_TRUE(decoder.Next(packet));
+    EXPECT_TRUE(decoder.Next(packet));
+    EXPECT_FALSE(decoder.Next(packet));
+}
+
+TEST(EarbudsFrameTest, FindsTheFrameBehindStrayBytes)
+{
+    Decoder decoder;
+    decoder.Feed(Concat(Bytes{0x00, 0x13, 0x37}, kAnswerBattery));
+    Packet packet;
+    ASSERT_TRUE(decoder.Next(packet));
+    EXPECT_EQ(packet.command, 0x8106);
+}
+
+TEST(EarbudsFrameTest, KeepsAPayloadThatContainsTheStartByte)
+{
+    const Bytes payload{0xAA, 0xAA, 0x00};
+    Decoder decoder;
+    decoder.Feed(Concat(EncodePacket(0x8106, 0x01, payload), kAnswerBattery));
+    Packet packet;
+    ASSERT_TRUE(decoder.Next(packet));
+    EXPECT_EQ(packet.payload, payload);
+    ASSERT_TRUE(decoder.Next(packet)); // the frame behind it was not swallowed
+    EXPECT_EQ(packet.command, 0x8106);
+    EXPECT_EQ(packet.seq, 0xF0);
+}
+
+TEST(EarbudsFrameTest, ReassemblesAFragmentedPacket)
+{
+    const Bytes payload{0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+    const Bytes whole = EncodePacket(0x0106, 0xF0, payload);
+    const Bytes packet(whole.begin() + 4, whole.end()); // the application packet alone
+    const size_t half = packet.size() / 2;
+    const Bytes first(packet.begin(), packet.begin() + std::ptrdiff_t(half));
+    const Bytes second(packet.begin() + std::ptrdiff_t(half), packet.end());
+
+    Decoder decoder;
+    decoder.Feed(Concat(Fragment(0x01, 0, first), Fragment(0x03, 1, second)));
+    Packet out;
+    ASSERT_TRUE(decoder.Next(out));
+    EXPECT_EQ(out.payload, payload);
+    EXPECT_EQ(out.command, 0x0106);
+}
+
+TEST(EarbudsFrameTest, IgnoresAFragmentWhoseStartWasLost)
+{
+    const Bytes payload{0x01, 0x02};
+    const Bytes whole = EncodePacket(0x0106, 0xF0, payload);
+    const Bytes packet(whole.begin() + 4, whole.end());
+    Decoder decoder;
+    decoder.Feed(Fragment(0x03, 1, packet));
+    Packet out;
+    EXPECT_FALSE(decoder.Next(out));
+}
+
+TEST(EarbudsBatteryTest, ReadsTheCaseAndTheChargingBits)
+{
+    const Bytes payload{0x00, 0x03, 0x01, 0xC6, 0x02, 0xC6, 0x03, 0x46};
+    Battery battery;
+    ASSERT_TRUE(ParseBattery(payload, battery));
+    EXPECT_EQ(battery.left.percent, 70);
+    EXPECT_TRUE(battery.left.charging);
+    EXPECT_EQ(battery.right.percent, 70);
+    EXPECT_EQ(battery.box.percent, 70);
+    EXPECT_FALSE(battery.box.charging);
+    EXPECT_TRUE(battery.boxReported);
+}
+
+TEST(EarbudsBatteryTest, LeavesTheCaseUnspokenOfOnceTheBudsAreOut)
+{
+    const Bytes payload{0x01, 0x02, 0x01, 0x5A, 0x02, 0x5A};
+    Battery battery;
+    ASSERT_TRUE(ParseBattery(payload, battery));
+    EXPECT_EQ(battery.left.percent, 90);
+    EXPECT_EQ(battery.right.percent, 90);
+    EXPECT_FALSE(battery.box.known);
+    EXPECT_FALSE(battery.boxReported);
+}
+
+TEST(EarbudsBatteryTest, RefusesAReportWhoseCountDisagreesWithItsLength)
+{
+    const Bytes payload{0x00, 0x03, 0x01, 0xC6};
+    Battery battery;
+    EXPECT_FALSE(ParseBattery(payload, battery));
+}
+
+TEST(EarbudsMessagesTest, MasksAnIndexLeastBytesLittleEndian)
+{
+    EXPECT_EQ(MaskOfIndex(4), Bytes({0x10}));
+    EXPECT_EQ(MaskOfIndex(3), Bytes({0x08}));
+    EXPECT_EQ(MaskOfIndex(8), Bytes({0x00, 0x01}));
+    EXPECT_EQ(MaskOfIndex(13), Bytes({0x00, 0x20})); // two bytes once past the eighth index
+    EXPECT_TRUE(MaskOfIndex(-1).empty());
+}
+
+TEST(EarbudsMessagesTest, FindsTheModeInAMask)
+{
+    int index = -1;
+    ASSERT_TRUE(ParseNoise(Bytes({0x00, 0x01, 0x01, 0x10}), index));
+    EXPECT_EQ(index, 4);
+    ASSERT_TRUE(ParseNoise(Bytes({0x00, 0x01, 0x01, 0x00, 0x20}), index));
+    EXPECT_EQ(index, 13);
+    EXPECT_FALSE(ParseNoise(Bytes({0x00, 0x01, 0x01, 0x00}), index));
+}
+
+TEST(EarbudsMessagesTest, NamesTheModesTheTreeHolds)
+{
+    const auto& config = DefaultConfig();
+    EXPECT_EQ(atrium::earbuds::ModeOfIndex(3, config), NoiseMode::Off);
+    EXPECT_EQ(atrium::earbuds::ModeOfIndex(4, config), NoiseMode::Anc);
+    EXPECT_EQ(atrium::earbuds::ModeOfIndex(8, config), NoiseMode::Transparency);
+    EXPECT_EQ(atrium::earbuds::ModeOfIndex(1, config), NoiseMode::Anc); // a top-level index
+    EXPECT_EQ(atrium::earbuds::ModeOfIndex(42, config), NoiseMode::Unknown);
+}
+
+namespace {
+
+// A session wired to a fake device: everything the real one does between the socket and the panel.
+struct Rig {
+    FakeDevice device;
+    Session session;
+    Clock::time_point now = Clock::time_point(std::chrono::seconds(1000));
+
+    void Pump()
+    {
+        for (int round = 0; round < 8; ++round) {
+            const Bytes out = session.TakeOutgoing();
+            if (out.empty())
+                return;
+            Bytes reply;
+            device.Write(out.data(), out.size(), reply);
+            if (!reply.empty())
+                session.OnData(reply.data(), reply.size(), now);
+        }
+    }
+    void Connect()
+    {
+        session.OnConnected(now);
+        Pump();
+    }
+    void Advance(std::chrono::seconds by)
+    {
+        now += by;
+        session.Tick(now);
+        Pump();
+    }
+};
+
+Cell Full(int percent, bool charging)
+{
+    Cell cell;
+    cell.percent = percent;
+    cell.charging = charging;
+    cell.known = true;
+    return cell;
+}
+
+} // namespace
+
+TEST(EarbudsSessionTest, ReadsTheStateAsSoonAsTheChannelOpens)
+{
+    Rig rig;
+    rig.device.battery.left = Full(87, false);
+    rig.device.battery.right = Full(92, false);
+    rig.device.battery.box = Full(18, false);
+    rig.Connect();
+    EXPECT_TRUE(rig.session.Connected());
+    EXPECT_EQ(rig.session.Cells().left.percent, 87);
+    EXPECT_EQ(rig.session.Cells().right.percent, 92);
+    EXPECT_EQ(rig.session.Cells().box.percent, 18);
+    EXPECT_EQ(rig.session.Noise(), NoiseMode::Anc); // the fake reports index 4
+    EXPECT_TRUE(rig.session.Worn().inEar);
+}
+
+TEST(EarbudsSessionTest, AsksAgainOnlyWhenThePollIsDue)
+{
+    Rig rig;
+    rig.device.battery.left = Full(50, false);
+    rig.Connect();
+    const int asked = rig.device.queries;
+    rig.Advance(std::chrono::seconds(20));
+    EXPECT_EQ(rig.device.queries, asked); // never a poll per tick
+    rig.device.battery.left = Full(49, false);
+    rig.Advance(std::chrono::seconds(11));
+    EXPECT_EQ(rig.device.queries, asked + 1);
+    EXPECT_EQ(rig.session.Cells().left.percent, 49);
+}
+
+TEST(EarbudsSessionTest, KeepsTheLastCaseReadingOnceItStopsBeingReported)
+{
+    Rig rig;
+    rig.device.battery.left = Full(80, true);
+    rig.device.battery.right = Full(80, true);
+    rig.device.battery.box = Full(64, false);
+    rig.Connect();
+    rig.device.reportBox = false; // the buds came out
+    rig.Advance(std::chrono::seconds(30));
+    EXPECT_EQ(rig.session.Cells().box.percent, 64);
+    EXPECT_FALSE(rig.session.Cells().boxReported);
+    const auto age = rig.session.CaseAge(rig.now);
+    ASSERT_TRUE(age.has_value());
+    EXPECT_GT(age->count(), 0);
+}
+
+TEST(EarbudsSessionTest, ShowsTheCaseAsFreshWhileItIsStillReported)
+{
+    Rig rig;
+    rig.device.battery.left = Full(80, false);
+    rig.device.battery.right = Full(80, false);
+    rig.device.battery.box = Full(64, false);
+    rig.Connect();
+    const auto age = rig.session.CaseAge(rig.now);
+    ASSERT_TRUE(age.has_value());
+    EXPECT_EQ(age->count(), 0);
+}
+
+TEST(EarbudsSessionTest, SwitchesNoiseOnlyAfterTheDeviceAgreed)
+{
+    Rig rig;
+    rig.Connect();
+    rig.session.RequestNoise(NoiseMode::Transparency, rig.now);
+    EXPECT_TRUE(rig.session.Busy()); // nothing is claimed before the answer
+    EXPECT_EQ(rig.session.Noise(), NoiseMode::Anc);
+    rig.Pump();
+    EXPECT_FALSE(rig.session.Busy());
+    EXPECT_EQ(rig.session.Noise(), NoiseMode::Transparency);
+    EXPECT_EQ(rig.device.noiseIndex, 8);
+}
+
+TEST(EarbudsSessionTest, RollsBackANoiseWriteTheDeviceRefused)
+{
+    Rig rig;
+    rig.device.answerNoise = false;
+    rig.Connect();
+    rig.session.RequestNoise(NoiseMode::Off, rig.now);
+    rig.Pump();
+    EXPECT_FALSE(rig.session.Busy());
+    EXPECT_EQ(rig.session.Noise(), NoiseMode::Anc); // what it was before the attempt
+}
+
+TEST(EarbudsSessionTest, ConvergesOnWhatTheDeviceReallyDoes)
+{
+    Rig rig;
+    rig.device.applyNoise = false; // acknowledged, not applied: the awkward case
+    rig.Connect();
+    rig.session.RequestNoise(NoiseMode::Transparency, rig.now);
+    rig.Pump();
+    EXPECT_EQ(rig.session.Noise(), NoiseMode::Transparency); // the answer said so
+    rig.Advance(std::chrono::seconds(30));                  // the next reading tells the truth
+    EXPECT_EQ(rig.session.Noise(), NoiseMode::Anc);
+}
+
+TEST(EarbudsSessionTest, GivesUpOnALinkThatStoppedAnswering)
+{
+    Rig rig;
+    rig.device.silent = true;
+    rig.Connect();
+    EXPECT_FALSE(rig.session.Stalled());
+    rig.Advance(std::chrono::seconds(3)); // the first answer never came
+    EXPECT_FALSE(rig.session.Stalled());
+    rig.Advance(std::chrono::seconds(30)); // the poll asks again
+    rig.Advance(std::chrono::seconds(3));
+    EXPECT_TRUE(rig.session.Stalled());
+}
+
+TEST(EarbudsSessionTest, ForgetsTheDeviceWhenTheChannelDrops)
+{
+    Rig rig;
+    rig.device.battery.left = Full(70, false);
+    rig.device.battery.right = Full(70, false);
+    rig.Connect();
+    rig.session.OnDisconnected();
+    EXPECT_FALSE(rig.session.Connected());
+    rig.session.RequestNoise(NoiseMode::Off, rig.now);
+    rig.Pump();
+    EXPECT_EQ(rig.device.noiseIndex, 4); // nothing was written to a closed channel
+}
