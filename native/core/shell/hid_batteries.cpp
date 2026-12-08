@@ -186,15 +186,13 @@ std::wstring Hex4(uint16_t v)
 }
 
 // ATRIUM_HID_DEBUG=1 turns on a raw dump of every request and reply, so a report whose bytes do not
-// mean what the decoder assumes can be matched against the vendor utility's own reading.
+// mean what the decoder assumes can be matched against the vendor utility's own reading. Read per
+// call, not cached, so the switch works without restarting the shell.
 bool BatteryTraceEnabled()
 {
-    static const bool on = [] {
-        std::array<wchar_t, 8> value{};
-        const DWORD n = GetEnvironmentVariableW(L"ATRIUM_HID_DEBUG", value.data(), static_cast<DWORD>(value.size()));
-        return n > 0 && n < value.size() && std::wstring_view(value.data(), n) != L"0";
-    }();
-    return on;
+    std::array<wchar_t, 8> value{};
+    const DWORD n = GetEnvironmentVariableW(L"ATRIUM_HID_DEBUG", value.data(), static_cast<DWORD>(value.size()));
+    return n > 0 && n < value.size() && std::wstring_view(value.data(), n) != L"0";
 }
 
 void AppendHexBytes(std::wstring& out, const uint8_t* data, size_t len)
