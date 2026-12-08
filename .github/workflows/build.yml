@@ -12,6 +12,10 @@ on:
       force_full:
         type: boolean
         default: false
+      # Release sets this: the tagged commit already passed every tier on main, so only build, test and pack.
+      package_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,12 +46,14 @@ jobs:
         env:
           GH_EVENT: ${{ github.event_name }}
           GH_BASE_REF: ${{ github.base_ref }}
+          GH_REF_TYPE: ${{ github.ref_type }}
+          GH_BEFORE: ${{ github.event.before }}
           FORCE_FULL: ${{ inputs.force_full }}
-        run: ./tools/ci/classify-changes.ps1 -EventName $env:GH_EVENT -BaseRef $env:GH_BASE_REF -ForceFull:($env:FORCE_FULL -eq 'true') -GitHubOutput $env:GITHUB_OUTPUT
+        run: ./tools/ci/classify-changes.ps1 -EventName $env:GH_EVENT -BaseRef $env:GH_BASE_REF -RefType $env:GH_REF_TYPE -Before $env:GH_BEFORE -ForceFull:($env:FORCE_FULL -eq 'true') -GitHubOutput $env:GITHUB_OUTPUT
 
   lint:
     needs: changes
-    if: always() && needs.changes.result == 'success' && needs.changes.outputs.lint == 'true'
+    if: always() && needs.changes.result == 'success' && needs.changes.outputs.lint == 'true' && inputs.package_only != true
     # Visual Studio 2022 (MSVC 14.4x), as the developers': windows-latest moved to Visual Studio 18, whose
     # standard library refuses clang-tidy 19. A newer toolchain is an upgrade of its own (LLVM 20, the baseline).
     runs-on: windows-2022
@@ -118,7 +124,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/atrium-tidy-cache
-          key: tidy-v1-${{ hashFiles('.clang-tidy') }}-${{ github.sha }}
+          # The per-translation-unit cache is content addressed, so keying on the tree it was built from
+          # (not github.sha) lets doc and tooling commits reuse it and unchanged trees restore exactly.
+          # The prefix stays tidy-v1 so entries written under the old sha keys still warm this run.
+          key: tidy-v1-${{ hashFiles('.clang-tidy') }}-${{ hashFiles('native/**/*.h', 'native/**/*.cpp', 'native/**/*.hpp', 'native/**/*.inl') }}
           restore-keys: |
             tidy-v1-${{ hashFiles('.clang-tidy') }}-
       - name: Check localization tables
@@ -180,7 +189,7 @@ jobs:
 
   build-and-test:
     needs: changes
-    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.native == 'true' || needs.changes.outputs.settings == 'true' || needs.changes.outputs.locales == 'true' || needs.changes.outputs.packaging == 'true'
+    if: inputs.package_only == true || needs.changes.outputs.full == 'true' || needs.changes.outputs.native == 'true' || needs.changes.outputs.settings == 'true' || needs.changes.outputs.locales == 'true' || needs.changes.outputs.packaging == 'true'
     runs-on: windows-2022
     timeout-minutes: 45
     env:
@@ -294,7 +303,7 @@ jobs:
 
   asan:
     needs: changes
-    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.native == 'true'
+    if: inputs.package_only != true && (needs.changes.outputs.full == 'true' || needs.changes.outputs.native == 'true')
     runs-on: windows-2022
     timeout-minutes: 20
     env:
@@ -387,7 +396,7 @@ jobs:
 
   debug:
     needs: changes
-    if: inputs.force_full == true || needs.changes.outputs.full == 'true' || (needs.changes.outputs.native == 'true' && github.event_name != 'pull_request')
+    if: inputs.package_only != true && (inputs.force_full == true || needs.changes.outputs.full == 'true' || (needs.changes.outputs.native == 'true' && github.event_name != 'pull_request'))
     runs-on: windows-2022
     timeout-minutes: 25
     env:

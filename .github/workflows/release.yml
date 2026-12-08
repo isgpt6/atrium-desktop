@@ -5,6 +5,11 @@ on:
     tags:
       - 'v[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch:
+    inputs:
+      # Escape hatch for a release re-run on a tag whose main build predates this workflow.
+      skip_green_check:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -68,11 +73,37 @@ jobs:
           echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-  ci:
+  verify-main:
     needs: validate-tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      # The tag is cut from a commit main already built; asking for that verdict again costs a minute,
+      # while re-running lint, ASan and Debug here would cost an hour and prove nothing new.
+      - name: Require a green build for the tagged commit
+        if: inputs.skip_green_check != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          runs=$(gh api "repos/${GH_REPO}/commits/${SHA}/check-runs?filter=latest&per_page=100")
+          conclusion=$(jq -r '[.check_runs[] | select(.name == "ci-gate")] | sort_by(.started_at) | last | .conclusion // "missing"' <<< "$runs")
+          if [[ "$conclusion" != "success" ]]; then
+            echo "::error::No green build workflow for ${SHA} (ci-gate: ${conclusion}). Push this commit to main and wait for the build to pass, then re-tag, or dispatch this workflow on the tag with skip_green_check."
+            exit 1
+          fi
+          echo "ci-gate succeeded for ${SHA}."
+
+  ci:
+    needs: [validate-tag, verify-main]
     uses: ./.github/workflows/build.yml
     with:
       force_full: false
+      package_only: true
 
   publish-draft:
     needs: [validate-tag, ci]

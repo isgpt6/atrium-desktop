@@ -1,7 +1,11 @@
-# Classifies git diff changes for GitHub Actions path filtering and PR fast-tiering.
+# Classifies git diff changes for GitHub Actions path filtering and diff-based fast-tiering.
+# pull_request diffs against the PR base, push diffs against github.event.before, and everything
+# else (schedule, workflow_dispatch, tag pushes) is the full suite by design.
 param(
     [string]$EventName = '',
     [string]$BaseRef = '',
+    [string]$RefType = '',
+    [string]$Before = '',
     [switch]$ForceFull,
     [string]$RepoRoot = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),
     [string[]]$ChangedFiles = $null,
@@ -17,7 +21,7 @@ function Get-ChangeClassification {
         [bool]$BaseUnavailable = $false
     )
 
-    if ($ForceFull -or $EventName -ne 'pull_request' -or $BaseUnavailable) {
+    if ($ForceFull -or $BaseUnavailable) {
         return [ordered]@{
             full      = $true
             lint      = $true
@@ -68,50 +72,81 @@ function Resolve-CiChanges {
     param(
         [string]$EventName = '',
         [string]$BaseRef = '',
+        [string]$RefType = '',
+        [string]$Before = '',
         [switch]$ForceFull,
         [string]$RepoRoot = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),
         [string[]]$ChangedFiles = $null
     )
 
-    if ($ForceFull -or $EventName -ne 'pull_request') {
-        return Get-ChangeClassification -EventName $EventName -ForceFull:([bool]$ForceFull)
-    }
+    $full = { Get-ChangeClassification -EventName $EventName -BaseUnavailable $true }
+
+    if ($ForceFull) { return & $full }
+    # Only the two events that carry a trusted base diff; the rest keep the whole suite.
+    if ($EventName -ne 'pull_request' -and $EventName -ne 'push') { return & $full }
+    # A tag is always cut from a commit main already built: release asks build.yml for packaging only.
+    if ($EventName -eq 'push' -and $RefType -eq 'tag') { return & $full }
 
     if ($null -ne $ChangedFiles) {
         return Get-ChangeClassification -EventName $EventName -ChangedFiles $ChangedFiles
     }
 
-    if (-not $BaseRef) {
-        Write-Host 'Missing pull_request base ref; falling back to full CI.'
-        return Get-ChangeClassification -EventName $EventName -BaseUnavailable $true
+    $base = ''
+    $threeDot = $false
+    if ($EventName -eq 'pull_request') {
+        if (-not $BaseRef) {
+            Write-Host 'Missing pull_request base ref; falling back to full CI.'
+            return & $full
+        }
+        $base = "origin/$BaseRef"
+        $threeDot = $true
+    } else {
+        # A new branch, a deleted ref or a force-push past the recorded tip all arrive as zeros or a stranger.
+        if (-not $Before -or $Before -match '^0+$') {
+            Write-Host 'No usable push base (github.event.before); falling back to full CI.'
+            return & $full
+        }
+        $base = $Before
     }
 
-    $base = "origin/$BaseRef"
     & git -C $RepoRoot rev-parse --verify --quiet "$base^{commit}" *> $null
     if ($LASTEXITCODE -ne 0) {
         $global:LASTEXITCODE = 0
         Write-Host "Base ref $base unavailable; falling back to full CI."
-        return Get-ChangeClassification -EventName $EventName -BaseUnavailable $true
+        return & $full
     }
-    & git -C $RepoRoot merge-base $base HEAD *> $null
-    if ($LASTEXITCODE -ne 0) {
-        $global:LASTEXITCODE = 0
-        Write-Host "No common ancestor with $base; falling back to full CI."
-        return Get-ChangeClassification -EventName $EventName -BaseUnavailable $true
+    # A PR base only has to share history (main may have moved on); a push base must be the real parent,
+    # since anything else turns the range below into a whole-tree patch.
+    if ($threeDot) {
+        & git -C $RepoRoot merge-base $base HEAD *> $null
+        if ($LASTEXITCODE -ne 0) {
+            $global:LASTEXITCODE = 0
+            Write-Host "No common ancestor with $base; falling back to full CI."
+            return & $full
+        }
+    } else {
+        & git -C $RepoRoot merge-base --is-ancestor $base HEAD *> $null
+        if ($LASTEXITCODE -ne 0) {
+            $global:LASTEXITCODE = 0
+            Write-Host "$base is not an ancestor of HEAD; falling back to full CI."
+            return & $full
+        }
     }
 
     # --no-renames emits both old and new paths so moving a file out of native/ or settings/ still triggers its checks.
-    $rawChanged = @(& git -C $RepoRoot -c core.quotepath=false diff --no-renames --name-only "$base...HEAD")
+    $range = if ($threeDot) { "$base...HEAD" } else { "$base..HEAD" }
+    $rawChanged = @(& git -C $RepoRoot -c core.quotepath=false diff --no-renames --name-only $range)
     if ($LASTEXITCODE -ne 0) {
         $global:LASTEXITCODE = 0
-        Write-Host "git diff failed for $base...HEAD; falling back to full CI."
-        return Get-ChangeClassification -EventName $EventName -BaseUnavailable $true
+        Write-Host "git diff failed for $range; falling back to full CI."
+        return & $full
     }
     return Get-ChangeClassification -EventName $EventName -ChangedFiles $rawChanged
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $result = Resolve-CiChanges -EventName $EventName -BaseRef $BaseRef -ForceFull:$ForceFull -RepoRoot $RepoRoot -ChangedFiles $ChangedFiles
+    $result = Resolve-CiChanges -EventName $EventName -BaseRef $BaseRef -RefType $RefType -Before $Before `
+        -ForceFull:$ForceFull -RepoRoot $RepoRoot -ChangedFiles $ChangedFiles
     if ($GitHubOutput) {
         $lines = foreach ($k in $result.Keys) { "$k=$($result[$k].ToString().ToLowerInvariant())" }
         $lines | Out-File -FilePath $GitHubOutput -Append -Encoding utf8

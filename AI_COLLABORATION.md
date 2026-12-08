@@ -75,7 +75,9 @@
 
 ### 3.1 CI 提速与并发规则（`.github/workflows/build.yml` & `release.yml`）
 - **标签并发取消**：`build.yml` 中 `cancel-in-progress` 对所有 `push`（含 tag 重推）均为 `true`，重推同标签时自动取消作废运行，避免阻塞队列。
-- **发版增量静态分析**：`release.yml` 传入 `force_full: false`，`build.yml` 对 `tag` 触发会自动用 `git describe --tags --abbrev=0 'HEAD^'` 回溯上一版本标签作为 `lint.ps1 -Base`，仅对实际变动及受影响单元跑 `clang-tidy`（若改动 `.clang-tidy`、`.clang-format`、`native/CMakeLists.txt` 等全局配置，`tools/lint.ps1` 仍会自动升级为全仓检查）。同时 **全部 488+ 原生测试、Debug、ASan、Settings 检查、打包及真机冒烟验证 100% 保留不删减**。
+- **推送按差异分档**：`tools/ci/classify-changes.ps1` 对 `pull_request` 以 PR base 为基准、对 `push` 以 `github.event.before` 为基准（经 `merge-base --is-ancestor` 校验；零值、非祖先或取不到基准一律回退全量）。纯文档提交（`docs/`、根目录 `*.md`）不再触发任何构建；`schedule`（每周一 03:00）、`workflow_dispatch`、tag 推送与 `force_full: true` 仍是全量入口。判据本身未放宽。
+- **发版只打包、不再复跑审查**：`release.yml` 先由 `verify-main` 确认该 commit 在 main 上的 `ci-gate` 已绿（未绿即失败并提示先推 main；`workflow_dispatch` 可用 `skip_green_check` 绕过），再以 `package_only: true` 调用 `build.yml`，跳过 lint / ASan / Debug，保留全部 488+ 原生测试、Settings 与本地化检查、打包及真机冒烟验证。发版关键路径由约 90 分钟降到约 20 分钟。
+- **tidy 缓存内容寻址**：`build.yml` 的 clang-tidy 结果缓存 key 由 `github.sha` 改为 `native/**` 源码树哈希（`tidy-v2-`），文档/工具提交可直接命中，源码改动时仍按前缀 restore 复用上一份。
 - **Fork 缺历史标签兼容**：Fork 创建时通常只复制 `main` 分支而无上游旧标签，`tools/tests/update.tests.ps1` Case 5a 已支持在缺少 `v2.7.0` tag 时回退读取历史提交 `63ea4ed6783823293f1169ecf6e638935b8255e5`。
 
 ### 3.2 `tools/lint.ps1` 与 `.clang-tidy` 铁律
@@ -98,7 +100,7 @@
    - 若上游在 `task_model*`、`bar_render.cpp`、`bar.cpp`、`system_status.cpp` 等处有冲突，逐文件合并保留本 Fork 的优化机制（若上游已吸收某项优化，以更清晰高效者为准）。
 2. **核查 Fork 不变量**：
    - 确认 3 处自更新 URL 仍为 `isgpt6/atrium-desktop`。
-   - 确认 `.github/workflows/release.yml` 保持 `force_full: false`、公开发布（无 `--draft`），`.github/workflows/build.yml` 保持 tag 增量与并发取消逻辑，`tools/tests/update.tests.ps1` 保持历史 commit 回退。
+   - 确认 `.github/workflows/release.yml` 保持“先验 `ci-gate`、再 `package_only` 打包”的模式与公开发布（无 `--draft`），`.github/workflows/build.yml` 保持推送差异分档与并发取消逻辑，`tools/tests/update.tests.ps1` 保持历史 commit 回退。
    - 统一更新 5 处版本号（高于当前版本，如上游 `3.3.0` -> `3.3.0` 或 `3.3.1`）。
 3. **验证与发布**：
    - 推送 `main` 与对应 `vX.Y.Z` 标签触发 `release` 工作流，确认全绿发布到 Releases。

@@ -40,9 +40,16 @@ Assert-Flags $settingsPkg $expectSettingsPkg 'settings-csproj-pr'
 $settingsManifest = Get-ChangeClassification -EventName 'pull_request' -ChangedFiles @('settings/Atrium.Settings/app.manifest')
 Assert-Flags $settingsManifest $expectSettingsPkg 'settings-manifest-pr'
 
-# 5. Direct push to main, schedule, workflow_dispatch, and ForceFull always run full CI (even for docs)
-$mainPush = Get-ChangeClassification -EventName 'push' -ChangedFiles @('README.md')
-Assert-Flags $mainPush $allTrue 'main-push-always-full'
+# 5. A push diffs against github.event.before like a PR; schedule, workflow_dispatch, tags and ForceFull stay full.
+$pushDocs = Get-ChangeClassification -EventName 'push' -ChangedFiles @('README.md')
+Assert-Flags $pushDocs $allFalse 'main-push-docs-only'
+$pushNative = Get-ChangeClassification -EventName 'push' -ChangedFiles @('native/core/shell/hid_batteries.cpp')
+$expectPushNative = @{ full = $false; lint = $true; native = $true; settings = $false; locales = $false; tools = $false; packaging = $false }
+Assert-Flags $pushNative $expectPushNative 'main-push-native'
+$schedule = Resolve-CiChanges -EventName 'schedule'
+Assert-Flags $schedule $allTrue 'schedule-always-full'
+$dispatch = Resolve-CiChanges -EventName 'workflow_dispatch' -ChangedFiles @('README.md')
+Assert-Flags $dispatch $allTrue 'workflow-dispatch-always-full'
 $releaseCall = Get-ChangeClassification -EventName 'pull_request' -ForceFull $true -ChangedFiles @('README.md')
 Assert-Flags $releaseCall $allTrue 'force-full'
 
@@ -78,6 +85,29 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "missing-base-fallback: expected classifier exit 0, got $LASTEXITCODE" }
     $missingBase = $missingRaw | ConvertFrom-Json -AsHashtable
     Assert-Flags $missingBase $allTrue 'missing-base-fallback'
+
+    # 8-11. Push events diff against github.event.before, so a branch push no longer means "run everything".
+    & git -C $work checkout -q main
+    if ($LASTEXITCODE -ne 0) { throw 'push cases: git checkout main failed' }
+    $tip = (& git -C $work rev-parse HEAD | Select-Object -First 1).Trim()
+    Set-Content -LiteralPath (Join-Path $work 'docs\CHANGELOG.md') -Value 'notes'
+    & git -C $work add -A
+    & git -C $work commit -q -m 'docs only'
+
+    $pushDocsRaw = & $classifierScript -EventName 'push' -RefType 'branch' -Before $tip -RepoRoot $work
+    if ($LASTEXITCODE -ne 0) { throw "push-docs-only: expected classifier exit 0, got $LASTEXITCODE" }
+    Assert-Flags ($pushDocsRaw | ConvertFrom-Json -AsHashtable) $allFalse 'push-docs-only'
+
+    $pushNoBase = & $classifierScript -EventName 'push' -RefType 'branch' -Before ('0' * 40) -RepoRoot $work
+    Assert-Flags ($pushNoBase | ConvertFrom-Json -AsHashtable) $allTrue 'push-no-base'
+
+    $tagPush = & $classifierScript -EventName 'push' -RefType 'tag' -Before $tip -RepoRoot $work
+    Assert-Flags ($tagPush | ConvertFrom-Json -AsHashtable) $allTrue 'tag-push-full'
+
+    # A tip that is not an ancestor (force-push, or another branch) would diff the whole tree: stay full.
+    $otherTip = (& git -C $work rev-parse feature | Select-Object -First 1).Trim()
+    $pushForeign = & $classifierScript -EventName 'push' -RefType 'branch' -Before $otherTip -RepoRoot $work
+    Assert-Flags ($pushForeign | ConvertFrom-Json -AsHashtable) $allTrue 'push-foreign-base'
 } finally {
     if (Test-Path -LiteralPath $tempRoot) {
         Get-ChildItem -LiteralPath $tempRoot -Recurse -Force -File |
@@ -87,5 +117,5 @@ try {
     }
 }
 
-Write-Host 'Change classifier regressions passed (8 cases).'
+Write-Host 'Change classifier regressions passed (15 cases).'
 exit 0
