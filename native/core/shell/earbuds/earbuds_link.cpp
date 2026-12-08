@@ -22,8 +22,8 @@ namespace sockets = winrt::Windows::Networking::Sockets;
 namespace streams = winrt::Windows::Storage::Streams;
 
 // The service the earphones answer on, as EncoDeck declares it. It is no standard profile, so a
-// device advertising it is the earphones: finding the service is finding the pair.
-// stage0-air4pro: confirm the Air4 Pro advertises this one rather than a sibling of it.
+// device advertising it is the earphones: finding the service is finding the pair. The Air4 Pro
+// advertises this exact UUID — it connected and answered every frame on the first capture.
 const winrt::guid kServiceUuid{0x0000079A, 0xD102, 0x11E1, {0x9B, 0x23, 0x00, 0x02, 0x5B, 0x00, 0xA5, 0xA5}};
 
 // How much one read asks for. The largest frame the protocol allows is 660 bytes, so one read is

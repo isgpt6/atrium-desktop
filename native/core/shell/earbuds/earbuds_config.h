@@ -8,20 +8,20 @@
 
 namespace atrium::earbuds {
 
-// The noise-control indices the model reports and accepts (0x010C subtype 1 and 0x0404). The
-// values below are the ones an Enco X4 reports, which is what a model should fall back to.
-// stage0-air4pro: read 0x010C subtype 2 on the Air4 Pro and pin the three indices here.
+// The noise-control indices the Air4 Pro reports and accepts (0x010C and 0x0404). The status mask
+// is a single byte and the mode is the set bit's position: 0x01 (index 0) off, 0x20 (index 5) ANC,
+// 0x04 (index 2) transparency — captured on the device and confirmed against three live switches.
 struct NoiseIndices {
-    uint8_t off = 3;
-    uint8_t anc = 4;
-    uint8_t transparency = 8;
+    uint8_t off = 0;
+    uint8_t anc = 5;
+    uint8_t transparency = 2;
 };
 
 struct Config {
     NoiseIndices noise;
     // How many cells 0x8106 reports: 2 when the buds are out of the case (left and right only),
     // 3 when it joins in. The count in the report itself is what decides; this only says what to
-    // expect before the first reading. stage0-air4pro: confirm the Air4 Pro reports three.
+    // expect before the first reading. The Air4 Pro reports all three (left, right and case).
     int batteryCells = 3;
     // A battery reading every 30 seconds while a consumer is on screen: the events that would
     // replace it were not subscribable on the Air4 Pro (24 of 24 attempts timed out).
