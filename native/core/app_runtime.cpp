@@ -34,6 +34,7 @@
 #include "ui/calendar_panel.h"
 #include "ui/control_center.h"
 #include "ui/desktop_widgets.h"
+#include "ui/earbuds_popup.h"
 #include "ui/genie_minimize.h"
 #include "ui/glass_menu.h"
 #include "ui/ime_bubble.h"
@@ -407,6 +408,44 @@ void ToggleControl(RECT)
     TogglePopup(*g_app.control, [] { g_app.control->Open(ActiveBar().EntryRect(L"#status"), ActiveBar().BarRect()); });
 }
 
+void ToggleControlAt(RECT anchor)
+{
+    TogglePopup(*g_app.control, [anchor] { g_app.control->Open(anchor, ActiveBar().BarRect()); });
+}
+
+// The card the earphones get when their link comes up: the bar's, at the entry that just appeared.
+// Not in a game (Atrium is silent there), not while the bar is away, and not over another popup —
+// the control centre already shows the same reading.
+void ShowEarbudsCard(const earbuds::View& view)
+{
+    if (g_app.gamePause.paused || !g_app.bar || !g_app.earbudsPopup)
+        return;
+    Bar& bar = ActiveBar();
+    if (!bar.ShownOnScreen() || BarPopupOpen())
+        return;
+    g_app.earbudsPopup->Show(view, bar.BarRect());
+}
+
+void ApplyEarbuds(const earbuds::View& view)
+{
+    const bool appeared = view.connected && !g_app.earbudsShown;
+    g_app.earbudsShown = view.connected;
+    ForBars([&](Bar& bar) { bar.SetEarbuds(view); });
+    if (g_app.control)
+        g_app.control->SetEarbuds(view);
+    if (!g_app.earbudsPopup)
+        return;
+    if (!view.connected) {
+        if (g_app.earbudsPopup->Visible()) // the pair went: the card goes with it
+            g_app.earbudsPopup->Hide();
+        return;
+    }
+    if (g_app.earbudsPopup->Visible())
+        g_app.earbudsPopup->Update(view);
+    else if (appeared)
+        ShowEarbudsCard(view);
+}
+
 void ToggleCalendar()
 {
     TogglePopup(*g_app.calendar, [] { g_app.calendar->Open(ActiveBar().EntryRect(L"#clock"), ActiveBar().BarRect()); });
@@ -560,6 +599,16 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.trayPanel->SetAttention(g_app.tasks->Snapshot(true));
     g_app.control = std::make_unique<ControlCenter>(instance);
     g_app.control->onChanged = UpdateStatus, g_app.control->onStage = SetStageManager;
+    // The card the earphones get when they connect: a press on it opens their card in the control
+    // centre, above the entry it rose from.
+    g_app.earbudsPopup = std::make_unique<EarbudsPopup>(instance);
+    g_app.earbudsPopup->onOpen = [] {
+        g_app.earbudsPopup->Hide();
+        RECT anchor = ActiveBar().EntryRect(kEarbudsKey);
+        if (IsRectEmpty(&anchor))
+            anchor = ActiveBar().EntryRect(kStatusKey);
+        g_app.control->Open(anchor, ActiveBar().BarRect());
+    };
     g_app.start->onStatusRequest = UpdateStatus;
     g_app.calendar = std::make_unique<CalendarPanel>(instance);
     InitializeMenuBar(instance);

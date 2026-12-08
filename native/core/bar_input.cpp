@@ -191,7 +191,11 @@ void Bar::ClickEntry(const std::wstring& key)
     const RECT anchor = EntryRect(key);
     if (key == kMoreKey && onOverflow)
         onOverflow(hidden_, anchor);
-    for (auto [k, f] : {std::pair{kStartKey, &onStartClick}, {kNotifyKey, &onNotifyClick}, {kTrayKey, &onTrayClick}, {kStatusKey, &onStatusClick}})
+    for (auto [k, f] : {std::pair{kStartKey, &onStartClick},
+                        {kNotifyKey, &onNotifyClick},
+                        {kTrayKey, &onTrayClick},
+                        {kStatusKey, &onStatusClick},
+                        {kEarbudsKey, &onEarbudsClick}})
         if (key == k && *f)
             (*f)(anchor);
     for (auto [k, f] : {std::pair{kClockKey, &onClockClick}, {kDesktopKey, &onDesktopClick}, {kImeKey, &onImeClick}})
@@ -609,6 +613,22 @@ std::wstring Bar::TooltipText(const std::wstring& key) const
     }
     if (key == kMoreKey)
         return TrFormat(L"%d more apps", int(hidden_.size()));
+    if (key == kEarbudsKey) {
+        // The model, then the three readings in the order the card lays them out. No new words: the
+        // card is where they are named, this is only a hint over the icon.
+        std::wstring tip = earbuds_.name.empty() ? std::wstring(Tr(L"Headphones")) : earbuds_.name;
+        std::wstring counts;
+        for (const earbuds::Cell* cell : {&earbuds_.cells.left, &earbuds_.cells.right, &earbuds_.cells.box}) {
+            if (!cell->known || cell->percent < 0)
+                continue;
+            if (!counts.empty())
+                counts += L" · ";
+            counts += std::to_wstring(std::clamp(cell->percent, 0, 100)) + L"%";
+        }
+        if (!counts.empty())
+            tip += L"\n" + counts;
+        return tip;
+    }
     if (key == kClockKey) {
         wchar_t buf[128] = {};
         GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, nullptr, nullptr, buf, 128, nullptr);

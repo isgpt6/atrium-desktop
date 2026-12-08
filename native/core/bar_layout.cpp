@@ -88,6 +88,7 @@ struct Bar::LayoutMetrics {
     bool showDesktop = false;
     bool showMusic = false;
     bool showStacks = false;
+    bool showEarbuds = false;
     int rightCount = 0;
     int groupGap = 0;
     int sepGap = 0;
@@ -186,7 +187,7 @@ void Bar::FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int 
     auto padFor = [&](int p) { return (m.barH - p) / 2 + Px(4, scale); }; // ends: plate gap plus a little air
     auto contentWidth = [&](int count, int p, int g, bool overflow) {
         int slots = count + (overflow ? 1 : 0);
-        const int leftCount = int(st.showStart) + int(st.showLaunchpad);
+        const int leftCount = int(st.showStart) + int(st.showLaunchpad) + int(m.showEarbuds);
         const int prefix = leftCount > 0 ? leftCount * p + (leftCount + 1) * g : 0;
         int w = 2 * padFor(p) + prefix;                                    // logo / Launchpad and the air after
         w += slots ? slots * p + (slots - 1) * g : 0;                      // apps
@@ -231,6 +232,9 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     m.showDesktop = showRight && st.showDesktop;
     m.showMusic = showRight && st.showNowPlaying && musicShown_;
     m.showStacks = showRight && st.showFolderStacks;
+    // The earphones: a slot of their own among the fixed entries while a pair is connected. It is
+    // not the user's to switch off — it comes and goes with the link, as the macOS Dock's does.
+    m.showEarbuds = earbuds_.connected;
 
     // Metrics (px). Every icon sits centred on a square plate (press and drag
     // feedback); the plate has the same gap `v` to the top and bottom edge,
@@ -440,7 +444,9 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         e.left = rightSlot(e.width, e.shown);
     const int rightLeft = m.rightCount ? cursor + m.gap : m.insetX + m.barW - m.pad;
     const int launchLeft = settings_.showStart ? startLeft + m.plate + m.gap : startLeft;
-    const int leftCount = int(settings_.showStart) + int(settings_.showLaunchpad);
+    // The earphones take the slot right after the fixed entries, before the apps.
+    const int earbudsLeft = launchLeft + (settings_.showLaunchpad ? m.pitch : 0);
+    const int leftCount = int(settings_.showStart) + int(settings_.showLaunchpad) + int(m.showEarbuds);
     const int appsMin = leftCount > 0 ? startLeft + leftCount * m.plate + (leftCount + 1) * m.gap : startLeft;
     const int slots = m.shownApps + (m.overflow ? 1 : 0);
     const int appsW = slots ? slots * m.plate + (slots - 1) * m.gap : 0;
@@ -452,7 +458,12 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
     }
     if (settings_.showLaunchpad) {
         scene.extras.push_back(entry(kLaunchpadKey, launchLeft, L""));
-        hits_.push_back({kLaunchpadKey, RECT{settings_.showStart ? launchLeft - m.gap / 2 : m.insetX, hitTop, appsMin - m.gap / 2, hitBottom}});
+        hits_.push_back({kLaunchpadKey, RECT{settings_.showStart ? launchLeft - m.gap / 2 : m.insetX, hitTop,
+                                             (m.showEarbuds ? earbudsLeft : appsMin) - m.gap / 2, hitBottom}});
+    }
+    if (m.showEarbuds) {
+        scene.extras.push_back(entry(kEarbudsKey, earbudsLeft, L""));
+        hits_.push_back({kEarbudsKey, RECT{earbudsLeft - m.gap / 2, hitTop, appsMin - m.gap / 2, hitBottom}});
     }
     // Icons are rendered for their magnified size, so they stay sharp when they grow.
     const int iconPx = int(std::lround(float(m.icon) * m.mag));
