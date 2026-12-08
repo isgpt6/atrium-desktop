@@ -79,6 +79,13 @@ std::unique_ptr<earbuds::IByteChannel> MakeEarbudsChannel()
     return std::make_unique<earbuds::RfcommChannel>();
 }
 
+// The switch in the earphones' card asks the session; the card then shows what the device agreed to.
+void AskNoise(earbuds::NoiseMode mode)
+{
+    if (g_app.earbuds)
+        g_app.earbuds->RequestNoise(mode);
+}
+
 // Atrium's tray panel and control centre open above their entries on the
 // bar; a click on the entry while one is open closes it (and must not reopen
 // it: the press that deactivated it is the same click).
@@ -471,6 +478,17 @@ void ApplyEarbuds(const earbuds::View& view)
         ShowEarbudsCard(view);
 }
 
+// A press on the card the earphones rose from opens their card in the control centre, above the
+// entry it came from — or above the status entry when the pair has already gone from the bar.
+void OpenEarbudsCard()
+{
+    g_app.earbudsPopup->Hide();
+    RECT anchor = ActiveBar().EntryRect(kEarbudsKey);
+    if (IsRectEmpty(&anchor))
+        anchor = ActiveBar().EntryRect(kStatusKey);
+    g_app.control->Open(anchor, ActiveBar().BarRect());
+}
+
 void ToggleCalendar()
 {
     TogglePopup(*g_app.calendar, [] { g_app.calendar->Open(ActiveBar().EntryRect(L"#clock"), ActiveBar().BarRect()); });
@@ -627,21 +645,12 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     // The earphones' session: a thread that connects, polls and answers the switch. It reports a
     // new reading by posting, never by touching a window from its own thread.
     g_app.earbuds = std::make_unique<earbuds::Host>(MakeEarbudsChannel, [](const earbuds::View&) { PostMessageW(g_app.host, WM_EARBUDS, 0, 0); });
-    g_app.control->onNoise = [](earbuds::NoiseMode mode) {
-        if (g_app.earbuds)
-            g_app.earbuds->RequestNoise(mode);
-    };
+    g_app.control->onNoise = AskNoise;
     g_app.earbuds->Start();
     // The card the earphones get when they connect: a press on it opens their card in the control
     // centre, above the entry it rose from.
     g_app.earbudsPopup = std::make_unique<EarbudsPopup>(instance);
-    g_app.earbudsPopup->onOpen = [] {
-        g_app.earbudsPopup->Hide();
-        RECT anchor = ActiveBar().EntryRect(kEarbudsKey);
-        if (IsRectEmpty(&anchor))
-            anchor = ActiveBar().EntryRect(kStatusKey);
-        g_app.control->Open(anchor, ActiveBar().BarRect());
-    };
+    g_app.earbudsPopup->onOpen = OpenEarbudsCard;
     g_app.start->onStatusRequest = UpdateStatus;
     g_app.calendar = std::make_unique<CalendarPanel>(instance);
     InitializeMenuBar(instance);

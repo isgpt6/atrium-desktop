@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <thread>
 
 namespace atrium::earbuds {
@@ -60,9 +61,7 @@ std::optional<size_t> DemoChannel::Read(uint8_t* buffer, size_t capacity, std::c
         device_.reportBox = false; // the buds are out: from here the case says nothing
     }
     if (taken_ < pending_.size()) {
-        size_t count = pending_.size() - taken_;
-        if (count > capacity)
-            count = capacity;
+        const size_t count = std::min(pending_.size() - taken_, capacity);
         for (size_t i = 0; i < count; ++i)
             buffer[i] = pending_[taken_ + i];
         taken_ += count;
