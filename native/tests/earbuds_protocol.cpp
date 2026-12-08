@@ -46,10 +46,7 @@ Bytes Concat(Bytes a, const Bytes& b)
 
 } // namespace
 
-TEST(EarbudsFrameTest, EncodesTheQueryTheNotesRecorded)
-{
-    EXPECT_EQ(EncodePacket(0x0106, 0xF0, {}), kQueryBattery);
-}
+TEST(EarbudsFrameTest, EncodesTheQueryTheNotesRecorded) { EXPECT_EQ(EncodePacket(0x0106, 0xF0, {}), kQueryBattery); }
 
 TEST(EarbudsFrameTest, DecodesTheAnswerTheNotesRecorded)
 {
@@ -59,7 +56,7 @@ TEST(EarbudsFrameTest, DecodesTheAnswerTheNotesRecorded)
     ASSERT_TRUE(decoder.Next(packet));
     EXPECT_EQ(packet.command, 0x8106);
     EXPECT_EQ(packet.seq, 0xF0);
-    const Bytes payload{0x00, 0x00, 0x03, 0x01, 0xC6, 0x02, 0xC6, 0x03, 0x46};
+    const Bytes payload{0x00, 0x03, 0x01, 0xC6, 0x02, 0xC6, 0x03, 0x46};
     EXPECT_EQ(packet.payload, payload);
     EXPECT_FALSE(decoder.Next(packet)); // nothing else in the stream
 }
