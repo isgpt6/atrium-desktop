@@ -17,6 +17,10 @@ std::wstring EdidVendor(const uint8_t* data, size_t size);
 // The model name from EDID's 0xFC descriptor ("24G15"); empty when no such descriptor is present.
 std::wstring EdidModelName(const uint8_t* data, size_t size);
 
+// "\??\DISPLAY#AOC2415#5&37cb5b9b&0&UID4354#{guid}" -> "DISPLAY\AOC2415\5&37cb5b9b&0&UID4354", the
+// registry key that carries the monitor's EDID. Empty when the string is not a device interface name.
+std::wstring MonitorInstancePath(const std::wstring& interfaceName);
+
 struct DdcDisplay {
     std::wstring id;    // the monitor's device instance path: the same display keeps it across reconnects
     std::wstring name;  // from EDID, e.g. "AOC 24G15"; empty when the EDID carries no model name

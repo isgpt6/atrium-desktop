@@ -85,14 +85,23 @@ int ReadPercent(const Dxva2Api& api, HANDLE handle)
     return PercentOf(current, maximum);
 }
 
-// The monitor's device instance path, which survives a reconnect: "\\.\DISPLAY2" does not.
+// The monitor's device instance path, which survives a reconnect: "\\.\DISPLAY2" does not. Only the
+// interface name spells the key the EDID sits under; asking without it yields a compatible-id path
+// ("MONITOR\AOC2415\{class guid}\0001") that exists nowhere below HKLM\SYSTEM\...\Enum, so the read
+// came back empty and every external display fell back to the generic title.
 std::wstring DeviceIdOf(const std::wstring& deviceName)
 {
-    DISPLAY_DEVICEW device{};
-    device.cb = sizeof(device);
-    if (!EnumDisplayDevicesW(deviceName.c_str(), 0, &device, 0) || device.DeviceID[0] == L'\0')
-        return deviceName;
-    return device.DeviceID;
+    DISPLAY_DEVICEW named{};
+    named.cb = sizeof(named);
+    if (EnumDisplayDevicesW(deviceName.c_str(), 0, &named, EDD_GET_DEVICE_INTERFACE_NAME)) {
+        if (const std::wstring path = MonitorInstancePath(named.DeviceID); !path.empty())
+            return path;
+    }
+    DISPLAY_DEVICEW plain{};
+    plain.cb = sizeof(plain);
+    if (EnumDisplayDevicesW(deviceName.c_str(), 0, &plain, 0) && plain.DeviceID[0] != L'\0')
+        return plain.DeviceID;
+    return deviceName;
 }
 
 std::vector<uint8_t> ReadEdid(const std::wstring& deviceId)
@@ -198,6 +207,20 @@ std::wstring EdidVendor(const uint8_t* data, size_t size)
     if (!a || !b || !c)
         return {};
     return {a, b, c};
+}
+
+std::wstring MonitorInstancePath(const std::wstring& interfaceName)
+{
+    const size_t slash = interfaceName.find_last_of(L'\\');
+    const std::wstring name = slash == std::wstring::npos ? interfaceName : interfaceName.substr(slash + 1);
+    const size_t enumerator = name.find(L'#');
+    const size_t hardware = enumerator == std::wstring::npos ? std::wstring::npos : name.find(L'#', enumerator + 1);
+    const size_t instance = hardware == std::wstring::npos ? std::wstring::npos : name.find(L'#', hardware + 1);
+    if (enumerator == std::wstring::npos || hardware == std::wstring::npos || instance == std::wstring::npos)
+        return {};
+    const std::wstring path = name.substr(0, enumerator) + L"\\" + name.substr(enumerator + 1, hardware - enumerator - 1);
+    const std::wstring tail = name.substr(hardware + 1, instance - hardware - 1);
+    return path.empty() || tail.empty() ? std::wstring() : path + L"\\" + tail;
 }
 
 // The model name lives in the 0xFC descriptor; the panel's own menu shows the same string.

@@ -9,6 +9,7 @@
 
 using atrium::EdidModelName;
 using atrium::EdidVendor;
+using atrium::MonitorInstancePath;
 
 namespace {
 
@@ -91,4 +92,21 @@ TEST(DdcBrightnessTest, ReturnsEmptyWithoutModelDescriptorOrEnoughBytes)
     SetModel(shortEdid, 3, "24G15", true);
     EXPECT_TRUE(EdidModelName(shortEdid.data(), kDescriptorStart).empty());
     EXPECT_TRUE(EdidModelName(nullptr, shortEdid.size()).empty());
+}
+
+// The interface name is the only form that carries the instance id; the EDID key is built from it.
+TEST(DdcBrightnessTest, TurnsADeviceInterfaceNameIntoTheEnumKey)
+{
+    const std::wstring guid = L"#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+    EXPECT_EQ(MonitorInstancePath(L"\\\\?\\DISPLAY#AOC2415#5&37cb5b9b&0&UID4354" + guid), L"DISPLAY\\AOC2415\\5&37cb5b9b&0&UID4354");
+    EXPECT_EQ(MonitorInstancePath(L"\\??\\DISPLAY#BOE0B38#4&36132301&0&UID8388688" + guid), L"DISPLAY\\BOE0B38\\4&36132301&0&UID8388688");
+}
+
+TEST(DdcBrightnessTest, RejectsStringsThatAreNotDeviceInterfaceNames)
+{
+    // The compatible-id path EnumDisplayDevicesW returns without EDD_GET_DEVICE_INTERFACE_NAME: it has
+    // no enumerator/hardware/instance triple, and the key it suggests does not exist.
+    EXPECT_TRUE(MonitorInstancePath(L"MONITOR\\AOC2415\\{4d36e96e-e325-11ce-bfc1-08002be10318}\\0001").empty());
+    EXPECT_TRUE(MonitorInstancePath(L"").empty());
+    EXPECT_TRUE(MonitorInstancePath(L"\\\\?\\DISPLAY#AOC2415").empty());
 }

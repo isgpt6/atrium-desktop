@@ -81,6 +81,7 @@
   - 写入复用内置屏的「跟随最新值」节流，但 `ddcBusy_` / `ddcPending_` 与内置屏的 `brightBusy_` / `brightPending_` **必须分开**，否则拖外接屏会卡住内置屏的滑条。`SetDdcBrightness()` 写完回读确认（部分屏会量化到档位）。
   - 枚举与写入落在不同 worker 上，`ddc_brightness.cpp` 内部用一把锁串行化：同一面板一次只应答一个请求，争用 I2C 会读到错值。
   - 标题取 EDID 的 `0xFC` 描述符（如 `AOC 24G15`），取不到时回退 `External display`（zh-Hans / ru / tr 三处都要补，`check-localization.ps1` 强制全 key）。
+  - **EDID 只能用设备接口名定位**：`EnumDisplayDevicesW` 不加 `EDD_GET_DEVICE_INTERFACE_NAME` 时给出的 `DeviceID` 是兼容 ID 形式（`MONITOR\AOC2415\{class guid}\0001`），拼出的注册表路径 `HKLM\SYSTEM\...\Enum\MONITOR\...` 在本机根本不存在（实际的键在 `Enum\DISPLAY\<硬件ID>\<实例ID>`），于是 EDID 读空、标题永远退化成兜底文案。加该标志后 `DeviceID` 变成 `\\?\DISPLAY#AOC2415#5&37cb5b9b&0&UID4354#{guid}`，由 `MonitorInstancePath()` 拆成 `DISPLAY\AOC2415\5&37cb5b9b&0&UID4354` 才能读到 `Device Parameters\EDID`。该函数有独立单测，不要退回旧写法。
   - **`MainHeight`、`MaxHeight`、`MainShapes`、`PaintMain` 四处必须同步按 `ddc_.size()` 计算**；漏掉 `MaxHeight` 会把玻璃底边裁掉，漏掉 `MainShapes` 会出现没有玻璃的悬空滑条。
 
 ---
