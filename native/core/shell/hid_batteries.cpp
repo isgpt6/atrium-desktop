@@ -65,33 +65,43 @@ struct HidpCaps {
 };
 static_assert(sizeof(HidpCaps) == 64);
 
-template<class Fn> bool LoadProc(HMODULE mod, Fn& fn, const char* name)
-{
-    fn = reinterpret_cast<Fn>(GetProcAddress(mod, name));
-    return fn != nullptr;
-}
+using FnGetHidGuid = void(__stdcall*)(GUID*);
+using FnGetAttributes = BOOLEAN(__stdcall*)(HANDLE, HiddAttributes*);
+using FnGetPreparsedData = BOOLEAN(__stdcall*)(HANDLE, void**);
+using FnFreePreparsedData = BOOLEAN(__stdcall*)(void*);
+using FnGetCaps = LONG(__stdcall*)(void*, HidpCaps*);
+using FnGetProductString = BOOLEAN(__stdcall*)(HANDLE, void*, ULONG);
+using FnFlushQueue = BOOLEAN(__stdcall*)(HANDLE);
+using FnGetFeature = BOOLEAN(__stdcall*)(HANDLE, void*, ULONG);
+using FnSetFeature = BOOLEAN(__stdcall*)(HANDLE, void*, ULONG);
 
 struct HidApi {
     HMODULE mod = nullptr;
-    void(__stdcall* getHidGuid)(GUID*) = nullptr;
-    BOOLEAN(__stdcall* getAttributes)(HANDLE, HiddAttributes*) = nullptr;
-    BOOLEAN(__stdcall* getPreparsedData)(HANDLE, void**) = nullptr;
-    BOOLEAN(__stdcall* freePreparsedData)(void*) = nullptr;
-    LONG(__stdcall* getCaps)(void*, HidpCaps*) = nullptr;
-    BOOLEAN(__stdcall* getProductString)(HANDLE, void*, ULONG) = nullptr;
-    BOOLEAN(__stdcall* flushQueue)(HANDLE) = nullptr;
-    BOOLEAN(__stdcall* getFeature)(HANDLE, void*, ULONG) = nullptr;
-    BOOLEAN(__stdcall* setFeature)(HANDLE, void*, ULONG) = nullptr;
+    FnGetHidGuid getHidGuid = nullptr;
+    FnGetAttributes getAttributes = nullptr;
+    FnGetPreparsedData getPreparsedData = nullptr;
+    FnFreePreparsedData freePreparsedData = nullptr;
+    FnGetCaps getCaps = nullptr;
+    FnGetProductString getProductString = nullptr;
+    FnFlushQueue flushQueue = nullptr;
+    FnGetFeature getFeature = nullptr;
+    FnSetFeature setFeature = nullptr;
 
     HidApi() : mod(LoadLibraryExW(L"hid.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
     {
         if (!mod)
             return;
-        bool ok = LoadProc(mod, getHidGuid, "HidD_GetHidGuid") && LoadProc(mod, getAttributes, "HidD_GetAttributes");
-        ok = ok && LoadProc(mod, getPreparsedData, "HidD_GetPreparsedData") && LoadProc(mod, freePreparsedData, "HidD_FreePreparsedData");
-        ok = ok && LoadProc(mod, getCaps, "HidP_GetCaps") && LoadProc(mod, getProductString, "HidD_GetProductString");
-        ok = ok && LoadProc(mod, flushQueue, "HidD_FlushQueue") && LoadProc(mod, getFeature, "HidD_GetFeature") && LoadProc(mod, setFeature, "HidD_SetFeature");
-        if (!ok) {
+        getHidGuid = reinterpret_cast<FnGetHidGuid>(GetProcAddress(mod, "HidD_GetHidGuid"));
+        getAttributes = reinterpret_cast<FnGetAttributes>(GetProcAddress(mod, "HidD_GetAttributes"));
+        getPreparsedData = reinterpret_cast<FnGetPreparsedData>(GetProcAddress(mod, "HidD_GetPreparsedData"));
+        freePreparsedData = reinterpret_cast<FnFreePreparsedData>(GetProcAddress(mod, "HidD_FreePreparsedData"));
+        getCaps = reinterpret_cast<FnGetCaps>(GetProcAddress(mod, "HidP_GetCaps"));
+        getProductString = reinterpret_cast<FnGetProductString>(GetProcAddress(mod, "HidD_GetProductString"));
+        flushQueue = reinterpret_cast<FnFlushQueue>(GetProcAddress(mod, "HidD_FlushQueue"));
+        getFeature = reinterpret_cast<FnGetFeature>(GetProcAddress(mod, "HidD_GetFeature"));
+        setFeature = reinterpret_cast<FnSetFeature>(GetProcAddress(mod, "HidD_SetFeature"));
+        if (!getHidGuid || !getAttributes || !getPreparsedData || !freePreparsedData || !getCaps || !getProductString || !flushQueue || !getFeature ||
+            !setFeature) {
             FreeLibrary(mod);
             mod = nullptr;
         }
@@ -106,33 +116,9 @@ struct HidApi {
     explicit operator bool() const { return mod != nullptr; }
 };
 
-struct UniqueHandle {
-    HANDLE handle = nullptr;
-    UniqueHandle() = default;
-    explicit UniqueHandle(HANDLE h) : handle(h == INVALID_HANDLE_VALUE ? nullptr : h) {}
-    ~UniqueHandle() { Reset(); }
-    UniqueHandle(const UniqueHandle&) = delete;
-    UniqueHandle& operator=(const UniqueHandle&) = delete;
-    UniqueHandle(UniqueHandle&& o) noexcept : handle(o.handle) { o.handle = nullptr; }
-    UniqueHandle& operator=(UniqueHandle&& o) noexcept
-    {
-        if (this != &o) {
-            Reset();
-            handle = o.handle;
-            o.handle = nullptr;
-        }
-        return *this;
-    }
-    void Reset()
-    {
-        if (handle) {
-            CloseHandle(handle);
-            handle = nullptr;
-        }
-    }
-    explicit operator bool() const { return handle != nullptr; }
-    HANDLE Get() const { return handle; }
-};
+using UniqueHandle = std::unique_ptr<void, decltype(&CloseHandle)>;
+
+UniqueHandle WrapHandle(HANDLE h) { return UniqueHandle(h == INVALID_HANDLE_VALUE ? nullptr : h, CloseHandle); }
 
 struct UniquePreparsed {
     const HidApi& api;
@@ -217,11 +203,11 @@ BluetoothKind KindFromJsonString(const std::wstring& k)
 
 bool WriteReportTimed(HANDLE h, const std::vector<uint8_t>& req)
 {
-    UniqueHandle evt(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    UniqueHandle evt = WrapHandle(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     if (!evt)
         return false;
     OVERLAPPED ov{};
-    ov.hEvent = evt.Get();
+    ov.hEvent = evt.get();
     DWORD written = 0;
     if (WriteFile(h, req.data(), static_cast<DWORD>(req.size()), &written, &ov))
         return true;
@@ -236,11 +222,11 @@ bool WriteReportTimed(HANDLE h, const std::vector<uint8_t>& req)
 
 bool ReadReportTimed(HANDLE h, std::vector<uint8_t>& buf, DWORD timeoutMs)
 {
-    UniqueHandle evt(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    UniqueHandle evt = WrapHandle(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     if (!evt)
         return false;
     OVERLAPPED ov{};
-    ov.hEvent = evt.Get();
+    ov.hEvent = evt.get();
     DWORD read = 0;
     if (ReadFile(h, buf.data(), static_cast<DWORD>(buf.size()), &read, &ov))
         return read > 0;
@@ -278,19 +264,19 @@ std::vector<HidColl> EnumerateHidCollections(const HidApi& api)
         if (!SetupDiGetDeviceInterfaceDetailW(set, &did, det, req, nullptr, nullptr))
             continue;
 
-        UniqueHandle h(CreateFileW(det->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
+        UniqueHandle h = WrapHandle(CreateFileW(det->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
         if (!h)
             continue;
         HiddAttributes attr{};
-        if (!api.getAttributes(h.Get(), &attr))
+        if (!api.getAttributes(h.get(), &attr))
             continue;
         UniquePreparsed pp(api);
         HidpCaps caps{};
-        if (!api.getPreparsedData(h.Get(), &pp.data) || api.getCaps(pp.data, &caps) != kHidpStatusSuccess)
+        if (!api.getPreparsedData(h.get(), &pp.data) || api.getCaps(pp.data, &caps) != kHidpStatusSuccess)
             continue;
         std::array<wchar_t, 128> prodBuf{};
         std::wstring prod;
-        if (api.getProductString(h.Get(), prodBuf.data(), static_cast<ULONG>(prodBuf.size() * sizeof(wchar_t))))
+        if (api.getProductString(h.get(), prodBuf.data(), static_cast<ULONG>(prodBuf.size() * sizeof(wchar_t))))
             prod = Trim(prodBuf.data());
 
         HidColl c;
@@ -312,7 +298,7 @@ UniqueHandle OpenHidRw(const std::wstring& path)
 {
     const HANDLE raw =
         CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-    return UniqueHandle(raw);
+    return WrapHandle(raw);
 }
 
 std::optional<std::pair<int, bool>> QueryMchoseG3(const HidApi& api, const HidColl& c)
@@ -320,15 +306,15 @@ std::optional<std::pair<int, bool>> QueryMchoseG3(const HidApi& api, const HidCo
     UniqueHandle h = OpenHidRw(c.path);
     if (!h)
         return std::nullopt;
-    api.flushQueue(h.Get());
+    api.flushQueue(h.get());
     std::vector<uint8_t> req(c.outLen, 0);
     constexpr std::array<uint8_t, 9> kFrame = {0x00, 0x55, 0x30, 0xA5, 0x0B, 0x2E, 0x01, 0x01, 0x01};
     std::ranges::copy(kFrame, req.begin());
-    if (!WriteReportTimed(h.Get(), req))
+    if (!WriteReportTimed(h.get(), req))
         return std::nullopt;
     std::vector<uint8_t> inBuf(c.inLen, 0);
     for (int attempt = 0; attempt < 5; ++attempt) {
-        if (!ReadReportTimed(h.Get(), inBuf, kHidIoTimeoutMs))
+        if (!ReadReportTimed(h.get(), inBuf, kHidIoTimeoutMs))
             break;
         if (auto res = DecodeMchoseG3Reply(inBuf.data(), inBuf.size()))
             return res;
@@ -341,15 +327,15 @@ std::optional<std::pair<int, bool>> QueryMchoseGlw(const HidApi& api, const HidC
     UniqueHandle h = OpenHidRw(c.path);
     if (!h)
         return std::nullopt;
-    api.flushQueue(h.Get());
+    api.flushQueue(h.get());
     std::vector<uint8_t> req(c.outLen, 0);
     constexpr std::array<uint8_t, 9> kFrame = {0x00, 0x55, 0x05, 0x00, 0x38, 0x38, 0x00, 0x00, 0x00};
     std::ranges::copy(kFrame, req.begin());
-    if (!WriteReportTimed(h.Get(), req))
+    if (!WriteReportTimed(h.get(), req))
         return std::nullopt;
     std::vector<uint8_t> inBuf(c.inLen, 0);
     for (int attempt = 0; attempt < 5; ++attempt) {
-        if (!ReadReportTimed(h.Get(), inBuf, kHidIoTimeoutMs))
+        if (!ReadReportTimed(h.get(), inBuf, kHidIoTimeoutMs))
             break;
         if (auto res = DecodeMchoseGlwReply(inBuf.data(), inBuf.size()))
             return res;
@@ -365,16 +351,16 @@ std::optional<std::pair<int, bool>> QueryMchoseFeature(const HidApi& api, const 
     std::vector<uint8_t> feat(c.featLen, 0xFF);
     feat[0] = reportId;
     feat[1] = static_cast<uint8_t>(0x06 ^ 0xFF);
-    if (!api.setFeature(h.Get(), feat.data(), static_cast<ULONG>(feat.size())))
+    if (!api.setFeature(h.get(), feat.data(), static_cast<ULONG>(feat.size())))
         return std::nullopt;
 
-    UniqueHandle waitEvt(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    UniqueHandle waitEvt = WrapHandle(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     if (waitEvt)
-        WaitForSingleObject(waitEvt.Get(), 12);
+        WaitForSingleObject(waitEvt.get(), 12);
 
     std::vector<uint8_t> reply(c.featLen, 0);
     reply[0] = reportId;
-    if (!api.getFeature(h.Get(), reply.data(), static_cast<ULONG>(reply.size())))
+    if (!api.getFeature(h.get(), reply.data(), static_cast<ULONG>(reply.size())))
         return std::nullopt;
     return DecodeMchoseFeatureReply(reply.data(), reply.size(), isA5Ultra);
 }
@@ -667,7 +653,7 @@ std::vector<HidBatteryReading> ParseBatteryHubJson(const std::wstring& utf16Json
         json::JsonArray arr = nullptr;
         if (!json::JsonArray::TryParse(winrt::hstring(utf16Json), arr))
             return out;
-        for (const json::IJsonValue& item : arr) {
+        for (const auto& item : arr) {
             if (item.ValueType() != json::JsonValueType::Object)
                 continue;
             const json::JsonObject obj = item.GetObject();
@@ -717,22 +703,22 @@ std::vector<HidBatteryReading> ReadOptionalBatteryHubJson()
     HANDLE readRaw = nullptr, writeRaw = nullptr;
     if (!CreatePipe(&readRaw, &writeRaw, &sa, 0))
         return {};
-    UniqueHandle pipeRead(readRaw), pipeWrite(writeRaw);
-    SetHandleInformation(pipeRead.Get(), HANDLE_FLAG_INHERIT, 0);
+    UniqueHandle pipeRead = WrapHandle(readRaw), pipeWrite = WrapHandle(writeRaw);
+    SetHandleInformation(pipeRead.get(), HANDLE_FLAG_INHERIT, 0);
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
-    si.hStdOutput = pipeWrite.Get();
-    si.hStdError = pipeWrite.Get();
+    si.hStdOutput = pipeWrite.get();
+    si.hStdError = pipeWrite.get();
 
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exePath + L"\"";
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
         return {};
-    UniqueHandle proc(pi.hProcess), th(pi.hThread);
-    pipeWrite.Reset();
+    UniqueHandle proc = WrapHandle(pi.hProcess), th = WrapHandle(pi.hThread);
+    pipeWrite.reset();
 
     std::string raw;
     std::array<char, 4096> buf{};
@@ -741,20 +727,20 @@ std::vector<HidBatteryReading> ReadOptionalBatteryHubJson()
     const ULONGLONG deadline = GetTickCount64() + kJsonHelperTimeoutMs;
     for (;;) {
         avail = 0;
-        if (PeekNamedPipe(pipeRead.Get(), nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
-            if (ReadFile(pipeRead.Get(), buf.data(), static_cast<DWORD>(buf.size()), &bytes, nullptr) && bytes > 0)
+        if (PeekNamedPipe(pipeRead.get(), nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+            if (ReadFile(pipeRead.get(), buf.data(), static_cast<DWORD>(buf.size()), &bytes, nullptr) && bytes > 0)
                 raw.append(buf.data(), bytes);
             continue;
         }
-        if (WaitForSingleObject(proc.Get(), 20) == WAIT_OBJECT_0)
+        if (WaitForSingleObject(proc.get(), 20) == WAIT_OBJECT_0)
             break;
         if (GetTickCount64() >= deadline) {
-            TerminateProcess(proc.Get(), 1);
+            TerminateProcess(proc.get(), 1);
             break;
         }
     }
-    while (PeekNamedPipe(pipeRead.Get(), nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
-        if (!ReadFile(pipeRead.Get(), buf.data(), static_cast<DWORD>(buf.size()), &bytes, nullptr) || bytes == 0)
+    while (PeekNamedPipe(pipeRead.get(), nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+        if (!ReadFile(pipeRead.get(), buf.data(), static_cast<DWORD>(buf.size()), &bytes, nullptr) || bytes == 0)
             break;
         raw.append(buf.data(), bytes);
     }
