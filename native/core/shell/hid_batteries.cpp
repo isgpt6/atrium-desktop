@@ -1,6 +1,5 @@
 #include "shell/hid_batteries.h"
 
-#include "log.h"
 #include "win32_path.h"
 
 #include <windows.h>
@@ -15,6 +14,7 @@
 #include <cwctype>
 #include <memory>
 #include <set>
+#include <span>
 #include <string_view>
 
 namespace json = winrt::Windows::Data::Json;
@@ -116,9 +116,26 @@ struct HidApi {
     explicit operator bool() const { return mod != nullptr; }
 };
 
-using UniqueHandle = std::unique_ptr<void, decltype(&CloseHandle)>;
+struct HandleCloser {
+    void operator()(HANDLE h) const noexcept
+    {
+        if (h && h != INVALID_HANDLE_VALUE)
+            CloseHandle(h);
+    }
+};
 
-UniqueHandle WrapHandle(HANDLE h) { return UniqueHandle(h == INVALID_HANDLE_VALUE ? nullptr : h, CloseHandle); }
+struct DevInfoCloser {
+    void operator()(HDEVINFO set) const noexcept
+    {
+        if (set && set != INVALID_HANDLE_VALUE)
+            SetupDiDestroyDeviceInfoList(set);
+    }
+};
+
+using UniqueHandle = std::unique_ptr<void, HandleCloser>;
+using UniqueDevInfo = std::unique_ptr<void, DevInfoCloser>;
+
+UniqueHandle WrapHandle(HANDLE h) { return UniqueHandle(h == INVALID_HANDLE_VALUE ? nullptr : h); }
 
 struct UniquePreparsed {
     const HidApi& api;
@@ -160,9 +177,11 @@ bool ContainsInsensitive(const std::wstring& haystack, std::wstring_view needle)
 
 std::wstring Hex4(uint16_t v)
 {
-    wchar_t buf[8]{};
-    swprintf_s(buf, L"%04x", static_cast<unsigned>(v));
-    return buf;
+    constexpr std::wstring_view kDigits = L"0123456789abcdef";
+    std::wstring out(4, L'0');
+    for (int shift = 12, idx = 0; shift >= 0; shift -= 4, ++idx)
+        out[static_cast<size_t>(idx)] = kDigits[(v >> shift) & 0xFU];
+    return out;
 }
 
 std::wstring Trim(std::wstring s)
@@ -248,7 +267,7 @@ std::vector<HidColl> EnumerateHidCollections(const HidApi& api)
     HDEVINFO set = SetupDiGetClassDevsW(&hidGuid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (set == INVALID_HANDLE_VALUE)
         return {};
-    std::unique_ptr<void, decltype(&SetupDiDestroyDeviceInfoList)> guard(set, SetupDiDestroyDeviceInfoList);
+    UniqueDevInfo guard(set);
 
     std::vector<HidColl> out;
     SP_DEVICE_INTERFACE_DATA did{};
@@ -616,14 +635,8 @@ std::optional<std::pair<int, bool>> DecodeMchoseFeatureReply(const uint8_t* data
         return std::nullopt;
     if (data[1] != static_cast<uint8_t>(0x06 ^ 0xFF))
         return std::nullopt;
-    bool allZero = true;
-    for (size_t i = 2; i < 13; ++i) {
-        if ((data[i] ^ 0xFF) != 0) {
-            allZero = false;
-            break;
-        }
-    }
-    if (allZero)
+    const auto payload = std::span(data, len).subspan(2, 11);
+    if (std::ranges::all_of(payload, [](uint8_t b) { return (b ^ 0xFF) == 0; }))
         return std::make_pair(-1, false);
     const uint16_t vid = static_cast<uint16_t>((data[2] ^ 0xFF) | ((data[3] ^ 0xFF) << 8));
     if (isA5Ultra) {
