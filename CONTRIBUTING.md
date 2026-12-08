@@ -12,6 +12,7 @@ Thanks for your interest. The most valuable contributions to Atrium right now ar
 - Prefer public, documented Windows APIs. If an undocumented behaviour is unavoidable, isolate it behind a compatibility module and explain it in the pull request.
 - Report results honestly: a test is `PASS`, `FAIL` or `SKIP`. Missing hardware is a skip, not "should work".
 - Do not commit screenshots or data that show other people's windows, notifications or personal content. Use `ATRIUM_PRIVACY=1` and a synthetic backdrop for images.
+- The earphones' panels need a pair to be looked at; `ATRIUM_EARBUDS_DEMO=1` runs the same session, thread and paint against a stand-in channel, so the card, the noise switch and the Dock entry can be checked without one.
 
 ## Architecture at a glance
 

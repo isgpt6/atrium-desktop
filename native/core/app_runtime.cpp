@@ -20,6 +20,7 @@
 #include "shell/bluetooth_batteries.h"
 #include "shell/desktop_agent_client.h"
 #include "shell/displays.h"
+#include "shell/earbuds/earbuds_demo.h"
 #include "shell/earbuds/earbuds_link.h"
 #include "shell/feishu_source.h"
 #include "shell/jump_list.h"
@@ -57,6 +58,16 @@
 namespace atrium {
 
 namespace {
+
+// ATRIUM_EARBUDS_DEMO=1: hold the earphones' panels against a pair that is not there, so the card,
+// the switch and the Dock entry can be looked at on a machine with nothing paired. Same shape as
+// ATRIUM_PRIVACY: an environment switch read once, never a setting anybody can stumble into.
+bool EarbudsDemo()
+{
+    wchar_t value[8]{};
+    const DWORD n = GetEnvironmentVariableW(L"ATRIUM_EARBUDS_DEMO", value, 8);
+    return n > 0 && value[0] == L'1';
+}
 
 // Atrium's tray panel and control centre open above their entries on the
 // bar; a click on the entry while one is open closes it (and must not reopen
@@ -605,8 +616,13 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.control->onChanged = UpdateStatus, g_app.control->onStage = SetStageManager;
     // The earphones' session: a thread that connects, polls and answers the switch. It reports a
     // new reading by posting, never by touching a window from its own thread.
-    g_app.earbuds = std::make_unique<earbuds::Host>([]() -> std::unique_ptr<earbuds::IByteChannel> { return std::make_unique<earbuds::RfcommChannel>(); },
-                                                    [](const earbuds::View&) { PostMessageW(g_app.host, WM_EARBUDS, 0, 0); });
+    g_app.earbuds = std::make_unique<earbuds::Host>(
+        []() -> std::unique_ptr<earbuds::IByteChannel> {
+            if (EarbudsDemo())
+                return std::make_unique<earbuds::DemoChannel>();
+            return std::make_unique<earbuds::RfcommChannel>();
+        },
+        [](const earbuds::View&) { PostMessageW(g_app.host, WM_EARBUDS, 0, 0); });
     g_app.control->onNoise = [](earbuds::NoiseMode mode) {
         if (g_app.earbuds)
             g_app.earbuds->RequestNoise(mode);

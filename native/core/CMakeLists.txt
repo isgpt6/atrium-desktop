@@ -152,6 +152,7 @@ add_library(atrium_core_lib STATIC
     shell/hid_batteries.cpp
     shell/ddc_brightness.cpp
     shell/earbuds/earbuds_config.cpp
+    shell/earbuds/earbuds_demo.cpp
     shell/earbuds/earbuds_fake.cpp
     shell/earbuds/earbuds_frame.cpp
     shell/earbuds/earbuds_host.cpp

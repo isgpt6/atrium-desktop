@@ -1,3 +1,4 @@
+#include "shell/earbuds/earbuds_demo.h"
 #include "shell/earbuds/earbuds_fake.h"
 #include "shell/earbuds/earbuds_frame.h"
 #include "shell/earbuds/earbuds_messages.h"
@@ -14,6 +15,7 @@ using atrium::earbuds::Battery;
 using atrium::earbuds::Cell;
 using atrium::earbuds::Decoder;
 using atrium::earbuds::DefaultConfig;
+using atrium::earbuds::DemoChannel;
 using atrium::earbuds::EncodePacket;
 using atrium::earbuds::FakeDevice;
 using atrium::earbuds::MaskOfIndex;
@@ -427,4 +429,34 @@ TEST(EarbudsViewTest, AnAgingCaseIsADifferentViewOnlyOnceAMinute)
     EXPECT_FALSE(SameView(a, b));
     b.boxAge.reset();
     EXPECT_FALSE(SameView(a, b)); // never reported is not the same as reported a minute ago
+}
+
+// The demo channel is what lets the panels be looked at without a pair, so it has to answer a
+// session exactly as the device does: anything else would show something that does not ship.
+TEST(EarbudsDemoTest, TheChannelNobodyPairedAnswersLikeAPair)
+{
+    DemoChannel channel;
+    ASSERT_TRUE(channel.Open());
+    EXPECT_EQ(channel.Name(), L"Air4 Pro");
+
+    Session session;
+    const Clock::time_point now = Clock::time_point(std::chrono::seconds(1000));
+    session.OnConnected(now);
+
+    const Bytes ask = session.TakeOutgoing();
+    ASSERT_FALSE(ask.empty());
+    ASSERT_TRUE(channel.Write(ask.data(), ask.size()));
+
+    uint8_t buffer[512];
+    const std::optional<size_t> got = channel.Read(buffer, sizeof buffer, std::chrono::milliseconds(0));
+    ASSERT_TRUE(got.has_value()); // the link is up
+    ASSERT_GT(*got, 0u);          // and it answered rather than making the session wait
+    session.OnData(buffer, *got, now);
+
+    const View view = ViewOf(session, now, channel.Name());
+    EXPECT_TRUE(view.connected);
+    EXPECT_TRUE(view.cells.left.known);
+    EXPECT_TRUE(view.cells.right.known);
+    EXPECT_TRUE(view.cells.boxReported); // the case still speaks: the buds have only just come out
+    EXPECT_EQ(view.noise, NoiseMode::Anc);
 }
