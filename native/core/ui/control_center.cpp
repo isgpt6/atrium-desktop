@@ -627,19 +627,24 @@ void ControlCenter::Activate(const std::wstring& id)
         if (onPeripheralRefresh)
             onPeripheralRefresh();
     } else if (id.starts_with(L"noise:")) {
-        // The switch on the earphones' card asks; the card then shows what the device agreed to, so
-        // nothing here changes the mode.
-        for (size_t i = 0; i < std::size(earbuds::kNoiseChoices); ++i) {
-            if (id == L"noise:" + std::to_wstring(i)) {
-                if (onNoise)
-                    onNoise(earbuds::kNoiseChoices[i].mode);
-                break;
-            }
-        }
+        ActivateNoise(id);
     } else if (OpenSettingsAction(id, status_.battery)) {
         Close();
     }
     Log(L"control: %s", id.starts_with(L"net:") ? L"connect" : id.starts_with(L"bt:") ? L"device" : id.starts_with(L"disp:") ? L"project" : id.c_str());
+}
+
+// The switch on the earphones' card asks; the card then shows what the device agreed to, so nothing
+// here changes the mode.
+void ControlCenter::ActivateNoise(const std::wstring& id)
+{
+    for (size_t i = 0; i < std::size(earbuds::kNoiseChoices); ++i) {
+        if (id == L"noise:" + std::to_wstring(i)) {
+            if (onNoise)
+                onNoise(earbuds::kNoiseChoices[i].mode);
+            return;
+        }
+    }
 }
 
 void ControlCenter::SetPeripherals(std::vector<BluetoothBattery> devices)

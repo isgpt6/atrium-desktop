@@ -69,6 +69,16 @@ bool EarbudsDemo()
     return n > 0 && value[0] == L'1';
 }
 
+// The channel the session speaks through: the earphones themselves, or a stand-in when
+// ATRIUM_EARBUDS_DEMO asked for one. Kept out of the wiring below so that function stays a list of
+// what is connected to what.
+std::unique_ptr<earbuds::IByteChannel> MakeEarbudsChannel()
+{
+    if (EarbudsDemo())
+        return std::make_unique<earbuds::DemoChannel>();
+    return std::make_unique<earbuds::RfcommChannel>();
+}
+
 // Atrium's tray panel and control centre open above their entries on the
 // bar; a click on the entry while one is open closes it (and must not reopen
 // it: the press that deactivated it is the same click).
@@ -616,13 +626,7 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.control->onChanged = UpdateStatus, g_app.control->onStage = SetStageManager;
     // The earphones' session: a thread that connects, polls and answers the switch. It reports a
     // new reading by posting, never by touching a window from its own thread.
-    g_app.earbuds = std::make_unique<earbuds::Host>(
-        []() -> std::unique_ptr<earbuds::IByteChannel> {
-            if (EarbudsDemo())
-                return std::make_unique<earbuds::DemoChannel>();
-            return std::make_unique<earbuds::RfcommChannel>();
-        },
-        [](const earbuds::View&) { PostMessageW(g_app.host, WM_EARBUDS, 0, 0); });
+    g_app.earbuds = std::make_unique<earbuds::Host>(MakeEarbudsChannel, [](const earbuds::View&) { PostMessageW(g_app.host, WM_EARBUDS, 0, 0); });
     g_app.control->onNoise = [](earbuds::NoiseMode mode) {
         if (g_app.earbuds)
             g_app.earbuds->RequestNoise(mode);

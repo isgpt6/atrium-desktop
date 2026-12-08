@@ -282,6 +282,7 @@ private:
     bool ClickShowsWindowPicker(const std::wstring& key) const; // several windows: its click presents them
     bool ShowPreviewFor(const std::wstring& key); // the app's windows above its icon; false when it has none
     std::wstring TooltipText(const std::wstring& key) const;
+    std::wstring EarbudsTip() const;
     void ClickEntry(const std::wstring& key);
     // The right-hand group (Relayout): each entry from the bar's end leftwards, and the metrics they share.
     struct RightEntry {

@@ -18,9 +18,8 @@ constexpr size_t kBuffer = 2048;
 
 } // namespace
 
-Host::Host(Factory factory, Watcher watcher) : factory_(std::move(factory)), watcher_(std::move(watcher))
+Host::Host(Factory factory, Watcher watcher) : factory_(std::move(factory)), watcher_(std::move(watcher)), wake_(CreateEventW(nullptr, FALSE, FALSE, nullptr))
 {
-    wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 }
 
 Host::~Host()

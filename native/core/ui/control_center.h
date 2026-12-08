@@ -152,6 +152,7 @@ private:
     void PaintMain(Canvas& c, const Theme& t);
     void PaintMainPeripherals(Canvas& c, const Theme& t, D2D1_RECT_F card, float modR);
     void PaintMainEarbuds(Canvas& c, const Theme& t, D2D1_RECT_F card);
+    void PaintNoiseSwitch(Canvas& c, const Theme& t, D2D1_RECT_F seg);
     void PaintMainConnections(Canvas& c, const Theme& t, D2D1_RECT_F conn, float modR);
     void PaintMainBattery(Canvas& c, const Theme& t, D2D1_RECT_F batt, float modR);
     void PaintMainCast(Canvas& c, const Theme& t, D2D1_RECT_F cast, float modR);
@@ -188,6 +189,7 @@ private:
     bool ReleasePointer(bool releaseCapture = true);
     std::wstring HitAt(POINT pt) const;
     void Activate(const std::wstring& id);
+    void ActivateNoise(const std::wstring& id);
     void Scan(bool rescan);
     void ReadRadios(bool devices);
     void ReadAudio(bool icons);
