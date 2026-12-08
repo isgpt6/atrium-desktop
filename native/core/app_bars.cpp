@@ -32,6 +32,7 @@
 #include "ui/calendar_panel.h"
 #include "ui/control_center.h"
 #include "ui/desktop_widgets.h"
+#include "ui/earbuds_panel.h"
 #include "ui/earbuds_popup.h"
 #include "ui/genie_minimize.h"
 #include "ui/glass_menu.h"
