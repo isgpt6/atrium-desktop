@@ -154,6 +154,8 @@ add_library(atrium_core_lib STATIC
     shell/earbuds/earbuds_config.cpp
     shell/earbuds/earbuds_fake.cpp
     shell/earbuds/earbuds_frame.cpp
+    shell/earbuds/earbuds_host.cpp
+    shell/earbuds/earbuds_link.cpp
     shell/earbuds/earbuds_messages.cpp
     shell/earbuds/earbuds_session.cpp
     shell/network_monitor.cpp

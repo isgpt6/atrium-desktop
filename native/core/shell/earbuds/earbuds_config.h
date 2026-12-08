@@ -32,4 +32,9 @@ struct Config {
 
 const Config& DefaultConfig();
 
+// How long to wait before the next attempt after `attempt` failed ones in a row: two seconds at
+// first, then further apart, and no further than half a minute — a pair that is switched off must
+// not be asked twenty times a second, and one that comes back must be found within a few seconds.
+std::chrono::milliseconds RetryDelay(int attempt);
+
 } // namespace atrium::earbuds

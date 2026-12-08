@@ -50,12 +50,19 @@ inline View ViewOf(const Session& session, Session::Clock::time_point now, std::
     return view;
 }
 
-// Whether two snapshots would paint the same, so a repaint can be skipped.
+// Whether two snapshots would paint the same, so a repaint can be skipped. The case's age is
+// compared in whole minutes: the card only tells fresh from stale, and a value that ticked a second
+// older is not worth a repaint.
 inline bool SameView(const View& a, const View& b)
 {
     const auto sameCell = [](const Cell& x, const Cell& y) { return x.percent == y.percent && x.charging == y.charging && x.known == y.known; };
+    const auto sameAge = [](const std::optional<std::chrono::seconds>& x, const std::optional<std::chrono::seconds>& y) {
+        if (x.has_value() != y.has_value())
+            return false;
+        return !x || x->count() / 60 == y->count() / 60;
+    };
     return a.connected == b.connected && a.name == b.name && a.noise == b.noise && a.busy == b.busy && a.cells.boxReported == b.cells.boxReported &&
-           sameCell(a.cells.left, b.cells.left) && sameCell(a.cells.right, b.cells.right) && sameCell(a.cells.box, b.cells.box);
+           sameAge(a.boxAge, b.boxAge) && sameCell(a.cells.left, b.cells.left) && sameCell(a.cells.right, b.cells.right) && sameCell(a.cells.box, b.cells.box);
 }
 
 } // namespace atrium::earbuds

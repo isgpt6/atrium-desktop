@@ -402,3 +402,29 @@ TEST(EarbudsViewTest, APairThatDroppedIsNotConnected)
     const View view = ViewOf(rig.session, rig.now, L"Enco Air4 Pro");
     EXPECT_FALSE(view.connected); // the card is not drawn at all
 }
+
+TEST(EarbudsRetryTest, BacksOffButNeverPastHalfAMinute)
+{
+    using atrium::earbuds::RetryDelay;
+    EXPECT_EQ(RetryDelay(0).count(), 2000);
+    EXPECT_EQ(RetryDelay(1).count(), 2000);
+    EXPECT_EQ(RetryDelay(2).count(), 4000);
+    EXPECT_EQ(RetryDelay(3).count(), 8000);
+    EXPECT_EQ(RetryDelay(4).count(), 16000);
+    EXPECT_EQ(RetryDelay(5).count(), 30000);
+    EXPECT_EQ(RetryDelay(99).count(), 30000); // a pair away all evening is still asked every half minute
+}
+
+TEST(EarbudsViewTest, AnAgingCaseIsADifferentViewOnlyOnceAMinute)
+{
+    View a;
+    a.connected = true;
+    a.boxAge = std::chrono::seconds(10);
+    View b = a;
+    b.boxAge = std::chrono::seconds(59);
+    EXPECT_TRUE(SameView(a, b)); // the card tells fresh from stale, not ten seconds from fifty
+    b.boxAge = std::chrono::seconds(61);
+    EXPECT_FALSE(SameView(a, b));
+    b.boxAge.reset();
+    EXPECT_FALSE(SameView(a, b)); // never reported is not the same as reported a minute ago
+}
