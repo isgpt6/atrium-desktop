@@ -611,6 +611,10 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
                 g_app.widgets->SetPeripherals(devices, ready);
         }
         return true;
+    case WM_EARBUDS:
+        if (g_app.earbuds)
+            ApplyEarbuds(g_app.earbuds->Snapshot()); // read here, so a queued post never shows an old reading
+        return true;
     default: return false;
     }
 }

@@ -5,6 +5,7 @@
 #include "host_messages.h"
 #include "notice_actions.h"
 #include "settings.h"
+#include "shell/earbuds/earbuds_host.h"
 #include "shell/earbuds/earbuds_view.h"
 #include "shell/game_pause.h"
 #include "shell/ime_status.h"
@@ -125,6 +126,7 @@ struct AppState {
     std::unique_ptr<ControlCenter> control;
     std::unique_ptr<CalendarPanel> calendar;
     std::unique_ptr<EarbudsPopup> earbudsPopup; // the card that rises when the earphones' link comes up
+    std::unique_ptr<earbuds::Host> earbuds;     // the session with the earphones, on a thread of its own
     std::unique_ptr<DesktopWidgets> widgets;
     std::unique_ptr<SystemChrome> chrome;
     std::unique_ptr<GlassMenu> menu;

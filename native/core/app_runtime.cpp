@@ -19,6 +19,7 @@
 #include "shell/app_catalog.h"
 #include "shell/bluetooth_batteries.h"
 #include "shell/desktop_agent_client.h"
+#include "shell/earbuds/earbuds_link.h"
 #include "shell/feishu_source.h"
 #include "shell/jump_list.h"
 #include "shell/notification_listener.h"
@@ -599,6 +600,15 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.trayPanel->SetAttention(g_app.tasks->Snapshot(true));
     g_app.control = std::make_unique<ControlCenter>(instance);
     g_app.control->onChanged = UpdateStatus, g_app.control->onStage = SetStageManager;
+    // The earphones' session: a thread that connects, polls and answers the switch. It reports a
+    // new reading by posting, never by touching a window from its own thread.
+    g_app.earbuds = std::make_unique<earbuds::Host>([]() -> std::unique_ptr<earbuds::IByteChannel> { return std::make_unique<earbuds::RfcommChannel>(); },
+                                                    [](const earbuds::View&) { PostMessageW(g_app.host, WM_EARBUDS, 0, 0); });
+    g_app.control->onNoise = [](earbuds::NoiseMode mode) {
+        if (g_app.earbuds)
+            g_app.earbuds->RequestNoise(mode);
+    };
+    g_app.earbuds->Start();
     // The card the earphones get when they connect: a press on it opens their card in the control
     // centre, above the entry it rose from.
     g_app.earbudsPopup = std::make_unique<EarbudsPopup>(instance);
@@ -786,6 +796,11 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
         g_app.genie->SignalSnapshotStop();
     }
     g_app.winKey.reset(), g_app.imeWatcher.reset(), g_app.status.reset();
+    // Joined before anything it reports to goes away, and before the window it posts to is destroyed.
+    if (g_app.earbuds) {
+        g_app.earbuds->Stop();
+        g_app.earbuds.reset();
+    }
     g_app.preview->Close();
     std::vector<Bar*> stopBars;
     ForBars([&](Bar& bar) { stopBars.push_back(&bar); });
