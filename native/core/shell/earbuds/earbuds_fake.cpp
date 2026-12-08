@@ -65,18 +65,12 @@ void FakeDevice::Handle(const Packet& packet, std::vector<uint8_t>& out)
 {
     std::vector<uint8_t> payload;
     switch (packet.command) {
-    case kHandshake:
-        payload = {0x00, 0xFF, 0x77, 0x5A, 0xEE, 0xEE, 0x8F, 0xA6, 0x5F, 0x17, 0x00};
-        break;
+    case kHandshake: payload = {0x00, 0xFF, 0x77, 0x5A, 0xEE, 0xEE, 0x8F, 0xA6, 0x5F, 0x17, 0x00}; break;
     case kProductId:
         payload = {0x00, 0x10, 0x6C, 0x06}; // 0x067C10: the Air4 Pro
         break;
-    case kEventQuery:
-        payload = {0x00, 0x09, 0x01, 0x02, 0x03, 0x04, 0x08, 0x0B, 0xF1, 0xF2, 0xF3};
-        break;
-    case kEventSubscribe:
-        payload = {0x00};
-        break;
+    case kEventQuery: payload = {0x00, 0x09, 0x01, 0x02, 0x03, 0x04, 0x08, 0x0B, 0xF1, 0xF2, 0xF3}; break;
+    case kEventSubscribe: payload = {0x00}; break;
     case kBattery:
         ++queries;
         payload = BatteryPayload();
@@ -90,11 +84,8 @@ void FakeDevice::Handle(const Packet& packet, std::vector<uint8_t>& out)
         payload.insert(payload.end(), mask.begin(), mask.end());
         break;
     }
-    case kNoiseSet:
-        payload = NoiseSetAnswer(packet.payload);
-        break;
-    default:
-        return; // a command the device does not know is left unanswered, as a real one does
+    case kNoiseSet: payload = NoiseSetAnswer(packet.payload); break;
+    default: return; // a command the device does not know is left unanswered, as a real one does
     }
     const std::vector<uint8_t> frame = EncodePacket(uint16_t(packet.command | kResponseBit), packet.seq, payload);
     out.insert(out.end(), frame.begin(), frame.end());

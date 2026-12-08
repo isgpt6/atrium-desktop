@@ -4,7 +4,7 @@
 
 namespace atrium::earbuds {
 
-Session::Session(Config config) : config_(std::move(config)) { }
+Session::Session(Config config) : config_(std::move(config)) {}
 
 void Session::OnConnected(Clock::time_point now)
 {
@@ -129,11 +129,8 @@ void Session::Handle(const Packet& packet, Clock::time_point now)
         Send(uint16_t(kTimeRequest | kResponseBit), packet.seq, TimeReplyPayload(uint32_t(seconds)));
         break;
     }
-    case kCapabilityRequest:
-        Send(uint16_t(kCapabilityRequest | kResponseBit), packet.seq, CapabilityReplyPayload({}));
-        break;
-    default:
-        break; // a response this session does not use (the handshake's, the firmware's)
+    case kCapabilityRequest: Send(uint16_t(kCapabilityRequest | kResponseBit), packet.seq, CapabilityReplyPayload({})); break;
+    default: break; // a response this session does not use (the handshake's, the firmware's)
     }
 }
 

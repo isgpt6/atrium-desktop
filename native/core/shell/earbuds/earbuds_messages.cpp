@@ -92,8 +92,7 @@ NoiseMode ModeOfIndex(int index, const Config& config)
     // The rest of the tree OPPO models report: the three top-level indices and their children.
     switch (index) {
     case 0:
-    case 3:
-        return NoiseMode::Off;
+    case 3: return NoiseMode::Off;
     case 1:
     case 4:
     case 5:
@@ -102,13 +101,10 @@ NoiseMode ModeOfIndex(int index, const Config& config)
     case 11:
     case 12:
     case 13:
-    case 14:
-        return NoiseMode::Anc;
+    case 14: return NoiseMode::Anc;
     case 2:
-    case 8:
-        return NoiseMode::Transparency;
-    default:
-        return NoiseMode::Unknown;
+    case 8: return NoiseMode::Transparency;
+    default: return NoiseMode::Unknown;
     }
 }
 
