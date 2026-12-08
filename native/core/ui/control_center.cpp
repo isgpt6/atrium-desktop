@@ -519,15 +519,11 @@ void ControlCenter::OnDdcResult()
     if (!surface_.Visible())
         return;
     if (countChanged) {
-        Place(); // the window is only as tall as its tallest page
-        if (page_ == Page::Main) {
-            const float target = MainHeight();
-            if (std::abs(target - toH_) > 0.5f) {
-                fromH_ = shownH_;
-                toH_ = target;
-                heightMs_ = ClockMs();
-            }
+        if (!alone_ && page_ == Page::Main) {
+            shownH_ = fromH_ = toH_ = MainHeight();
+            heightMs_ = 0;
         }
+        Place(); // the window is only as tall as its tallest page
     }
     surface_.Invalidate();
 }
@@ -659,13 +655,10 @@ void ControlCenter::SetPeripherals(std::vector<BluetoothBattery> devices)
     peripherals_ = std::move(devices);
     if (!surface_.Visible())
         return;
-    if (countChanged && page_ == Page::Main) {
-        const float target = MainHeight();
-        if (std::abs(target - toH_) > 0.5f) {
-            fromH_ = shownH_;
-            toH_ = target;
-            heightMs_ = ClockMs();
-        }
+    if (countChanged && !alone_ && page_ == Page::Main) {
+        shownH_ = fromH_ = toH_ = MainHeight();
+        heightMs_ = 0;
+        Place();
     }
     surface_.Invalidate();
 }
@@ -675,18 +668,17 @@ void ControlCenter::SetEarbuds(earbuds::View view)
     if (earbuds::SameView(view, earbuds_))
         return;
     // The card is there or it is not: a pair that connects while the centre is open adds a row, one
-    // that drops takes it away, and the glass glides to the new height as it does for a peripheral.
+    // that drops takes it away. The window takes the new height at once — the paint scales the glass
+    // by the height it was laid out at, so a height that lagged the content would leave the cards
+    // hanging outside their own background.
     const bool cardChanged = view.connected != earbuds_.connected;
     earbuds_ = std::move(view);
     if (!surface_.Visible())
         return;
-    if (cardChanged && page_ == Page::Main) {
-        const float target = MainHeight();
-        if (std::abs(target - toH_) > 0.5f) {
-            fromH_ = shownH_;
-            toH_ = target;
-            heightMs_ = ClockMs();
-        }
+    if (cardChanged && !alone_ && page_ == Page::Main) {
+        shownH_ = fromH_ = toH_ = MainHeight();
+        heightMs_ = 0;
+        Place();
     }
     surface_.Invalidate();
 }

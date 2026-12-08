@@ -56,7 +56,12 @@ std::vector<BluetoothBattery> WithoutThePair(std::vector<BluetoothBattery> devic
     const earbuds::View pair = g_app.earbuds->Snapshot();
     if (!pair.connected || pair.name.empty())
         return devices;
-    std::erase_if(devices, [&pair](const BluetoothBattery& device) { return device.kind == BluetoothKind::Headset && device.name == pair.name; });
+    // The two names are the same pair seen from two sides: the RFCOMM service reports the model,
+    // the device property adds what Windows calls the endpoint ("Stereo", "Hands-Free AG Audio").
+    // One is a prefix of the other, so that is what is compared rather than the whole string.
+    std::erase_if(devices, [&pair](const BluetoothBattery& device) {
+        return device.kind == BluetoothKind::Headset && (device.name.starts_with(pair.name) || pair.name.starts_with(device.name));
+    });
     return devices;
 }
 

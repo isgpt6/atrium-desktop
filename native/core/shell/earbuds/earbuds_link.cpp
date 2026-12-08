@@ -33,6 +33,9 @@ constexpr size_t kChunk = 1024;
 } // namespace
 
 struct RfcommChannel::Impl {
+    // The service is kept for as long as the link: Windows ties the RFCOMM connection to it, so a
+    // service that goes out of scope when Open() returns takes the socket down a moment later.
+    rfcomm::RfcommDeviceService service{nullptr};
     sockets::StreamSocket socket{nullptr};
     streams::DataReader reader{nullptr};
     streams::DataWriter writer{nullptr};
@@ -78,6 +81,7 @@ bool RfcommChannel::Open()
                 Log(L"earbuds: %s did not answer (0x%08lX)", info.Name().c_str(), static_cast<unsigned long>(e.code().value));
                 continue;
             }
+            impl_->service = service;
             impl_->socket = socket;
             impl_->reader = streams::DataReader(socket.InputStream());
             impl_->reader.InputStreamOptions(streams::InputStreamOptions::Partial);
@@ -112,6 +116,7 @@ void RfcommChannel::Close()
             impl_->socket.Close();
             impl_->socket = nullptr;
         }
+        impl_->service = nullptr;
     } catch (const winrt::hresult_error&) {
         // Closing is the way out of a link that is already broken: nothing here is worth a report.
     }
