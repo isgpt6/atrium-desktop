@@ -13,6 +13,7 @@
 #include "shell/audio_devices.h"
 #include "shell/bluetooth_batteries.h"
 #include "shell/ddc_brightness.h"
+#include "shell/earbuds/earbuds_view.h"
 #include "shell/projection.h"
 #include "shell/radios.h"
 #include "shell/system_status.h"
@@ -69,6 +70,9 @@ public:
     void SetStage(bool on, bool onRight);
     void SetDoNotDisturb(bool on);
     void SetPeripherals(std::vector<BluetoothBattery> devices);
+    // The earphones: their card stands above the peripherals, and only while a session with them
+    // is open — nothing is drawn for a pair that is not connected.
+    void SetEarbuds(earbuds::View view);
     // The optional modules under the connections (controlModules): Stage Manager's switch and the
     // system's (energy saver, dark mode, mobile hotspot, Do Not Disturb, airplane mode), two to a row.
     void SetModules(std::vector<std::wstring> ids);
@@ -79,6 +83,9 @@ public:
     std::function<bool()> quietIsOurs; // True when Windows DND is held by Atrium's hideBanners setting
     std::function<void()> onPeripheralRefresh;
     std::function<void(bool)> onActiveChanged;
+    // The noise switch on the earphones' card: the mode asked for. The card shows it only once the
+    // device has agreed, so this is a request, not a state change.
+    std::function<void(earbuds::NoiseMode)> onNoise;
 
 private:
     friend struct ControlCenterAudioProbe;
@@ -144,6 +151,7 @@ private:
     std::vector<ShapeDip> BuildMorphShapes(D2D1_RECT_F card, float e) const;
     void PaintMain(Canvas& c, const Theme& t);
     void PaintMainPeripherals(Canvas& c, const Theme& t, D2D1_RECT_F card, float modR);
+    void PaintMainEarbuds(Canvas& c, const Theme& t, D2D1_RECT_F card);
     void PaintMainConnections(Canvas& c, const Theme& t, D2D1_RECT_F conn, float modR);
     void PaintMainBattery(Canvas& c, const Theme& t, D2D1_RECT_F batt, float modR);
     void PaintMainCast(Canvas& c, const Theme& t, D2D1_RECT_F cast, float modR);
@@ -239,6 +247,7 @@ private:
     }
     float Hover(Canvas& c, const std::wstring& id, bool on);
     float PeriphOffset() const;
+    float EarbudsOffset() const;
     float MainHeight() const;
     float PageHeight(Page page) const;
     float HeightOf(Page page) const
@@ -265,6 +274,7 @@ private:
     bool brightRead_ = false; // the brightness, once per opening (WMI is slow)
     std::vector<BluetoothDevice> devices_;
     std::vector<BluetoothBattery> peripherals_;
+    earbuds::View earbuds_; // empty (not connected) until the layer that owns the link fills it in
     bool devicesRead_ = false;
     int brightness_ = -2; // -1: not adjustable (no built-in screen), -2: not read yet
     // The display's slider: read, or (before the first reading) a laptop's built-in screen, so the

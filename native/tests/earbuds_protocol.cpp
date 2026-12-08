@@ -2,6 +2,7 @@
 #include "shell/earbuds/earbuds_frame.h"
 #include "shell/earbuds/earbuds_messages.h"
 #include "shell/earbuds/earbuds_session.h"
+#include "shell/earbuds/earbuds_view.h"
 
 #include <gtest/gtest.h>
 
@@ -20,7 +21,10 @@ using atrium::earbuds::NoiseMode;
 using atrium::earbuds::Packet;
 using atrium::earbuds::ParseBattery;
 using atrium::earbuds::ParseNoise;
+using atrium::earbuds::SameView;
 using atrium::earbuds::Session;
+using atrium::earbuds::View;
+using atrium::earbuds::ViewOf;
 
 namespace {
 
@@ -357,4 +361,44 @@ TEST(EarbudsSessionTest, ForgetsTheDeviceWhenTheChannelDrops)
     rig.session.RequestNoise(NoiseMode::Off, rig.now);
     rig.Pump();
     EXPECT_EQ(rig.device.noiseIndex, 4); // nothing was written to a closed channel
+}
+
+TEST(EarbudsViewTest, CarriesWhatThePanelsPaint)
+{
+    Rig rig;
+    rig.device.battery.left = Full(80, true);
+    rig.device.battery.right = Full(60, false);
+    rig.device.battery.box = Full(64, false);
+    rig.Connect();
+    const View view = ViewOf(rig.session, rig.now, L"Enco Air4 Pro");
+    EXPECT_TRUE(view.connected);
+    EXPECT_EQ(view.name, L"Enco Air4 Pro");
+    EXPECT_EQ(view.cells.left.percent, 80);
+    EXPECT_TRUE(view.cells.left.charging);
+    EXPECT_TRUE(view.cells.boxReported);
+    EXPECT_FALSE(view.busy);
+    EXPECT_TRUE(SameView(view, view));
+}
+
+TEST(EarbudsViewTest, AChangedReadingIsADifferentView)
+{
+    Rig rig;
+    rig.device.battery.left = Full(80, false);
+    rig.device.battery.right = Full(80, false);
+    rig.Connect();
+    const View before = ViewOf(rig.session, rig.now, L"Enco Air4 Pro");
+    rig.device.battery.left = Full(70, false);
+    rig.Advance(std::chrono::seconds(30));
+    const View after = ViewOf(rig.session, rig.now, L"Enco Air4 Pro");
+    EXPECT_FALSE(SameView(before, after));
+    EXPECT_EQ(after.cells.left.percent, 70);
+}
+
+TEST(EarbudsViewTest, APairThatDroppedIsNotConnected)
+{
+    Rig rig;
+    rig.Connect();
+    rig.session.OnDisconnected();
+    const View view = ViewOf(rig.session, rig.now, L"Enco Air4 Pro");
+    EXPECT_FALSE(view.connected); // the card is not drawn at all
 }
