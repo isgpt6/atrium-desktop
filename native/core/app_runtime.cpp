@@ -19,6 +19,7 @@
 #include "shell/app_catalog.h"
 #include "shell/bluetooth_batteries.h"
 #include "shell/desktop_agent_client.h"
+#include "shell/displays.h"
 #include "shell/earbuds/earbuds_link.h"
 #include "shell/feishu_source.h"
 #include "shell/jump_list.h"
@@ -415,14 +416,16 @@ void ToggleControlAt(RECT anchor)
 }
 
 // The card the earphones get when their link comes up: the bar's, at the entry that just appeared.
-// Not in a game (Atrium is silent there), not while the bar is away, and not over another popup —
-// the control centre already shows the same reading.
+// Not over a full-screen app or a game — Atrium says nothing there — not while the bar is away, and
+// not over another popup: the control centre already shows the same reading.
 void ShowEarbudsCard(const earbuds::View& view)
 {
     if (g_app.gamePause.paused || !g_app.bar || !g_app.earbudsPopup)
         return;
     Bar& bar = ActiveBar();
     if (!bar.ShownOnScreen() || BarPopupOpen())
+        return;
+    if (FullScreenInFront(bar.Monitor()))
         return;
     g_app.earbudsPopup->Show(view, bar.BarRect());
 }
