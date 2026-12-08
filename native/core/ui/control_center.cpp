@@ -461,6 +461,33 @@ void ControlCenter::SetBrightnessAsync(int percent)
     }
 }
 
+namespace {
+
+bool OpenSettingsAction(const std::wstring& id, bool hasBattery)
+{
+    const wchar_t* uri = nullptr;
+    if (id == L"castproject")
+        uri = L"ms-settings:project";
+    else if (id == L"soundsettings")
+        uri = L"ms-settings:sound";
+    else if (id == L"mixer")
+        uri = L"ms-settings:apps-volume";
+    else if (id == L"netsettings")
+        uri = L"ms-settings:network";
+    else if (id == L"netlist")
+        uri = L"ms-availablenetworks:";
+    else if (id == L"btsettings" || id.starts_with(L"bt:"))
+        uri = L"ms-settings:bluetooth";
+    else if (id == L"battery")
+        uri = hasBattery ? L"ms-settings:batterysaver" : L"ms-settings:powersleep";
+    if (!uri)
+        return false;
+    OpenUri(uri);
+    return true;
+}
+
+} // namespace
+
 void ControlCenter::Activate(const std::wstring& id)
 {
     if (ActivateSubpage(id))
@@ -504,36 +531,17 @@ void ControlCenter::Activate(const std::wstring& id)
     } else if (id == L"castscan") {
         finder_.Start(surface_.Hwnd(), WM_CC_DISPLAYS);
         surface_.Invalidate();
-    } else if (id == L"castproject") {
-        Close();
-        OpenUri(L"ms-settings:project");
     } else if (id == L"castpanel") {
         Close();
         SendWinK();
     } else if (id == L"sound-page") {
         ShowPage(Page::Sound);
         ReadAudio(true);
-    } else if (id == L"soundsettings") {
-        Close();
-        OpenUri(L"ms-settings:sound");
-    } else if (id == L"mixer") {
-        Close();
-        OpenUri(L"ms-settings:apps-volume");
-    } else if (id == L"netsettings") {
-        Close();
-        OpenUri(L"ms-settings:network");
-    } else if (id == L"netlist") {
-        Close();
-        OpenUri(L"ms-availablenetworks:");
-    } else if (id == L"btsettings" || id.starts_with(L"bt:")) {
-        Close();
-        OpenUri(L"ms-settings:bluetooth");
-    } else if (id == L"battery") {
-        Close();
-        OpenUri(status_.battery ? L"ms-settings:batterysaver" : L"ms-settings:powersleep");
     } else if (id == L"peripherals") {
         if (onPeripheralRefresh)
             onPeripheralRefresh();
+    } else if (OpenSettingsAction(id, status_.battery)) {
+        Close();
     }
     Log(L"control: %s", id.starts_with(L"net:") ? L"connect" : id.starts_with(L"bt:") ? L"device" : id.starts_with(L"disp:") ? L"project" : id.c_str());
 }

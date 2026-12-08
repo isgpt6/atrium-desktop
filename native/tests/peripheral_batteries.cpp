@@ -29,9 +29,7 @@ TEST(PeripheralBatteriesTest, DecodesMchoseG3WithAndWithoutReportId)
     raw[8] = 43;
     raw[9] = 0;
     const auto a = DecodeMchoseG3Reply(raw.data(), raw.size());
-    ASSERT_TRUE(a.has_value());
-    EXPECT_EQ(a->first, 43);
-    EXPECT_FALSE(a->second);
+    EXPECT_EQ(a, std::make_pair(43, false));
 
     std::array<uint8_t, 65> prefixed{};
     prefixed[0] = 0x00;
@@ -40,9 +38,7 @@ TEST(PeripheralBatteriesTest, DecodesMchoseG3WithAndWithoutReportId)
     prefixed[9] = 88;
     prefixed[10] = 1;
     const auto b = DecodeMchoseG3Reply(prefixed.data(), prefixed.size());
-    ASSERT_TRUE(b.has_value());
-    EXPECT_EQ(b->first, 88);
-    EXPECT_TRUE(b->second);
+    EXPECT_EQ(b, std::make_pair(88, true));
 
     raw[8] = 0;
     EXPECT_FALSE(DecodeMchoseG3Reply(raw.data(), raw.size()).has_value());
@@ -64,9 +60,7 @@ TEST(PeripheralBatteriesTest, DecodesMchoseGlwKeyboardWithChecksum)
     buf[4] = sum;
 
     const auto ok = DecodeMchoseGlwReply(buf.data(), buf.size());
-    ASSERT_TRUE(ok.has_value());
-    EXPECT_EQ(ok->first, 14);
-    EXPECT_TRUE(ok->second);
+    EXPECT_EQ(ok, std::make_pair(14, true));
 
     buf[4] = static_cast<uint8_t>(sum ^ 0x01);
     EXPECT_FALSE(DecodeMchoseGlwReply(buf.data(), buf.size()).has_value());
@@ -86,9 +80,7 @@ TEST(PeripheralBatteriesTest, DecodesMchoseFeatureReportsAndSleep)
     r[11] = static_cast<uint8_t>(76 ^ 0xFF);
     r[12] = static_cast<uint8_t>(0x00 ^ 0xFF);
     const auto active = DecodeMchoseFeatureReply(r.data(), r.size(), false);
-    ASSERT_TRUE(active.has_value());
-    EXPECT_EQ(active->first, 76);
-    EXPECT_FALSE(active->second);
+    EXPECT_EQ(active, std::make_pair(76, false));
 }
 
 TEST(PeripheralBatteriesTest, ShortensNamesAndParsesJson)
