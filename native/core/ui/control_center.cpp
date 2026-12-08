@@ -461,9 +461,7 @@ void ControlCenter::SetBrightnessAsync(int percent)
     }
 }
 
-namespace {
-
-bool OpenSettingsAction(const std::wstring& id, bool hasBattery)
+bool ControlCenter::OpenSettingsAction(const std::wstring& id, bool hasBattery)
 {
     const wchar_t* uri = nullptr;
     if (id == L"castproject")
@@ -485,8 +483,6 @@ bool OpenSettingsAction(const std::wstring& id, bool hasBattery)
     OpenUri(uri);
     return true;
 }
-
-} // namespace
 
 void ControlCenter::Activate(const std::wstring& id)
 {

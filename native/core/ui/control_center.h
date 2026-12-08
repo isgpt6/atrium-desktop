@@ -188,6 +188,7 @@ private:
     void ShowPage(Page page);
     void Back();
     static void OpenUri(const wchar_t* uri);
+    static bool OpenSettingsAction(const std::wstring& id, bool hasBattery);
     void SetSliderAt(const std::wstring& id, float x);
     void SetBrightnessAsync(int percent);
     bool SetVolumeIf(int v, bool unmute);
