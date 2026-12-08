@@ -194,10 +194,12 @@ TEST(EarbudsMessagesTest, FindsTheModeInAMask)
 TEST(EarbudsMessagesTest, NamesTheModesTheTreeHolds)
 {
     const auto& config = DefaultConfig();
-    EXPECT_EQ(atrium::earbuds::ModeOfIndex(3, config), NoiseMode::Off);
+    EXPECT_EQ(atrium::earbuds::ModeOfIndex(0, config), NoiseMode::Off); // the Air4 Pro's own indices
+    EXPECT_EQ(atrium::earbuds::ModeOfIndex(5, config), NoiseMode::Anc);
+    EXPECT_EQ(atrium::earbuds::ModeOfIndex(2, config), NoiseMode::Transparency);
+    EXPECT_EQ(atrium::earbuds::ModeOfIndex(3, config), NoiseMode::Off); // the X4 tree still reads back
     EXPECT_EQ(atrium::earbuds::ModeOfIndex(4, config), NoiseMode::Anc);
     EXPECT_EQ(atrium::earbuds::ModeOfIndex(8, config), NoiseMode::Transparency);
-    EXPECT_EQ(atrium::earbuds::ModeOfIndex(1, config), NoiseMode::Anc); // a top-level index
     EXPECT_EQ(atrium::earbuds::ModeOfIndex(42, config), NoiseMode::Unknown);
 }
 
@@ -256,7 +258,7 @@ TEST(EarbudsSessionTest, ReadsTheStateAsSoonAsTheChannelOpens)
     EXPECT_EQ(rig.session.Cells().left.percent, 87);
     EXPECT_EQ(rig.session.Cells().right.percent, 92);
     EXPECT_EQ(rig.session.Cells().box.percent, 18);
-    EXPECT_EQ(rig.session.Noise(), NoiseMode::Anc); // the fake reports index 4
+    EXPECT_EQ(rig.session.Noise(), NoiseMode::Anc); // the fake reports index 5
     EXPECT_TRUE(rig.session.Worn().inEar);
 }
 
@@ -314,7 +316,7 @@ TEST(EarbudsSessionTest, SwitchesNoiseOnlyAfterTheDeviceAgreed)
     rig.Pump();
     EXPECT_FALSE(rig.session.Busy());
     EXPECT_EQ(rig.session.Noise(), NoiseMode::Transparency);
-    EXPECT_EQ(rig.device.noiseIndex, 8);
+    EXPECT_EQ(rig.device.noiseIndex, 2);
 }
 
 TEST(EarbudsSessionTest, RollsBackANoiseWriteTheDeviceRefused)
@@ -363,7 +365,7 @@ TEST(EarbudsSessionTest, ForgetsTheDeviceWhenTheChannelDrops)
     EXPECT_FALSE(rig.session.Connected());
     rig.session.RequestNoise(NoiseMode::Off, rig.now);
     rig.Pump();
-    EXPECT_EQ(rig.device.noiseIndex, 4); // nothing was written to a closed channel
+    EXPECT_EQ(rig.device.noiseIndex, 5); // nothing was written to a closed channel
 }
 
 TEST(EarbudsViewTest, CarriesWhatThePanelsPaint)

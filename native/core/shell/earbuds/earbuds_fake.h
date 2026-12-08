@@ -19,7 +19,7 @@ public:
 
     Battery battery;
     bool reportBox = true;  // false: the buds left the case, which is no longer spoken about
-    int noiseIndex = 4;     // what a noise query answers
+    int noiseIndex = 5;     // what a noise query answers: the Air4 Pro's ANC
     bool applyNoise = true; // false: answers success but keeps the mode it had
     bool answerNoise = true; // false: the write fails with a status
     bool silent = false;    // nothing answers at all
