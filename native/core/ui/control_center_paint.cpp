@@ -10,7 +10,9 @@
 #include <cmath>
 #include <cstddef>
 #include <numbers>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace atrium {
 
@@ -304,6 +306,12 @@ void ControlCenter::PaintMain(Canvas& c, const Theme& t)
     float y = topY + kTopH + kGap + ModulesHeight();
     const D2D1_RECT_F bright = D2D1::RectF(0, y, kW, y + kSliderH);
     y = bright.bottom + kGap;
+    std::vector<D2D1_RECT_F> ddcRects;
+    ddcRects.reserve(ddc_.size());
+    for (size_t i = 0; i < ddc_.size(); ++i) {
+        ddcRects.push_back(D2D1::RectF(0, y, kW, y + kSliderH));
+        y += kSliderH + kGap;
+    }
     const D2D1_RECT_F sound = D2D1::RectF(0, y, kW, y + kSliderH);
     const float modR = std::min(radius_, 22.f);
     if (c.panel)
@@ -319,6 +327,14 @@ void ControlCenter::PaintMain(Canvas& c, const Theme& t)
 
     const std::wstring brightText = CanSetBrightness() ? std::to_wstring(brightness_) + L"%" : brightness_ == -1 ? Tr(L"Not adjustable") : std::wstring();
     PaintSlider(c, t, bright, L"bright", Tr(L"Displays"), L"\uE706", std::max(brightness_, 0), false, brightText, brightTrack_, CanSetBrightness());
+    // One slider per external display, the same pill as the built-in screen's: the model name from
+    // EDID where the panel gives one, the plain wording otherwise.
+    ddcTracks_.resize(ddcRects.size());
+    for (size_t i = 0; i < ddcRects.size(); ++i) {
+        const std::wstring title = ddc_[i].name.empty() ? std::wstring(Tr(L"External display")) : ddc_[i].name;
+        PaintSlider(c, t, ddcRects[i], L"ddc:" + std::to_wstring(i), title, L"\uE706", std::max(ddc_[i].percent, 0), false,
+                    std::to_wstring(std::max(ddc_[i].percent, 0)) + L"%", ddcTracks_[i]);
+    }
     const std::wstring level = !status_.audio ? Tr(L"No output device") : status_.muted ? Tr(L"Muted") : std::to_wstring(status_.volume) + L"%";
     const wchar_t* g = !status_.audio || status_.muted ? L"\uE74F" : status_.volume < 34 ? L"\uE993" : status_.volume < 67 ? L"\uE994" : L"\uE995";
     PaintSlider(c, t, sound, L"slider", Tr(L"Sound"), g, status_.audio ? status_.volume : 0, status_.muted, level, volumeTrack_);

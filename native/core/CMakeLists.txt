@@ -149,6 +149,7 @@ add_library(atrium_core_lib STATIC
     shell/weather.cpp
     shell/bluetooth_batteries.cpp
     shell/hid_batteries.cpp
+    shell/ddc_brightness.cpp
     shell/network_monitor.cpp
     shell/logon_task.cpp
     ui/window_peek.cpp

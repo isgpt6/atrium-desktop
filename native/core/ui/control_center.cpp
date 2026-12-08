@@ -114,7 +114,14 @@ ControlCenter::~ControlCenter()
 
 float ControlCenter::PeriphOffset() const { return peripherals_.empty() ? 0.f : kPeriphH + kGap; }
 
-float ControlCenter::MainHeight() const { return PeriphOffset() + kTopH + kGap + ModulesHeight() + kSliderH + kGap + kSliderH; }
+// Each external display takes a slider of its own between the built-in screen's and the sound's;
+// none plugged in means no room taken at all.
+float ControlCenter::DdcHeight() const { return float(ddc_.size()) * (kSliderH + kGap); }
+
+float ControlCenter::MainHeight() const
+{
+    return PeriphOffset() + kTopH + kGap + ModulesHeight() + kSliderH + kGap + DdcHeight() + kSliderH;
+}
 
 float ControlCenter::PageHeight(Page page) const
 {
@@ -138,7 +145,7 @@ float ControlCenter::PageHeight(Page page) const
 
 float ControlCenter::MaxHeight() const
 {
-    const float mainWithPeripherals = kPeriphH + kGap + kTopH + kGap + ModulesHeight() + kSliderH + kGap + kSliderH;
+    const float mainWithPeripherals = kPeriphH + kGap + kTopH + kGap + ModulesHeight() + kSliderH + kGap + DdcHeight() + kSliderH;
     return std::max({mainWithPeripherals, kHeader + float(kListRows + 2) * kRowH + kFooter + 6,
                      kHeader + float(kListRows) * kRowH + kSection + float(kListRows) * kAppRowH + kFooter + 6,
                      kHeader + float(kListRows) * kRowH + kSection + kModeH + kFooter + 6});
@@ -161,6 +168,10 @@ std::vector<ShapeDip> ControlCenter::MainShapes() const
     float y = topY + kTopH + kGap + ModulesHeight();
     s.push_back({D2D1::RectF(0, y, kW, y + kSliderH), modR});
     y += kSliderH + kGap;
+    for (size_t i = 0; i < ddc_.size(); ++i) {
+        s.push_back({D2D1::RectF(0, y, kW, y + kSliderH), modR});
+        y += kSliderH + kGap;
+    }
     s.push_back({D2D1::RectF(0, y, kW, y + kSliderH), modR});
     return s;
 }
@@ -192,6 +203,7 @@ void ControlCenter::Open(RECT anchor, RECT bar, Panel panel)
     heightMs_ = 0;
     surface_.SetRegion({});
     brightRead_ = false; // changed meanwhile with the keyboard or in Settings
+    ddcRead_ = false;
     wifiWriteDone_ = false;
     StopTimers();
     if (onChanged)
@@ -201,6 +213,7 @@ void ControlCenter::Open(RECT anchor, RECT bar, Panel panel)
     Place();
     ReadRadios(true);
     ReadModules();
+    ReadDdc();
     ReadAudio(true); // ready for the sound's page
     Scan(panel == Panel::Wifi); // what the adapter already knows, ready for the Wi-Fi page (asked anew when it is all there is)
     SetTimer(surface_.Hwnd(), kStatusTimer, 1500, nullptr);
@@ -417,6 +430,10 @@ std::wstring ControlCenter::HitAt(POINT pt) const
 
 void ControlCenter::SetSliderAt(const std::wstring& id, float x)
 {
+    if (id.starts_with(L"ddc:")) {
+        SetDdcSliderAt(id, x);
+        return;
+    }
     if (id.starts_with(L"app:")) {
         size_t i = size_t(std::stoul(id.substr(4)));
         if (i >= apps_.size() || i >= appTracks_.size() || appTracks_[i].right <= appTracks_[i].left)
@@ -459,6 +476,76 @@ void ControlCenter::SetBrightnessAsync(int percent)
             PostResult(WM_CC_BRIGHT, [] {}, WPARAM(v));
         });
     }
+}
+
+// An external display's slider: the same mapping as the built-in one, over that panel's own track.
+void ControlCenter::SetDdcSliderAt(const std::wstring& id, float x)
+{
+    const size_t index = size_t(std::stoul(id.substr(4)));
+    if (index >= ddc_.size() || index >= ddcTracks_.size() || ddcTracks_[index].right <= ddcTracks_[index].left)
+        return;
+    const D2D1_RECT_F& tr = ddcTracks_[index];
+    const int v = int(std::lround(std::clamp((x - tr.left) / (tr.right - tr.left), 0.f, 1.f) * 100));
+    if (v == ddc_[index].percent)
+        return;
+    SetDdcBrightnessAsync(index, v);
+    surface_.Invalidate();
+}
+
+// The external displays, once per opening: a DDC read costs tens of milliseconds per panel and some
+// panels blink while answering, so this is never repeated on a timer.
+void ControlCenter::ReadDdc()
+{
+    if (ddcRead_)
+        return;
+    ddcRead_ = true;
+    slowWorker_.Post(L"ddc", [this] {
+        auto found = ListDdcDisplays();
+        PostResult(WM_CC_DDC, [&] { ddcSlot_ = std::move(found); });
+    });
+}
+
+void ControlCenter::OnDdcResult()
+{
+    auto found = TakeResult(ddcSlot_);
+    if (!found)
+        return;
+    const bool countChanged = found->size() != ddc_.size();
+    ddc_ = std::move(*found);
+    ddcTracks_.clear(); // rebuilt by the next paint, so a stale track cannot be dragged
+    if (!surface_.Visible())
+        return;
+    if (countChanged) {
+        Place(); // the window is only as tall as its tallest page
+        if (page_ == Page::Main) {
+            const float target = MainHeight();
+            if (std::abs(target - toH_) > 0.5f) {
+                fromH_ = shownH_;
+                toH_ = target;
+                heightMs_ = ClockMs();
+            }
+        }
+    }
+    surface_.Invalidate();
+}
+
+// Every external slider shares one worker, which follows the latest value as the built-in one does.
+void ControlCenter::SetDdcBrightnessAsync(size_t index, int percent)
+{
+    if (index >= ddc_.size())
+        return;
+    const int v = std::clamp(percent, 0, 100);
+    ddc_[index].percent = v;
+    ddcPending_ = v;
+    ddcPendingIndex_ = index;
+    if (ddcBusy_)
+        return;
+    ddcBusy_ = true;
+    const std::wstring id = ddc_[index].id;
+    fastWorker_.Post(L"ddc", [this, id, v] {
+        SetDdcBrightness(id, v);
+        PostResult(WM_CC_DDC_SET, [] {}, WPARAM(v));
+    });
 }
 
 bool ControlCenter::OpenSettingsAction(const std::wstring& id, bool hasBattery)
@@ -712,6 +799,16 @@ bool ControlCenter::HandleWorkerMessage(UINT m, WPARAM w)
         else
             brightPending_ = -1;
         return true;
+    case WM_CC_DDC: OnDdcResult(); return true;
+    case WM_CC_DDC_SET:
+        ddcBusy_ = false;
+        if (ddcPendingIndex_ && ddcPending_ >= 0 && ddcPending_ != int(w))
+            SetDdcBrightnessAsync(*ddcPendingIndex_, ddcPending_);
+        else {
+            ddcPending_ = -1;
+            ddcPendingIndex_.reset();
+        }
+        return true;
     case WM_WIFI_LIST: OnWifiList(); return true;
     default: return false;
     }
@@ -741,7 +838,8 @@ bool ControlCenter::HandleLeftDown(POINT pt)
     if (const float y = float(pt.y) / surface_.Scale(); y < cardTop_ || y >= cardTop_ + shownH_)
         return Close(), true;
     pressed_ = HitAt(pt);
-    if ((pressed_ == L"slider" && status_.audio) || (pressed_ == L"bright" && CanSetBrightness()) || pressed_.starts_with(L"app:"))
+    if ((pressed_ == L"slider" && status_.audio) || (pressed_ == L"bright" && CanSetBrightness()) || pressed_.starts_with(L"app:") ||
+        pressed_.starts_with(L"ddc:"))
         dragging_ = pressed_, SetCapture(surface_.Hwnd()), SetSliderAt(dragging_, float(pt.x) / surface_.Scale());
     else if (pressed_ == L"mute")
         downX_ = pt.x, SetCapture(surface_.Hwnd());
@@ -777,6 +875,13 @@ bool ControlCenter::HandleMouseWheel(WPARAM w, POINT pt)
     if (hit == L"bright" && brightness_ >= 0) {
         if (const int v = std::clamp(brightness_ + 2 * notches, 0, 100); v != brightness_)
             SetBrightnessAsync(v), surface_.Invalidate();
+    } else if (hit.starts_with(L"ddc:")) {
+        const size_t index = size_t(std::stoul(hit.substr(4)));
+        if (index < ddc_.size()) {
+            const int v = std::clamp(ddc_[index].percent + 2 * notches, 0, 100);
+            if (v != ddc_[index].percent)
+                SetDdcBrightnessAsync(index, v), surface_.Invalidate();
+        }
     } else if (status_.audio && (hit == L"slider" || hit == L"mute" || hit == L"sound-page") &&
                SetVolumeIf(std::clamp(status_.volume + 2 * notches, 0, 100), notches > 0)) {
         surface_.Invalidate();
@@ -792,6 +897,13 @@ bool ControlCenter::Message(UINT m, WPARAM w, LPARAM l, LRESULT& /*result*/)
         return true;
     const POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
     switch (m) {
+    case WM_DISPLAYCHANGE:
+        // A display was plugged in or pulled while the panel stood open: ask again what is there.
+        if (surface_.Visible()) {
+            ddcRead_ = false;
+            ReadDdc();
+        }
+        return false;
     case WM_ACTIVATE:
         if (LOWORD(w) == WA_INACTIVE && surface_.Visible())
             Close();

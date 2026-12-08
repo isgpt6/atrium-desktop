@@ -12,6 +12,7 @@
 #include "motion.h"
 #include "shell/audio_devices.h"
 #include "shell/bluetooth_batteries.h"
+#include "shell/ddc_brightness.h"
 #include "shell/projection.h"
 #include "shell/radios.h"
 #include "shell/system_status.h"
@@ -88,6 +89,8 @@ private:
     };
     static constexpr UINT_PTR kStatusTimer = 1, kRadioRefreshTimer = 2, kWifiAgainTimer = 3, kAudioRefreshTimer = 4;
     static constexpr UINT WM_CC_MODULES = WM_APP + 0x5A; // the system's switches were read (moduleSlot_)
+    static constexpr UINT WM_CC_DDC = WM_APP + 0x5B;     // the external displays were enumerated (ddcSlot_)
+    static constexpr UINT WM_CC_DDC_SET = WM_APP + 0x5C; // the DDC write finished (wParam: the value asked for)
     static constexpr float kSliderH = 68, kHeader = 58, kFooter = 46, kSection = 30, kAppRowH = 50, kModeH = 78;
     // Every page's list shows at most kListRows rows; more scroll within (PaintList).
     static constexpr int kListRows = 6;
@@ -190,12 +193,18 @@ private:
     static void OpenUri(const wchar_t* uri);
     static bool OpenSettingsAction(const std::wstring& id, bool hasBattery);
     void SetSliderAt(const std::wstring& id, float x);
+    void SetDdcSliderAt(const std::wstring& id, float x);
     void SetBrightnessAsync(int percent);
+    // The external displays, on the slow worker: one reading per opening, never a poll.
+    void ReadDdc();
+    void SetDdcBrightnessAsync(size_t index, int percent);
+    float DdcHeight() const;
     bool SetVolumeIf(int v, bool unmute);
     void WifiOp(WifiNetwork n, bool connect, UINT delayMs);
     void CastOp(std::wstring t);
     void OnProjected();
     void OnRadiosResult();
+    void OnDdcResult();
     void OnAudioResult();
     void OnWifiList();
     bool ActivateSubpage(const std::wstring& id);
@@ -310,6 +319,15 @@ private:
     float winH_ = 0;
     int brightPending_ = -1; // a brightness the worker has yet to set
     bool brightBusy_ = false;
+    // The external displays that answer DDC/CI, each with its own slider under the built-in
+    // screen's. Empty when nothing is plugged in, so no slider is drawn and no height is taken.
+    std::vector<DdcDisplay> ddc_;
+    std::vector<D2D1_RECT_F> ddcTracks_; // DIP, one per display
+    bool ddcRead_ = false;
+    int ddcPending_ = -1;
+    std::optional<size_t> ddcPendingIndex_;
+    bool ddcBusy_ = false;
+    std::optional<std::vector<DdcDisplay>> ddcSlot_;
     // Sound output page.
     std::vector<AudioOutput> outputs_;
     std::vector<AudioApp> apps_;

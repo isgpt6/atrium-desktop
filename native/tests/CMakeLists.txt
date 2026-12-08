@@ -45,6 +45,7 @@ add_executable(atrium_unit_tests
     panel_capture_crop.cpp
     parsers.cpp
     peripheral_batteries.cpp
+    ddc_brightness.cpp
     persistence_recovery.cpp
     power_card_hit.cpp
     quick_toggles.cpp
