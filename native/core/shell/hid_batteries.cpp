@@ -321,7 +321,7 @@ std::optional<std::pair<int, bool>> QueryMchoseG3(const HidApi& api, const HidCo
     api.flushQueue(h.Get());
     std::vector<uint8_t> req(c.outLen, 0);
     constexpr std::array<uint8_t, 9> kFrame = {0x00, 0x55, 0x30, 0xA5, 0x0B, 0x2E, 0x01, 0x01, 0x01};
-    std::copy(kFrame.begin(), kFrame.end(), req.begin());
+    std::ranges::copy(kFrame, req.begin());
     if (!WriteReportTimed(h.Get(), req))
         return std::nullopt;
     std::vector<uint8_t> inBuf(c.inLen, 0);
@@ -342,7 +342,7 @@ std::optional<std::pair<int, bool>> QueryMchoseGlw(const HidApi& api, const HidC
     api.flushQueue(h.Get());
     std::vector<uint8_t> req(c.outLen, 0);
     constexpr std::array<uint8_t, 9> kFrame = {0x00, 0x55, 0x05, 0x00, 0x38, 0x38, 0x00, 0x00, 0x00};
-    std::copy(kFrame.begin(), kFrame.end(), req.begin());
+    std::ranges::copy(kFrame, req.begin());
     if (!WriteReportTimed(h.Get(), req))
         return std::nullopt;
     std::vector<uint8_t> inBuf(c.inLen, 0);
