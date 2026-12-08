@@ -795,29 +795,4 @@ std::vector<BluetoothBattery> MergePeripheralBatteries(const std::vector<Bluetoo
     return out;
 }
 
-void UpsertHidReading(const HidBatteryReading& r, std::map<std::wstring, BluetoothBattery>& byKey, std::set<std::wstring>& activeKeys,
-                      std::map<std::wstring, BluetoothBattery>& sleepCache)
-{
-    if (r.key.empty() || r.name.empty())
-        return;
-    activeKeys.insert(r.key);
-    if (r.percent >= 0) {
-        BluetoothBattery entry{r.name, r.kind, std::clamp(r.percent, 0, 100), r.charging, false, r.key};
-        sleepCache[r.key] = entry;
-        byKey[r.key] = std::move(entry);
-        return;
-    }
-    if (!r.present)
-        return;
-    if (auto it = sleepCache.find(r.key); it != sleepCache.end()) {
-        BluetoothBattery cached = it->second;
-        cached.name = r.name;
-        cached.kind = r.kind;
-        cached.charging = false;
-        cached.asleep = true;
-        cached.key = r.key;
-        byKey[r.key] = std::move(cached);
-    }
-}
-
 } // namespace atrium
