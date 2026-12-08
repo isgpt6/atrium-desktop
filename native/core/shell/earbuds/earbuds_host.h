@@ -55,6 +55,7 @@ private:
     View view_;
     std::optional<NoiseMode> requested_;
     std::wstring name_; // only the thread below writes it
+    bool trace_ = false; // ATRIUM_EARBUDS_TRACE: every frame both ways, in the log
     HANDLE wake_ = nullptr;
     std::thread thread_;
     std::atomic<bool> stopping_{false};

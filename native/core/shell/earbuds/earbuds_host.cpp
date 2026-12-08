@@ -2,6 +2,7 @@
 
 #include "log.h"
 #include "shell/earbuds/earbuds_config.h"
+#include "shell/earbuds/earbuds_frame.h"
 #include "shell/earbuds/earbuds_link.h"
 
 #include <utility>
@@ -15,6 +16,15 @@ namespace {
 constexpr auto kSlice = std::chrono::milliseconds(250);
 
 constexpr size_t kBuffer = 2048;
+
+// ATRIUM_EARBUDS_TRACE=1: write every frame in both directions to the log. The three constants the
+// Air4 Pro has to be asked for are read from a capture, and a capture is this and nothing else.
+bool Tracing()
+{
+    wchar_t value[8]{};
+    const DWORD n = GetEnvironmentVariableW(L"ATRIUM_EARBUDS_TRACE", value, 8);
+    return n > 0 && value[0] == L'1';
+}
 
 } // namespace
 
@@ -71,6 +81,7 @@ void Host::Wait(std::chrono::milliseconds how)
 
 void Host::Run()
 {
+    trace_ = Tracing();
     PrepareThreadForDevices();
     uint8_t buffer[kBuffer];
     int attempt = 0;
@@ -84,6 +95,8 @@ void Host::Run()
         }
         attempt = 0;
         name_ = channel->Name();
+        if (trace_)
+            Log(L"earbuds: link up with %s; every frame below is the device's own bytes", name_.c_str());
         session_.OnConnected(Session::Clock::now());
         Publish();
         while (!stopping_) {
@@ -92,6 +105,8 @@ void Host::Run()
             const std::optional<size_t> got = channel->Read(buffer, sizeof buffer, kSlice);
             if (!got)
                 break; // the link has gone
+            if (trace_ && *got)
+                Log(L"earbuds: <- %s", HexDump(buffer, *got).c_str());
             const auto now = Session::Clock::now();
             if (*got)
                 session_.OnData(buffer, *got, now);
@@ -123,7 +138,11 @@ void Host::ApplyRequest()
 void Host::Flush(IByteChannel& channel)
 {
     const std::vector<uint8_t> out = session_.TakeOutgoing();
-    if (!out.empty() && !channel.Write(out.data(), out.size()))
+    if (out.empty())
+        return;
+    if (trace_)
+        Log(L"earbuds: -> %s", HexDump(out.data(), out.size()).c_str());
+    if (!channel.Write(out.data(), out.size()))
         channel.Close(); // the write is the first thing to fail when the pair goes away
 }
 

@@ -26,6 +26,24 @@ bool Unpack(const std::vector<uint8_t>& packet, Packet& out)
 
 } // namespace
 
+std::wstring HexDump(const uint8_t* data, size_t size)
+{
+    constexpr size_t kShown = 48; // one frame's worth; a longer read is cut with a note
+    constexpr const wchar_t* kDigits = L"0123456789ABCDEF";
+    const size_t shown = std::min(size, kShown);
+    std::wstring out;
+    out.reserve(shown * 3 + 24);
+    for (size_t i = 0; i < shown; ++i) {
+        if (i != 0)
+            out.push_back(L' ');
+        out.push_back(kDigits[data[i] >> 4]);
+        out.push_back(kDigits[data[i] & 0x0F]);
+    }
+    if (size > shown)
+        out += L" … (" + std::to_wstring(size - shown) + L" more)";
+    return out;
+}
+
 std::vector<uint8_t> EncodePacket(uint16_t command, uint8_t seq, const std::vector<uint8_t>& payload)
 {
     std::vector<uint8_t> out;

@@ -18,6 +18,7 @@ using atrium::earbuds::DefaultConfig;
 using atrium::earbuds::DemoChannel;
 using atrium::earbuds::EncodePacket;
 using atrium::earbuds::FakeDevice;
+using atrium::earbuds::HexDump;
 using atrium::earbuds::MaskOfIndex;
 using atrium::earbuds::NoiseMode;
 using atrium::earbuds::Packet;
@@ -429,6 +430,21 @@ TEST(EarbudsViewTest, AnAgingCaseIsADifferentViewOnlyOnceAMinute)
     EXPECT_FALSE(SameView(a, b));
     b.boxAge.reset();
     EXPECT_FALSE(SameView(a, b)); // never reported is not the same as reported a minute ago
+}
+
+// A capture is read by eye, so the log line has to be the bytes and nothing else.
+TEST(EarbudsFrameTest, WritesAFrameForALogLine)
+{
+    const Bytes bytes{0xAA, 0x0F, 0x00, 0x06};
+    EXPECT_EQ(HexDump(bytes.data(), bytes.size()), L"AA 0F 00 06");
+}
+
+TEST(EarbudsFrameTest, CutsALongReadAndSaysHowMuchIsLeft)
+{
+    const Bytes bytes(60, 0xAA);
+    const std::wstring line = HexDump(bytes.data(), bytes.size());
+    EXPECT_NE(line.find(L"… (12 more)"), std::wstring::npos); // 48 shown, the rest counted
+    EXPECT_EQ(line.size(), 48 * 3 - 1 + 12);
 }
 
 // The demo channel is what lets the panels be looked at without a pair, so it has to answer a

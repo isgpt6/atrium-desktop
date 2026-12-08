@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace atrium::earbuds {
@@ -21,6 +22,11 @@ struct Packet {
 
 // A whole packet as one unfragmented frame.
 std::vector<uint8_t> EncodePacket(uint16_t command, uint8_t seq, const std::vector<uint8_t>& payload);
+
+// Bytes as the log shows them when the traffic is being read back: `AA 07 00 00 06`, and a tail
+// saying how much was left out, because one line has to stay readable in a file that is otherwise
+// prose.
+std::wstring HexDump(const uint8_t* data, size_t size);
 
 // Reassembles the channel's byte stream into packets. A stream carries half frames, several frames
 // back to back, and long packets split over fragments, any of which can be followed by a byte to

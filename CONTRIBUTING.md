@@ -13,6 +13,7 @@ Thanks for your interest. The most valuable contributions to Atrium right now ar
 - Report results honestly: a test is `PASS`, `FAIL` or `SKIP`. Missing hardware is a skip, not "should work".
 - Do not commit screenshots or data that show other people's windows, notifications or personal content. Use `ATRIUM_PRIVACY=1` and a synthetic backdrop for images.
 - The earphones' panels need a pair to be looked at; `ATRIUM_EARBUDS_DEMO=1` runs the same session, thread and paint against a stand-in channel, so the card, the noise switch and the Dock entry can be checked without one.
+- `ATRIUM_EARBUDS_TRACE=1` writes every frame in both directions to `logs/core.log`. That log is how a model's unrecorded constants — the noise indices, how many cells its battery report carries — are read off a real pair; a capture goes in the issue, the constants go in `earbuds_config.h`.
 
 ## Architecture at a glance
 
