@@ -1,10 +1,8 @@
 #include "shell/earbuds/earbuds_session.h"
 
-#include <utility>
-
 namespace atrium::earbuds {
 
-Session::Session(Config config) : config_(std::move(config)) {}
+Session::Session(Config config) : config_(config) {}
 
 void Session::OnConnected(Clock::time_point now)
 {
@@ -35,7 +33,7 @@ void Session::OnDisconnected()
     decoder_.Reset();
 }
 
-void Session::Send(uint16_t command, uint8_t seq, std::vector<uint8_t> payload)
+void Session::Send(uint16_t command, uint8_t seq, const std::vector<uint8_t>& payload)
 {
     const std::vector<uint8_t> frame = EncodePacket(command, seq, payload);
     outgoing_.insert(outgoing_.end(), frame.begin(), frame.end());

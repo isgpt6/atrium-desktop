@@ -278,9 +278,10 @@ TEST(EarbudsSessionTest, KeepsTheLastCaseReadingOnceItStopsBeingReported)
     rig.Advance(std::chrono::seconds(30));
     EXPECT_EQ(rig.session.Cells().box.percent, 64);
     EXPECT_FALSE(rig.session.Cells().boxReported);
-    const auto age = rig.session.CaseAge(rig.now);
-    ASSERT_TRUE(age.has_value());
-    EXPECT_GT(age->count(), 0);
+    if (const auto age = rig.session.CaseAge(rig.now))
+        EXPECT_GT(age->count(), 0);
+    else
+        ADD_FAILURE() << "the case reading lost its age";
 }
 
 TEST(EarbudsSessionTest, ShowsTheCaseAsFreshWhileItIsStillReported)
@@ -290,9 +291,10 @@ TEST(EarbudsSessionTest, ShowsTheCaseAsFreshWhileItIsStillReported)
     rig.device.battery.right = Full(80, false);
     rig.device.battery.box = Full(64, false);
     rig.Connect();
-    const auto age = rig.session.CaseAge(rig.now);
-    ASSERT_TRUE(age.has_value());
-    EXPECT_EQ(age->count(), 0);
+    if (const auto age = rig.session.CaseAge(rig.now))
+        EXPECT_EQ(age->count(), 0);
+    else
+        ADD_FAILURE() << "a case reported just now has no age";
 }
 
 TEST(EarbudsSessionTest, SwitchesNoiseOnlyAfterTheDeviceAgreed)

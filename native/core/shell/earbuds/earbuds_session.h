@@ -51,7 +51,7 @@ public:
     std::optional<std::chrono::seconds> CaseAge(Clock::time_point now) const;
 
 private:
-    void Send(uint16_t command, uint8_t seq, std::vector<uint8_t> payload);
+    void Send(uint16_t command, uint8_t seq, const std::vector<uint8_t>& payload);
     void AskState(Clock::time_point now);
     void Handle(const Packet& packet, Clock::time_point now);
     void Answered();
@@ -67,7 +67,7 @@ private:
     NoiseMode beforeWrite_ = NoiseMode::Unknown;
     std::optional<NoiseMode> pendingNoise_;
     std::optional<Clock::time_point> caseReadAt_;
-    Clock::time_point polled_{}, deadline_{};
+    Clock::time_point polled_, deadline_;
     uint8_t seq_ = 0x10;
     int missed_ = 0;
     bool connected_ = false, stalled_ = false, awaiting_ = false;
