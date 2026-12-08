@@ -69,6 +69,20 @@
 
 此外，`.github/workflows/release.yml` 已移除 `--draft`，打标签通过测试后直接发布公开 Release，确保 `releases/latest` 接口可被客户端自动检测。
 
+### 2.3 外接显示器亮度（DDC/CI）
+
+控制中心的亮度滑条原本只走 WMI（`WmiMonitorBrightness`），只触得到笔记本内置屏；合盖或「仅第二屏幕」时，拖动它调的是没人看的那块屏。外接屏的亮度是 DDC/CI 的 VCP `0x10` 特性，因此为每块应答该特性的屏各加一条滑条，位置在内置屏之下、声音之上，复用同一个 `PaintSlider`，观感与现有完全一致。
+
+- **改动文件**：`native/core/shell/ddc_brightness.{h,cpp}`（新增）、`native/core/ui/control_center.{h,cpp}`、`native/core/ui/control_center_paint.cpp`、`native/tests/ddc_brightness.cpp`（新增）
+- **设计要点**：
+  - `ListDdcDisplays()` 经 `EnumDisplayMonitors` → `GetPhysicalMonitorsFromHMONITOR` 取物理监视器句柄。虚拟显示器、切到其它输入源、或在自身菜单里关掉 DDC/CI 的屏都不会给出句柄，所以「没插屏就不画、不占高度」由枚举结果天然保证，不需要额外的存在性判断。
+  - `dxva2.dll` 运行时 `LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_SYSTEM32)` 动态加载，不新增导入库；`PhysicalMonitor` 按 `PHYSICAL_MONITOR` 布局本地定义，绕开 SDK 头。`GetMonitorInfoW` 的形参是 `LPMONITORINFO`，传 `MONITORINFOEXW*` 必须 `reinterpret_cast`。
+  - **绝不轮询**：只在面板打开时读一次，以及 `WM_DISPLAYCHANGE` 时重读。部分显示器应答 VCP 读取时会瞬时闪黑。
+  - 写入复用内置屏的「跟随最新值」节流，但 `ddcBusy_` / `ddcPending_` 与内置屏的 `brightBusy_` / `brightPending_` **必须分开**，否则拖外接屏会卡住内置屏的滑条。`SetDdcBrightness()` 写完回读确认（部分屏会量化到档位）。
+  - 枚举与写入落在不同 worker 上，`ddc_brightness.cpp` 内部用一把锁串行化：同一面板一次只应答一个请求，争用 I2C 会读到错值。
+  - 标题取 EDID 的 `0xFC` 描述符（如 `AOC 24G15`），取不到时回退 `External display`（zh-Hans / ru / tr 三处都要补，`check-localization.ps1` 强制全 key）。
+  - **`MainHeight`、`MaxHeight`、`MainShapes`、`PaintMain` 四处必须同步按 `ddc_.size()` 计算**；漏掉 `MaxHeight` 会把玻璃底边裁掉，漏掉 `MainShapes` 会出现没有玻璃的悬空滑条。
+
 ---
 
 ## 3. Fork 专属 CI/CD 规则与 Lint 规范（修改代码前必读）
