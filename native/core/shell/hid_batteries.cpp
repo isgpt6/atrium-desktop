@@ -51,7 +51,7 @@ struct HidpCaps {
     USHORT inputReportByteLength = 0;
     USHORT outputReportByteLength = 0;
     USHORT featureReportByteLength = 0;
-    USHORT reserved[17]{};
+    std::array<USHORT, 17> reserved{};
     USHORT numberLinkCollectionNodes = 0;
     USHORT numberInputButtonCaps = 0;
     USHORT numberInputValueCaps = 0;
@@ -64,6 +64,12 @@ struct HidpCaps {
     USHORT numberFeatureDataIndices = 0;
 };
 static_assert(sizeof(HidpCaps) == 64);
+
+template<class Fn> bool LoadProc(HMODULE mod, Fn& fn, const char* name)
+{
+    fn = reinterpret_cast<Fn>(GetProcAddress(mod, name));
+    return fn != nullptr;
+}
 
 struct HidApi {
     HMODULE mod = nullptr;
@@ -81,14 +87,10 @@ struct HidApi {
     {
         if (!mod)
             return;
-        auto load = [this](auto& fn, const char* name) {
-            fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(GetProcAddress(mod, name));
-            return fn != nullptr;
-        };
-        bool ok = load(getHidGuid, "HidD_GetHidGuid") && load(getAttributes, "HidD_GetAttributes");
-        ok = ok && load(getPreparsedData, "HidD_GetPreparsedData") && load(freePreparsedData, "HidD_FreePreparsedData");
-        ok = ok && load(getCaps, "HidP_GetCaps") && load(getProductString, "HidD_GetProductString");
-        ok = ok && load(flushQueue, "HidD_FlushQueue") && load(getFeature, "HidD_GetFeature") && load(setFeature, "HidD_SetFeature");
+        bool ok = LoadProc(mod, getHidGuid, "HidD_GetHidGuid") && LoadProc(mod, getAttributes, "HidD_GetAttributes");
+        ok = ok && LoadProc(mod, getPreparsedData, "HidD_GetPreparsedData") && LoadProc(mod, freePreparsedData, "HidD_FreePreparsedData");
+        ok = ok && LoadProc(mod, getCaps, "HidP_GetCaps") && LoadProc(mod, getProductString, "HidD_GetProductString");
+        ok = ok && LoadProc(mod, flushQueue, "HidD_FlushQueue") && LoadProc(mod, getFeature, "HidD_GetFeature") && LoadProc(mod, setFeature, "HidD_SetFeature");
         if (!ok) {
             FreeLibrary(mod);
             mod = nullptr;
@@ -486,10 +488,9 @@ void PollMchoseFeatureMice(const HidApi& api, const std::vector<HidColl>& colls,
             continue;
         claimedVidPid.insert(vp);
 
-        std::optional<std::pair<int, bool>> res;
-        const std::array<uint8_t, 2> reports = isA5Ultra ? std::array<uint8_t, 2>{0x11, 0x11} : std::array<uint8_t, 2>{0x12, 0x11};
-        for (size_t i = 0; i < (isA5Ultra ? 1u : 2u) && !res; ++i)
-            res = QueryMchoseFeature(api, c, reports[i], isA5Ultra);
+        std::optional<std::pair<int, bool>> res = QueryMchoseFeature(api, c, isA5Ultra ? 0x11 : 0x12, isA5Ultra);
+        if (!res && !isA5Ultra)
+            res = QueryMchoseFeature(api, c, 0x11, false);
 
         HidBatteryReading r;
         r.key = L"mchose:" + Hex4(c.vid) + L":" + Hex4(c.pid);
@@ -534,6 +535,31 @@ int KindSortRank(BluetoothKind kind)
     case BluetoothKind::Pen: return 4;
     case BluetoothKind::Phone: return 5;
     default: return 6;
+    }
+}
+
+void UpsertHidReading(const HidBatteryReading& r, std::map<std::wstring, BluetoothBattery>& byKey, std::set<std::wstring>& activeKeys,
+                      std::map<std::wstring, BluetoothBattery>& sleepCache)
+{
+    if (r.key.empty() || r.name.empty())
+        return;
+    activeKeys.insert(r.key);
+    if (r.percent >= 0) {
+        BluetoothBattery entry{r.name, r.kind, std::clamp(r.percent, 0, 100), r.charging, false, r.key};
+        sleepCache[r.key] = entry;
+        byKey[r.key] = std::move(entry);
+        return;
+    }
+    if (!r.present)
+        return;
+    if (auto it = sleepCache.find(r.key); it != sleepCache.end()) {
+        BluetoothBattery cached = it->second;
+        cached.name = r.name;
+        cached.kind = r.kind;
+        cached.charging = false;
+        cached.asleep = true;
+        cached.key = r.key;
+        byKey[r.key] = std::move(cached);
     }
 }
 
@@ -741,32 +767,11 @@ std::vector<BluetoothBattery> MergePeripheralBatteries(const std::vector<Bluetoo
     std::map<std::wstring, BluetoothBattery> byKey;
     std::set<std::wstring> activeKeys;
 
-    auto upsertHid = [&](const HidBatteryReading& r) {
-        if (r.key.empty() || r.name.empty())
-            return;
-        activeKeys.insert(r.key);
-        if (r.percent >= 0) {
-            BluetoothBattery entry{r.name, r.kind, std::clamp(r.percent, 0, 100), r.charging, false, r.key};
-            sleepCache[r.key] = entry;
-            byKey[r.key] = std::move(entry);
-        } else if (r.present) {
-            if (auto it = sleepCache.find(r.key); it != sleepCache.end()) {
-                BluetoothBattery cached = it->second;
-                cached.name = r.name;
-                cached.kind = r.kind;
-                cached.charging = false;
-                cached.asleep = true;
-                cached.key = r.key;
-                byKey[r.key] = std::move(cached);
-            }
-        }
-    };
-
     for (const HidBatteryReading& r : hid)
-        upsertHid(r);
+        UpsertHidReading(r, byKey, activeKeys, sleepCache);
     for (const HidBatteryReading& r : extraJson) {
         if (!byKey.contains(r.key))
-            upsertHid(r);
+            UpsertHidReading(r, byKey, activeKeys, sleepCache);
     }
 
     for (const BluetoothBattery& b : bt) {
@@ -802,6 +807,31 @@ std::vector<BluetoothBattery> MergePeripheralBatteries(const std::vector<Bluetoo
         return a.name < b.name;
     });
     return out;
+}
+
+void UpsertHidReading(const HidBatteryReading& r, std::map<std::wstring, BluetoothBattery>& byKey, std::set<std::wstring>& activeKeys,
+                      std::map<std::wstring, BluetoothBattery>& sleepCache)
+{
+    if (r.key.empty() || r.name.empty())
+        return;
+    activeKeys.insert(r.key);
+    if (r.percent >= 0) {
+        BluetoothBattery entry{r.name, r.kind, std::clamp(r.percent, 0, 100), r.charging, false, r.key};
+        sleepCache[r.key] = entry;
+        byKey[r.key] = std::move(entry);
+        return;
+    }
+    if (!r.present)
+        return;
+    if (auto it = sleepCache.find(r.key); it != sleepCache.end()) {
+        BluetoothBattery cached = it->second;
+        cached.name = r.name;
+        cached.kind = r.kind;
+        cached.charging = false;
+        cached.asleep = true;
+        cached.key = r.key;
+        byKey[r.key] = std::move(cached);
+    }
 }
 
 } // namespace atrium
