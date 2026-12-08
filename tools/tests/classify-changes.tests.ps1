@@ -90,6 +90,8 @@ try {
     & git -C $work checkout -q main
     if ($LASTEXITCODE -ne 0) { throw 'push cases: git checkout main failed' }
     $tip = (& git -C $work rev-parse HEAD | Select-Object -First 1).Trim()
+    # docs/ only exists on the feature branch, so checking main out leaves no directory to write into.
+    New-Item -ItemType Directory -Path (Join-Path $work 'docs') -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $work 'docs\CHANGELOG.md') -Value 'notes'
     & git -C $work add -A
     & git -C $work commit -q -m 'docs only'
