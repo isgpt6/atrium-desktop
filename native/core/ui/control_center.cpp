@@ -15,7 +15,6 @@ namespace atrium {
 
 namespace {
 
-using control::kEarbudsH;
 using control::kGap;
 using control::kPeriphH;
 using control::kRowH;
@@ -113,10 +112,7 @@ ControlCenter::~ControlCenter()
         CloseHandle(stopEvent_);
 }
 
-// The earphones' card stands above the peripherals and is only there while a session is open.
-float ControlCenter::EarbudsOffset() const { return earbuds_.connected ? kEarbudsH + kGap : 0.f; }
-
-float ControlCenter::PeriphOffset() const { return EarbudsOffset() + (peripherals_.empty() ? 0.f : kPeriphH + kGap); }
+float ControlCenter::PeriphOffset() const { return peripherals_.empty() ? 0.f : kPeriphH + kGap; }
 
 // Each external display takes a slider of its own between the built-in screen's and the sound's;
 // none plugged in means no room taken at all.
@@ -146,7 +142,7 @@ float ControlCenter::PageHeight(Page page) const
 
 float ControlCenter::MaxHeight() const
 {
-    const float mainFull = kEarbudsH + kGap + kPeriphH + kGap + kTopH + kGap + ModulesHeight() + kSliderH + kGap + DdcHeight() + kSliderH;
+    const float mainFull = kPeriphH + kGap + kTopH + kGap + ModulesHeight() + kSliderH + kGap + DdcHeight() + kSliderH;
     return std::max({mainFull, kHeader + float(kListRows + 2) * kRowH + kFooter + 6,
                      kHeader + float(kListRows) * kRowH + kSection + float(kListRows) * kAppRowH + kFooter + 6,
                      kHeader + float(kListRows) * kRowH + kSection + kModeH + kFooter + 6});
@@ -158,10 +154,8 @@ std::vector<ShapeDip> ControlCenter::MainShapes() const
 {
     const float modR = std::min(radius_, 22.f), colW = (kW - kGap) / 2;
     std::vector<ShapeDip> s;
-    if (earbuds_.connected)
-        s.push_back({D2D1::RectF(0, 0, kW, kEarbudsH), modR});
     if (!peripherals_.empty())
-        s.push_back({D2D1::RectF(0, EarbudsOffset(), kW, EarbudsOffset() + kPeriphH), modR});
+        s.push_back({D2D1::RectF(0, 0, kW, kPeriphH), modR});
     const float topY = PeriphOffset();
     s.push_back({D2D1::RectF(0, topY, colW, topY + kTopH), modR});
     s.push_back({D2D1::RectF(colW + kGap, topY, kW, topY + (kTopH - kGap) / 2), modR});
@@ -622,25 +616,10 @@ void ControlCenter::Activate(const std::wstring& id)
     } else if (id == L"peripherals") {
         if (onPeripheralRefresh)
             onPeripheralRefresh();
-    } else if (id.starts_with(L"noise:")) {
-        ActivateNoise(id);
     } else if (OpenSettingsAction(id, status_.battery)) {
         Close();
     }
     Log(L"control: %s", id.starts_with(L"net:") ? L"connect" : id.starts_with(L"bt:") ? L"device" : id.starts_with(L"disp:") ? L"project" : id.c_str());
-}
-
-// The switch on the earphones' card asks; the card then shows what the device agreed to, so nothing
-// here changes the mode.
-void ControlCenter::ActivateNoise(const std::wstring& id)
-{
-    for (size_t i = 0; i < std::size(earbuds::kNoiseChoices); ++i) {
-        if (id == L"noise:" + std::to_wstring(i)) {
-            if (onNoise)
-                onNoise(earbuds::kNoiseChoices[i].mode);
-            return;
-        }
-    }
 }
 
 void ControlCenter::SetPeripherals(std::vector<BluetoothBattery> devices)
@@ -656,26 +635,6 @@ void ControlCenter::SetPeripherals(std::vector<BluetoothBattery> devices)
     if (!surface_.Visible())
         return;
     if (countChanged && !alone_ && page_ == Page::Main) {
-        shownH_ = fromH_ = toH_ = MainHeight();
-        heightMs_ = 0;
-        Place();
-    }
-    surface_.Invalidate();
-}
-
-void ControlCenter::SetEarbuds(earbuds::View view)
-{
-    if (earbuds::SameView(view, earbuds_))
-        return;
-    // The card is there or it is not: a pair that connects while the centre is open adds a row, one
-    // that drops takes it away. The window takes the new height at once — the paint scales the glass
-    // by the height it was laid out at, so a height that lagged the content would leave the cards
-    // hanging outside their own background.
-    const bool cardChanged = view.connected != earbuds_.connected;
-    earbuds_ = std::move(view);
-    if (!surface_.Visible())
-        return;
-    if (cardChanged && !alone_ && page_ == Page::Main) {
         shownH_ = fromH_ = toH_ = MainHeight();
         heightMs_ = 0;
         Place();

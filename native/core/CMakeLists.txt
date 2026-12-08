@@ -125,6 +125,7 @@ add_library(atrium_core_lib STATIC
     ui/control_center_paint.cpp
     ui/control_modules.cpp
     ui/earbuds_popup.cpp
+    ui/earbuds_panel.cpp
     ui/desktop_widgets.cpp
     ui/widget_input.cpp
     ui/widget_storage.cpp

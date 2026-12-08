@@ -37,6 +37,7 @@
 #include "ui/calendar_panel.h"
 #include "ui/control_center.h"
 #include "ui/desktop_widgets.h"
+#include "ui/earbuds_panel.h"
 #include "ui/earbuds_popup.h"
 #include "ui/genie_minimize.h"
 #include "ui/glass_menu.h"
@@ -438,9 +439,22 @@ void ToggleControl(RECT)
     TogglePopup(*g_app.control, [] { g_app.control->Open(ActiveBar().EntryRect(L"#status"), ActiveBar().BarRect()); });
 }
 
-void ToggleControlAt(RECT anchor)
+// The earphones' own panel, above `anchor` — their entry — and, when the pair has already gone and
+// taken the entry with it, above the status entry instead.
+void OpenEarbudsPanel(RECT anchor)
 {
-    TogglePopup(*g_app.control, [anchor] { g_app.control->Open(anchor, ActiveBar().BarRect()); });
+    if (!g_app.earbudsPanel || !g_app.earbuds)
+        return;
+    if (IsRectEmpty(&anchor))
+        anchor = ActiveBar().EntryRect(kEarbudsKey);
+    if (IsRectEmpty(&anchor))
+        anchor = ActiveBar().EntryRect(kStatusKey);
+    g_app.earbudsPanel->Open(g_app.earbuds->Snapshot(), anchor, ActiveBar().BarRect());
+}
+
+void ToggleEarbudsPanel(RECT anchor)
+{
+    TogglePopup(*g_app.earbudsPanel, [anchor] { OpenEarbudsPanel(anchor); });
 }
 
 // The card the earphones get when their link comes up: the bar's, at the entry that just appeared.
@@ -463,8 +477,8 @@ void ApplyEarbuds(const earbuds::View& view)
     const bool appeared = view.connected && !g_app.earbudsShown;
     g_app.earbudsShown = view.connected;
     ForBars([&](Bar& bar) { bar.SetEarbuds(view); });
-    if (g_app.control)
-        g_app.control->SetEarbuds(view);
+    if (g_app.earbudsPanel)
+        g_app.earbudsPanel->Update(view);
     if (!g_app.earbudsPopup)
         return;
     if (!view.connected) {
@@ -478,15 +492,12 @@ void ApplyEarbuds(const earbuds::View& view)
         ShowEarbudsCard(view);
 }
 
-// A press on the card the earphones rose from opens their card in the control centre, above the
-// entry it came from — or above the status entry when the pair has already gone from the bar.
+// A press on the card the earphones rose from opens their own panel, above the entry it came from
+// — or above the status entry when the pair has already gone from the bar.
 void OpenEarbudsCard()
 {
     g_app.earbudsPopup->Hide();
-    RECT anchor = ActiveBar().EntryRect(kEarbudsKey);
-    if (IsRectEmpty(&anchor))
-        anchor = ActiveBar().EntryRect(kStatusKey);
-    g_app.control->Open(anchor, ActiveBar().BarRect());
+    OpenEarbudsPanel({});
 }
 
 void ToggleCalendar()
@@ -645,10 +656,11 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     // The earphones' session: a thread that connects, polls and answers the switch. It reports a
     // new reading by posting, never by touching a window from its own thread.
     g_app.earbuds = std::make_unique<earbuds::Host>(MakeEarbudsChannel, [](const earbuds::View&) { PostMessageW(g_app.host, WM_EARBUDS, 0, 0); });
-    g_app.control->onNoise = AskNoise;
     g_app.earbuds->Start();
-    // The card the earphones get when they connect: a press on it opens their card in the control
-    // centre, above the entry it rose from.
+    // The earphones' own panel, opened from their entry: the switch in it asks the device.
+    g_app.earbudsPanel = std::make_unique<EarbudsPanel>(instance);
+    g_app.earbudsPanel->onNoise = AskNoise;
+    // The card the earphones get when they connect: a press on it opens their panel.
     g_app.earbudsPopup = std::make_unique<EarbudsPopup>(instance);
     g_app.earbudsPopup->onOpen = OpenEarbudsCard;
     g_app.start->onStatusRequest = UpdateStatus;
@@ -828,6 +840,8 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
         g_app.genie->SignalSnapshotStop();
     }
     g_app.winKey.reset(), g_app.imeWatcher.reset(), g_app.status.reset();
+    if (g_app.earbudsPanel)
+        g_app.earbudsPanel->Close();
     // Joined before anything it reports to goes away, and before the window it posts to is destroyed.
     if (g_app.earbuds) {
         g_app.earbuds->Stop();

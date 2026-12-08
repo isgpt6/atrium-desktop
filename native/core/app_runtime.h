@@ -33,6 +33,7 @@ class CalendarPanel;
 class ControlCenter;
 class DesktopAgentClient;
 class DesktopWidgets;
+class EarbudsPanel;
 class EarbudsPopup;
 class ExtrasHost;
 class FeishuSource;
@@ -125,6 +126,7 @@ struct AppState {
     std::unique_ptr<ExtrasHost> extras; // Launchpad, the now-playing entry, the folder stack
     std::unique_ptr<ControlCenter> control;
     std::unique_ptr<CalendarPanel> calendar;
+    std::unique_ptr<EarbudsPanel> earbudsPanel; // the earphones' own panel, opened from their entry
     std::unique_ptr<EarbudsPopup> earbudsPopup; // the card that rises when the earphones' link comes up
     std::unique_ptr<earbuds::Host> earbuds;     // the session with the earphones, on a thread of its own
     std::unique_ptr<DesktopWidgets> widgets;
@@ -182,8 +184,8 @@ void UpdateStatus();
 
 void ToggleTray(RECT);
 void ToggleControl(RECT);
-// The control centre, opened above `anchor` (the earphones' entry) rather than above the status icon.
-void ToggleControlAt(RECT anchor);
+// The earphones' own panel, opened above `anchor` (their entry on the bar).
+void ToggleEarbudsPanel(RECT anchor);
 void ToggleCalendar();
 void ToggleStart(RECT);
 

@@ -18,7 +18,6 @@ namespace atrium {
 
 namespace {
 
-using control::kEarbudsH;
 using control::kGap;
 using control::kPad;
 using control::kPeriphH;
@@ -258,93 +257,6 @@ void ControlCenter::PaintMainCast(Canvas& c, const Theme& t, D2D1_RECT_F cast, f
     hits_.push_back({cast, L"cast"});
 }
 
-namespace {
-
-// One of the three batteries: a ring, a picture in the middle — a letter for a bud, a lidded box for
-// the case — and the count under it. `stale` marks a value that was read a while ago: it is drawn
-// greyed with a clock beside it rather than as fresh as the buds'.
-void PaintEarbudsCell(Canvas& c, const Theme& t, float cx, float top, const earbuds::Cell& cell, const wchar_t* letter, bool stale)
-{
-    constexpr float kRad = 15;
-    const float cy = top + 46;
-    const bool known = cell.known && cell.percent >= 0;
-    const int pct = std::clamp(cell.percent, 0, 100);
-    const D2D1_COLOR_F ink = stale ? Alpha(t.text, 0.55f) : t.text;
-    const D2D1_COLOR_F level = cell.charging ? D2D1::ColorF(0x30D158) : pct <= 20 ? D2D1::ColorF(0xFF453A) : stale ? Alpha(t.text, 0.5f) : t.text;
-    c.Arc(cx, cy, kRad, -90, 270, Alpha(t.text, 0.18f), 3.6f);
-    if (known && pct > 0)
-        c.Arc(cx, cy, kRad, -90, -90 + 360.f * float(pct) / 100.f, level, 3.6f);
-    if (letter) {
-        c.Text(letter, D2D1::RectF(cx - kRad, cy - kRad, cx + kRad, cy + kRad), 12.5f, ink, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
-    } else { // a case: a rounded box with its lid
-        c.Stroke(D2D1::RectF(cx - 7, cy - 5, cx + 7, cy + 6), 3, ink, 1.4f);
-        c.Line(cx - 7, cy - 1.5f, cx + 7, cy - 1.5f, ink, 1.2f);
-    }
-    const std::wstring text = known ? std::to_wstring(pct) + L"%" : std::wstring(L"\u2014");
-    const float tw = c.TextWidth(text, 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    const float clockW = stale ? 11.f : 0.f;
-    const float left = cx - (tw + clockW) / 2.f;
-    c.Text(text, D2D1::RectF(left, top + 62, left + tw + 2, top + 78), 12.5f, ink, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    if (stale) { // read a while ago: a small clock, not a value pretending to be current
-        const float hx = left + tw + 5.5f, hy = top + 70;
-        c.Arc(hx, hy, 3.6f, 0, 360, Alpha(t.text, 0.55f), 1.2f);
-        c.Line(hx, hy, hx, hy - 2.2f, Alpha(t.text, 0.55f), 1.1f);
-        c.Line(hx, hy, hx + 1.8f, hy, Alpha(t.text, 0.55f), 1.1f);
-    }
-}
-
-} // namespace
-
-void ControlCenter::PaintMainEarbuds(Canvas& c, const Theme& t, D2D1_RECT_F card)
-{
-    // The card is a reading, not a control: the name, whether the link is up, the three batteries,
-    // and the one thing that can be pressed — the noise switch, which asks the device and then
-    // shows what it agreed to.
-    const std::wstring name = earbuds_.name.empty() ? std::wstring(Tr(L"Headphones")) : earbuds_.name;
-    c.Text(name, D2D1::RectF(card.left + kPad, card.top + 8, card.right - 120, card.top + 26), 13, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    c.Text(earbuds_.connected ? Tr(L"Connected") : Tr(L"Not connected"), D2D1::RectF(card.right - 120, card.top + 8, card.right - kPad, card.top + 26), 11.5f,
-           earbuds_.connected ? t.accent : t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 2);
-
-    // The three batteries as the peripherals card draws them: a ring each, the count under it.
-    const earbuds::Cell* cells[] = {&earbuds_.cells.left, &earbuds_.cells.right, &earbuds_.cells.box};
-    const wchar_t* letters[] = {L"L", L"R", nullptr};
-    for (size_t i = 0; i < std::size(cells); ++i) {
-        // The case stops being reported the moment the buds leave it, so its last value is drawn
-        // greyed with a clock beside it rather than as fresh as the buds'.
-        const bool stale = i == 2 && !earbuds_.cells.boxReported;
-        PaintEarbudsCell(c, t, card.left + 20 + 100 * (float(i) + 0.5f), card.top, *cells[i], letters[i], stale);
-    }
-    PaintNoiseSwitch(c, t, D2D1::RectF(card.left + kPad, card.top + 80, card.right - kPad, card.top + 104));
-}
-
-void ControlCenter::PaintNoiseSwitch(Canvas& c, const Theme& t, D2D1_RECT_F seg)
-{
-    // One pill, three modes, the one in use filled. A switch waiting for the device's answer stays
-    // faded, so the panel never shows a mode the earphones are not in.
-    c.Fill(seg, 12, Alpha(t.text, 0.08f));
-    const float segW = (seg.right - seg.left) / float(std::size(earbuds::kNoiseChoices));
-    for (size_t i = 0; i < std::size(earbuds::kNoiseChoices); ++i) {
-        const earbuds::NoiseChoice& choice = earbuds::kNoiseChoices[i];
-        const D2D1_RECT_F slot = D2D1::RectF(seg.left + segW * float(i), seg.top, seg.left + segW * float(i + 1), seg.bottom);
-        const D2D1_RECT_F inner = D2D1::RectF(slot.left + 2, slot.top + 2, slot.right - 2, slot.bottom - 2);
-        const std::wstring id = L"noise:" + std::to_wstring(i);
-        const float hv = Hover(c, id, hover_ == id);
-        if (earbuds_.noise == choice.mode) {
-            c.Fill(inner, 10, earbuds_.busy ? Alpha(t.text, 0.45f) : Alpha(t.text, 0.9f));
-            const bool halo = c.halo;
-            c.halo = false;
-            const D2D1_COLOR_F onFill = c.DarkAt(inner) >= 0.5f ? D2D1::ColorF(1, 1, 1, 0.97f) : D2D1::ColorF(0.07f, 0.07f, 0.09f, 0.97f);
-            c.Text(Tr(choice.label, choice.context), slot, 11, onFill, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
-            c.halo = halo;
-        } else {
-            if (hv > 0.001f)
-                c.Fill(inner, 10, Alpha(t.hover, hv));
-            c.Text(Tr(choice.label, choice.context), slot, 11, t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 1);
-        }
-        hits_.push_back({slot, id});
-    }
-}
-
 void ControlCenter::PaintMainPeripherals(Canvas& c, const Theme& t, D2D1_RECT_F card, float modR)
 {
     const float ph = Hover(c, L"peripherals", hover_ == L"peripherals");
@@ -406,10 +318,8 @@ void ControlCenter::PaintMain(Canvas& c, const Theme& t)
         for (const ShapeDip& s : MainShapes())
             c.Fill(s.rect, s.radius, t.panel);
 
-    if (earbuds_.connected)
-        PaintMainEarbuds(c, t, D2D1::RectF(0, 0, kW, kEarbudsH));
     if (!peripherals_.empty())
-        PaintMainPeripherals(c, t, D2D1::RectF(0, EarbudsOffset(), kW, EarbudsOffset() + kPeriphH), modR);
+        PaintMainPeripherals(c, t, D2D1::RectF(0, 0, kW, kPeriphH), modR);
     PaintMainConnections(c, t, conn, modR);
     PaintMainBattery(c, t, batt, modR);
     PaintMainCast(c, t, cast, modR);

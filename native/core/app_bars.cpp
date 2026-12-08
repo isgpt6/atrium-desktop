@@ -528,7 +528,8 @@ void ApplySettings(const Settings& s)
 // A popup of the bar's is open: the notification cards keep clear of it.
 bool BarPopupOpen()
 {
-    return g_app.start->Visible() || g_app.trayPanel->Visible() || g_app.control->Visible() || g_app.calendar->Visible() || g_app.extras->AnyPopupVisible();
+    return g_app.start->Visible() || g_app.trayPanel->Visible() || g_app.control->Visible() || g_app.calendar->Visible() || g_app.extras->AnyPopupVisible() ||
+           (g_app.earbudsPanel && g_app.earbudsPanel->Visible());
 }
 
 void CloseBarPopups()
@@ -542,6 +543,8 @@ void CloseBarPopups()
     g_app.preview->Close();
     if (g_app.earbudsPopup)
         g_app.earbudsPopup->Hide(); // a reading, not a panel: it goes with the others
+    if (g_app.earbudsPanel)
+        g_app.earbudsPanel->Close();
     if (g_app.notes->CenterVisible())
         g_app.notes->ToggleCenter();
 }
@@ -574,7 +577,7 @@ void ConfigureBar(Bar& bar)
     bar.onTrayClick = ToggleTray;
     bar.onDesktopClick = [] { SendWinShortcut('D'); }; // the system's Show Desktop: a second click brings the windows back
     bar.onStatusClick = ToggleControl;
-    bar.onEarbudsClick = ToggleControlAt; // the earphones' entry: their card, above it
+    bar.onEarbudsClick = ToggleEarbudsPanel; // the earphones' entry: their own panel, above it
     g_app.extras->ConfigureBar(bar);
     bar.onImeClick = ToggleIme;
     if (!g_app.imeWatch.State().Empty())

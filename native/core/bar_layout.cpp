@@ -187,7 +187,7 @@ void Bar::FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int 
     auto padFor = [&](int p) { return (m.barH - p) / 2 + Px(4, scale); }; // ends: plate gap plus a little air
     auto contentWidth = [&](int count, int p, int g, bool overflow) {
         int slots = count + (overflow ? 1 : 0);
-        const int leftCount = int(st.showStart) + int(st.showLaunchpad) + int(m.showEarbuds);
+        const int leftCount = int(st.showStart) + int(st.showLaunchpad);
         const int prefix = leftCount > 0 ? leftCount * p + (leftCount + 1) * g : 0;
         int w = 2 * padFor(p) + prefix;                                    // logo / Launchpad and the air after
         w += slots ? slots * p + (slots - 1) * g : 0;                      // apps
@@ -232,8 +232,8 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     m.showDesktop = showRight && st.showDesktop;
     m.showMusic = showRight && st.showNowPlaying && musicShown_;
     m.showStacks = showRight && st.showFolderStacks;
-    // The earphones: a slot of their own among the fixed entries while a pair is connected. It is
-    // not the user's to switch off — it comes and goes with the link, as the macOS Dock's does.
+    // The earphones ride in the status group, between the input method and the status icons, while a
+    // pair is connected. It is not the user's to switch off — it comes and goes with the link.
     m.showEarbuds = earbuds_.connected;
 
     // Metrics (px). Every icon sits centred on a square plate (press and drag
@@ -262,7 +262,8 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     const int statusSlots = st.statusStyle == L"icons" ? int(status_.audio) + int(status_.battery) : 0;
     // Show Desktop: a narrow slot at the bar's right end, a thin line in it, as the system taskbar's.
     m.deskW = m.showDesktop ? std::max(Px(10, s), int(std::lround(m.icon * 0.45))) : 0;
-    const int rightPlates = int(m.showStacks) + int(m.showTray) + int(m.showIme) + int(m.showStatus) + int(m.showMusic) + int(m.showNotifications);
+    const int rightPlates =
+        int(m.showStacks) + int(m.showTray) + int(m.showIme) + int(m.showEarbuds) + int(m.showStatus) + int(m.showMusic) + int(m.showNotifications);
     m.rightCount = rightPlates + int(m.clockW != 0) + int(m.showDesktop);
     m.groupGap = m.rightCount ? m.sepGap : 0;
 
@@ -368,7 +369,7 @@ void Bar::ResolveTaskIcon(const TaskItem& t, int iconPx, std::map<std::wstring, 
 
 // The right-hand group on the scene: each entry a plate (the status entry and Show Desktop as wide as
 // they are), its hit cell splitting the gaps; the last one reaches to the bar's very end.
-void Bar::PlaceRight(BarScene& scene, const std::array<RightEntry, 8>& right, const EntryMetrics& m, float timePx, float datePx)
+void Bar::PlaceRight(BarScene& scene, const std::array<RightEntry, 9>& right, const EntryMetrics& m, float timePx, float datePx)
 {
     const RightEntry* last = nullptr;
     for (const auto& e : right)
@@ -432,11 +433,12 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         cursor -= m.gap;
         return left;
     };
-    std::array<RightEntry, 8> right{{{kDesktopKey, m.deskW, L"", m.showDesktop},
+    std::array<RightEntry, 9> right{{{kDesktopKey, m.deskW, L"", m.showDesktop},
                                      {kNotifyKey, m.plate, dnd_ ? L"\uE7ED" : L"\uEA8F", m.showNotifications},
                                      {kClockKey, m.clockW, L"", m.clockW != 0},
                                      {kMusicKey, m.plate, L"", m.showMusic},
                                      {kStatusKey, m.statusW, L"", m.showStatus},
+                                     {kEarbudsKey, m.plate, L"", m.showEarbuds},
                                      {kImeKey, m.plate, L"", m.showIme},
                                      {kTrayKey, m.plate, L"\uE70E", m.showTray},
                                      {kStacksKey, m.plate, L"", m.showStacks}}};
@@ -444,9 +446,7 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         e.left = rightSlot(e.width, e.shown);
     const int rightLeft = m.rightCount ? cursor + m.gap : m.insetX + m.barW - m.pad;
     const int launchLeft = settings_.showStart ? startLeft + m.plate + m.gap : startLeft;
-    // The earphones take the slot right after the fixed entries, before the apps.
-    const int earbudsLeft = launchLeft + (settings_.showLaunchpad ? m.pitch : 0);
-    const int leftCount = int(settings_.showStart) + int(settings_.showLaunchpad) + int(m.showEarbuds);
+    const int leftCount = int(settings_.showStart) + int(settings_.showLaunchpad);
     const int appsMin = leftCount > 0 ? startLeft + leftCount * m.plate + (leftCount + 1) * m.gap : startLeft;
     const int slots = m.shownApps + (m.overflow ? 1 : 0);
     const int appsW = slots ? slots * m.plate + (slots - 1) * m.gap : 0;
@@ -458,12 +458,7 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
     }
     if (settings_.showLaunchpad) {
         scene.extras.push_back(entry(kLaunchpadKey, launchLeft, L""));
-        hits_.push_back({kLaunchpadKey, RECT{settings_.showStart ? launchLeft - m.gap / 2 : m.insetX, hitTop,
-                                             (m.showEarbuds ? earbudsLeft : appsMin) - m.gap / 2, hitBottom}});
-    }
-    if (m.showEarbuds) {
-        scene.extras.push_back(entry(kEarbudsKey, earbudsLeft, L""));
-        hits_.push_back({kEarbudsKey, RECT{earbudsLeft - m.gap / 2, hitTop, appsMin - m.gap / 2, hitBottom}});
+        hits_.push_back({kLaunchpadKey, RECT{settings_.showStart ? launchLeft - m.gap / 2 : m.insetX, hitTop, appsMin - m.gap / 2, hitBottom}});
     }
     // Icons are rendered for their magnified size, so they stay sharp when they grow.
     const int iconPx = int(std::lround(float(m.icon) * m.mag));
