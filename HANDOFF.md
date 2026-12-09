@@ -27,10 +27,11 @@
 
 | 项 | 值 |
 | --- | --- |
-| 工作副本 | `C:\Users\13086\.gemini\antigravity\brain\5d830a79-c082-47c7-87e6-48737519d9b6\scratch\atrium-desktop` |
+| 工作副本 | `D:\桌面美化\_src\atrium-desktop` |
 | 已部署程序 | `D:\桌面美化\Atrium\` |
 | 重装前备份 | `D:\桌面美化\_backup_atrium_20261209\` |
 | 发布包留档 | `D:\桌面美化\Atrium-3.2.2-win-x64.zip` |
+| 本地工具 | `D:\桌面美化\_tools\clang-format.exe`（19.1.5，`verify-local.ps1` 自动探测） |
 | 网络代理 | `socks5h://127.0.0.1:10808`（访问 GitHub API / 下载 Release **必须**走它） |
 
 ### 环境限制（重要，会让你误判）

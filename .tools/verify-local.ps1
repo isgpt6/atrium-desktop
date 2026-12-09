@@ -1,6 +1,6 @@
-param(
+﻿param(
     [switch]$SkipBuild,
-    [string]$ClangFormatPath = 'C:\Users\13086\.gemini\antigravity\brain\5d830a79-c082-47c7-87e6-48737519d9b6\scratch\cf\clang_format\data\bin\clang-format.exe'
+    [string]$ClangFormatPath = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -72,13 +72,21 @@ for ($i = 0; $i -lt $vers.Count; $i++) {
 Write-Host ("  Version check: " + $expectedVer + " (8/8 matched)")
 
 Write-Host '=== 2. clang-format check ==='
-if (Test-Path -LiteralPath $ClangFormatPath -PathType Leaf) {
+if (!$ClangFormatPath) {
+    $probe = @($env:ATRIUM_CLANG_FORMAT,
+        (Join-Path $root '.tools\clang-format.exe'),
+        (Get-Command 'clang-format' -ErrorAction SilentlyContinue).Source)
+    foreach ($c in $probe) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { $ClangFormatPath = $c; break }
+    }
+}
+if ($ClangFormatPath -and (Test-Path -LiteralPath $ClangFormatPath -PathType Leaf)) {
     $nativeFiles = git ls-files 'native/*.cpp' 'native/*.h'
     & $ClangFormatPath --dry-run --Werror @nativeFiles
     if ($LASTEXITCODE -ne 0) { $errors.Add('clang-format: formatting check failed') }
     else { Write-Host "  clang-format: OK ($($nativeFiles.Count) files)" }
 } else {
-    Write-Host "  clang-format skipped (not found at $ClangFormatPath)"
+    Write-Host '  clang-format skipped (set ATRIUM_CLANG_FORMAT, or put clang-format.exe in .tools/)'
 }
 
 if ($errors.Count -gt 0) {
