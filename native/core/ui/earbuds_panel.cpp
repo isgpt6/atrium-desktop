@@ -103,8 +103,15 @@ void EarbudsPanel::Paint(Canvas& c)
     c.Text(view_.connected ? Tr(L"Connected") : Tr(L"Not connected"), D2D1::RectF(kW - 92, kPad, kW - kPad, kPad + 20), 11.5f,
            view_.connected ? t.accent : t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 2);
 
-    // The three batteries, as the popup draws them: a ring each, the count under it, the case's
-    // last reading greyed with a clock beside it once the buds have left it.
+    PaintBatteries(c);
+    PaintNoiseSwitch(c);
+}
+
+// The three batteries, as the popup draws them: a ring each, the count under it, the case's
+// last reading greyed with a clock beside it once the buds have left it.
+void EarbudsPanel::PaintBatteries(Canvas& c)
+{
+    const Theme& t = c.theme;
     const earbuds::Cell* cells[] = {&view_.cells.left, &view_.cells.right, &view_.cells.box};
     const wchar_t* letters[] = {L"L", L"R", nullptr};
     for (size_t i = 0; i < std::size(cells); ++i) {
@@ -136,9 +143,13 @@ void EarbudsPanel::Paint(Canvas& c)
             c.Line(hx, hy, hx + 2, hy, Alpha(t.text, 0.55f), 1.2f);
         }
     }
+}
 
-    // The noise switch: one pill, three modes, the one in use filled. A switch waiting for the
-    // device's answer stays faded, so the panel never shows a mode the earphones are not in.
+// The noise switch: one pill, three modes, the one in use filled. A switch waiting for the
+// device's answer stays faded, so the panel never shows a mode the earphones are not in.
+void EarbudsPanel::PaintNoiseSwitch(Canvas& c)
+{
+    const Theme& t = c.theme;
     const D2D1_RECT_F seg = D2D1::RectF(kPad, kH - kPad - kPillH, kW - kPad, kH - kPad);
     c.Fill(seg, kPillH / 2, Alpha(t.text, 0.08f));
     const float segW = (seg.right - seg.left) / float(std::size(earbuds::kNoiseChoices));

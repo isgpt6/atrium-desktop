@@ -40,6 +40,8 @@ private:
         std::wstring id;
     };
     void Paint(Canvas& c);
+    void PaintBatteries(Canvas& c);
+    void PaintNoiseSwitch(Canvas& c);
     bool Message(UINT m, WPARAM w, LPARAM l, LRESULT& result);
     std::wstring HitAt(POINT pt) const;
     void Activate(const std::wstring& id);

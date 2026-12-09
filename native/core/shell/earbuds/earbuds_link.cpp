@@ -74,11 +74,11 @@ void PrepareThreadForDevices()
     }
     // Winsock is process-wide and reference-counted; a single startup keeps the socket calls below
     // alive for the life of the process.
-    static const bool winsock = [] {
+    static const bool kWinsock = [] {
         WSADATA data{};
         return WSAStartup(MAKEWORD(2, 2), &data) == 0;
     }();
-    (void)winsock;
+    (void)kWinsock;
 }
 
 RfcommChannel::RfcommChannel() : impl_(std::make_unique<Impl>()) {}
@@ -91,8 +91,7 @@ bool RfcommChannel::Open()
         const auto serviceId = rfcomm::RfcommServiceId::FromUuid(kServiceUuid);
         // Walk the paired devices: the channel is only readable off a BluetoothDevice's service,
         // never off the pseudo-service that a plain DeviceInformation enumeration yields.
-        const auto paired = enumeration::DeviceInformation::FindAllAsync(
-            bluetooth::BluetoothDevice::GetDeviceSelectorFromPairingState(true)).get();
+        const auto paired = enumeration::DeviceInformation::FindAllAsync(bluetooth::BluetoothDevice::GetDeviceSelectorFromPairingState(true)).get();
         for (const auto& devInfo : paired) {
             bluetooth::BluetoothDevice device{nullptr};
             try {
@@ -138,8 +137,8 @@ bool RfcommChannel::Open()
             addr.addressFamily = AF_BTH;
             addr.btAddr = btAddr;
             addr.port = *channel; // serviceClassId stays zero: btAddr alone names the device
-            Log(L"earbuds: connecting '%s' addr=%012llX channel=%u", devInfo.Name().c_str(),
-                static_cast<unsigned long long>(btAddr), static_cast<unsigned>(*channel));
+            Log(L"earbuds: connecting '%s' addr=%012llX channel=%u", devInfo.Name().c_str(), static_cast<unsigned long long>(btAddr),
+                static_cast<unsigned>(*channel));
             if (connect(s, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
                 const int err = WSAGetLastError();
                 Log(L"earbuds: %s did not answer (Winsock %d)", devInfo.Name().c_str(), err);
@@ -177,8 +176,7 @@ bool RfcommChannel::Write(const uint8_t* data, size_t size)
         return true;
     size_t sent = 0;
     while (sent < size) {
-        const int n = send(impl_->sock, reinterpret_cast<const char*>(data + sent),
-                           static_cast<int>(size - sent), 0);
+        const int n = send(impl_->sock, reinterpret_cast<const char*>(data + sent), static_cast<int>(size - sent), 0);
         if (n == SOCKET_ERROR) {
             Log(L"earbuds: write failed (Winsock %d)", WSAGetLastError());
             return false;
@@ -200,8 +198,7 @@ std::optional<size_t> RfcommChannel::Read(uint8_t* buffer, size_t capacity, std:
     // yet, ask again"; a clean close (0) or an error is "the link has gone".
     const DWORD timeout = static_cast<DWORD>(wait.count());
     setsockopt(impl_->sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
-    const int n = recv(impl_->sock, reinterpret_cast<char*>(buffer),
-                       static_cast<int>(std::min(capacity, kChunk)), 0);
+    const int n = recv(impl_->sock, reinterpret_cast<char*>(buffer), static_cast<int>(std::min(capacity, kChunk)), 0);
     if (n > 0)
         return static_cast<size_t>(n);
     if (n == 0)
