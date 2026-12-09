@@ -475,7 +475,10 @@ void ShowEarbudsCard(const earbuds::View& view)
 void ApplyEarbuds(const earbuds::View& view)
 {
     const bool appeared = view.connected && !g_app.earbudsShown;
+    const bool reopened =
+        view.connected && view.cells.boxReported && !g_app.earbudsBoxReported && (GetTickCount64() - g_app.earbudsPopup->LastHidden() >= 10000);
     g_app.earbudsShown = view.connected;
+    g_app.earbudsBoxReported = view.connected && view.cells.boxReported;
     ForBars([&](Bar& bar) { bar.SetEarbuds(view); });
     if (g_app.earbudsPanel)
         g_app.earbudsPanel->Update(view);
@@ -488,7 +491,7 @@ void ApplyEarbuds(const earbuds::View& view)
     }
     if (g_app.earbudsPopup->Visible())
         g_app.earbudsPopup->Update(view);
-    else if (appeared)
+    else if (appeared || reopened)
         ShowEarbudsCard(view);
 }
 
@@ -663,6 +666,7 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     // The card the earphones get when they connect: a press on it opens their panel.
     g_app.earbudsPopup = std::make_unique<EarbudsPopup>(instance);
     g_app.earbudsPopup->onOpen = OpenEarbudsCard;
+    g_app.earbudsPopup->onNoise = AskNoise;
     g_app.start->onStatusRequest = UpdateStatus;
     g_app.calendar = std::make_unique<CalendarPanel>(instance);
     InitializeMenuBar(instance);

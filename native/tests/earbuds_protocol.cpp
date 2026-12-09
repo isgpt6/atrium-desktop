@@ -1,3 +1,4 @@
+#include "shell/earbuds/earbuds_assets.h"
 #include "shell/earbuds/earbuds_demo.h"
 #include "shell/earbuds/earbuds_fake.h"
 #include "shell/earbuds/earbuds_frame.h"
@@ -6,6 +7,7 @@
 #include "shell/earbuds/earbuds_view.h"
 
 #include <gtest/gtest.h>
+#include <windows.h>
 
 #include <chrono>
 #include <cstdint>
@@ -477,4 +479,28 @@ TEST(EarbudsDemoTest, TheChannelNobodyPairedAnswersLikeAPair)
     EXPECT_TRUE(view.cells.right.known);
     EXPECT_TRUE(view.cells.boxReported); // the case still speaks: the buds have only just come out
     EXPECT_EQ(view.noise, NoiseMode::Anc);
+}
+
+TEST(EarbudsProtocol, ParsesEncoDeckManifestAndSkipsMissingFiles)
+{
+    const std::wstring json = LR"({"models":[{"productId":"067C10","resources":{"leftBud":"nonexistent/left.png","popupAnimation":"nonexistent/boot.mp4"}}]})";
+    const atrium::earbuds::EarbudsAssets emptyAssets = atrium::earbuds::ParseEarbudsManifestJson(json, L"C:\\nonexistent_atrium_dir");
+    EXPECT_FALSE(emptyAssets.HasImages());
+    EXPECT_FALSE(emptyAssets.HasVideo());
+
+    wchar_t tmpDir[MAX_PATH]{};
+    ASSERT_GT(GetTempPathW(MAX_PATH, tmpDir), 0u);
+    const std::wstring root = std::wstring(tmpDir) + L"atrium_earbuds_manifest_test";
+    CreateDirectoryW(root.c_str(), nullptr);
+    const std::wstring pngPath = root + L"\\left.png";
+    const HANDLE h = CreateFileW(pngPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(h, INVALID_HANDLE_VALUE);
+    CloseHandle(h);
+
+    const atrium::earbuds::EarbudsAssets found = atrium::earbuds::ParseEarbudsManifestJson(LR"({"models":[{"resources":{"leftBud":"left.png"}}]})", root);
+    EXPECT_EQ(found.leftBudPng, pngPath);
+    EXPECT_TRUE(found.HasImages());
+
+    DeleteFileW(pngPath.c_str());
+    RemoveDirectoryW(root.c_str());
 }

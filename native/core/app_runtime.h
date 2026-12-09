@@ -158,6 +158,7 @@ struct AppState {
     HANDLE gameWait = nullptr;
     std::optional<bool> barOn; // the bar module, as last applied
     bool earbudsShown = false; // the earphones were connected as of the last reading (their card's cue)
+    bool earbudsBoxReported = false; // detects case lid reopening after buds were out of case
     int brightness = -1;       // the built-in screen's, from GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS
     HPOWERNOTIFY brightnessNotify = nullptr;
     HDEVNOTIFY usbNotify = nullptr; // volume interface events, for the USB card

@@ -1,16 +1,23 @@
-// The card that rises from the bar's end when the earphones' case opens: the model, the three
-// batteries and the mode the device is in. Four seconds, then gone; a pointer resting on it holds
-// it, and a press opens the control centre. It is a reading only — the noise switch lives on the
-// control centre's card — and it decides nothing about whether to appear: the layer that watches
-// the link asks for it, and keeps quiet in a fullscreen app or a game as its own settings say.
+// Bottom-centered EncoDeck-style connection card for Bluetooth earbuds: rotating cached model
+// animation (or crisp fallback artwork), three battery gauges, and direct noise-control pills.
+// Decodes video/images only while visible and releases them immediately on Hide.
 #pragma once
 
+#include "icon_image.h"
+#include "motion.h"
+#include "shell/earbuds/earbuds_assets.h"
+#include "shell/earbuds/earbuds_video.h"
 #include "shell/earbuds/earbuds_view.h"
 #include "ui/surface.h"
 
+#include <d2d1_3.h>
+#include <winrt/base.h>
 #include <windows.h>
 
 #include <functional>
+#include <map>
+#include <string>
+#include <vector>
 
 namespace atrium {
 
@@ -21,28 +28,57 @@ public:
     EarbudsPopup(const EarbudsPopup&) = delete;
     EarbudsPopup& operator=(const EarbudsPopup&) = delete;
 
-    // `bar` is the bar's glass: the card sits inside it, at its end, as every popup does.
+    // `bar` is the bar's glass: the card sits centered above the bar at the bottom of the screen.
     void Show(earbuds::View view, RECT bar);
     // A new reading while the card is up; a pair that dropped takes the card with it.
     void Update(earbuds::View view);
     void Hide();
     bool Visible() const { return surface_.Visible(); }
     ULONGLONG LastHidden() const { return lastHidden_; }
-    std::function<void()> onOpen; // pressed: the caller opens the control centre
+
+    std::function<void()> onOpen;                     // header/more pressed: opens the control panel
+    std::function<void(earbuds::NoiseMode)> onNoise;  // noise pill pressed directly inside the popup
 
 private:
-    static constexpr UINT_PTR kDwellTimer = 0x4542;
-    static constexpr UINT kDwellMs = 4000;
+    struct Hit {
+        D2D1_RECT_F rect;
+        std::wstring id;
+    };
 
+    static constexpr UINT_PTR kDwellTimer = 0x4542;
+    static constexpr UINT kDwellMs = 5000;
+
+    void LoadAssets(bool darkTheme);
+    void ReleaseAssets();
     void Paint(Canvas& c);
+    void PaintMedia(Canvas& c);
+    void PaintFallbackArtwork(Canvas& c, D2D1_RECT_F box);
+    void PaintBatteries(Canvas& c);
+    void PaintNoiseSwitch(Canvas& c);
     bool Message(UINT m, WPARAM w, LPARAM l, LRESULT& result);
+    std::wstring HitAt(POINT pt) const;
+    void Activate(const std::wstring& id);
+    float Hover(Canvas& c, const std::wstring& id, bool on);
     void Place();
     bool PointerOver() const;
+    void ResetDwellTimer();
 
     Surface surface_;
     earbuds::View view_;
     RECT bar_{};
     ULONGLONG lastHidden_ = 0;
+
+    earbuds::EarbudsAssets assets_;
+    earbuds::EarbudsVideo video_;
+    winrt::com_ptr<ID2D1Bitmap> videoBmp_;
+    bool loadedDark_ = false;
+    bool assetsLoaded_ = false;
+    IconImage detailImg_, leftImg_, rightImg_, caseImg_;
+
+    std::vector<Hit> hits_;
+    std::wstring hover_, pressed_;
+    bool tracking_ = false;
+    std::map<std::wstring, motion::Follow> hoverAnim_;
 };
 
 } // namespace atrium
