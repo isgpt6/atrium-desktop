@@ -97,10 +97,11 @@ void EarbudsPopup::ReleaseAssets()
     assetsLoaded_ = false;
 }
 
-void EarbudsPopup::Show(earbuds::View view, RECT bar)
+void EarbudsPopup::Show(earbuds::View view, RECT bar, bool budsShowcase)
 {
     view_ = std::move(view);
     bar_ = bar;
+    budsShowcase_ = budsShowcase;
     hover_.clear();
     pressed_.clear();
     hoverAnim_.clear();
@@ -267,9 +268,40 @@ void EarbudsPopup::PaintFallbackArtwork(Canvas& c, D2D1_RECT_F box)
     c.Continue();
 }
 
+void EarbudsPopup::PaintBudsShowcase(Canvas& c, D2D1_RECT_F box)
+{
+    const float cx = (box.left + box.right) * 0.5f;
+    const float cy = (box.top + box.bottom) * 0.5f + 6.0f;
+    const float budH = std::min(144.0f, (box.bottom - box.top) * 0.72f);
+    const float budW = budH * 0.85f;
+    const float gap = 14.0f;
+    const float angleL = static_cast<float>(c.now * 0.0022);
+    const float angleR = angleL + 0.35f;
+
+    auto drawBud = [&](const wchar_t* key, const IconImage& img, float budCx, float angle, float phase) {
+        const float sx = std::cos(angle);
+        const float dy = static_cast<float>(std::sin(c.now * 0.0028 + phase)) * 4.0f;
+        const float tilt = static_cast<float>(std::sin(angle)) * 0.06f;
+        const D2D1_RECT_F slot = D2D1::RectF(budCx - budW * 0.5f, cy - budH * 0.5f, budCx + budW * 0.5f, cy + budH * 0.5f);
+        const D2D1_RECT_F dest = FitAspect(slot, static_cast<float>(img.width), static_cast<float>(img.height));
+        c.BeginGroup(sx, 1.0f, budCx, cy, 0, dy, tilt);
+        c.Image(key, img, dest);
+        c.EndGroup();
+    };
+
+    drawBud(L"earbuds:left-showcase", leftImg_, cx - budW * 0.5f - gap * 0.5f, angleL, 0.0f);
+    drawBud(L"earbuds:right-showcase", rightImg_, cx + budW * 0.5f + gap * 0.5f, angleR, 0.9f);
+    c.Continue();
+}
+
 void EarbudsPopup::PaintMedia(Canvas& c)
 {
     const D2D1_RECT_F mediaBox = D2D1::RectF(kPad, kMediaTop, kW - kPad, kMediaTop + kMediaH);
+
+    if (budsShowcase_ && !leftImg_.Empty() && !rightImg_.Empty()) {
+        PaintBudsShowcase(c, mediaBox);
+        return;
+    }
 
     if (video_.IsOpen()) {
         video_.Step(c.now);

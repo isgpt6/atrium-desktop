@@ -115,10 +115,13 @@ void Session::Handle(const Packet& packet, Clock::time_point now)
         Answered();
         break;
     case kEvent: {
-        // Only noise control is taken from the stream: the battery is polled, and the two remaining
-        // events say nothing the panel draws. An event 03 is the device switching modes itself.
+        // Event 02 notifies of a wear state change (out-of-case / in-ear): re-query kWear immediately
+        // so the popup can react without waiting for the next poll interval.
+        // Event 03 is the device switching noise modes itself.
         int index = -1;
-        if (!packet.payload.empty() && packet.payload.front() == 0x03 && ParseNoiseEvent(packet.payload, index))
+        if (!packet.payload.empty() && packet.payload.front() == 0x02)
+            Send(kWear, kStateSeq, {});
+        else if (!packet.payload.empty() && packet.payload.front() == 0x03 && ParseNoiseEvent(packet.payload, index))
             noise_ = ModeOfIndex(index, config_);
         break;
     }

@@ -17,6 +17,7 @@ struct View {
     bool connected = false;
     std::wstring name;                          // the model, as the panels title it
     Battery cells;                              // the three batteries as last reported
+    Wear wear;                                  // out-of-case / in-ear detection state
     std::optional<std::chrono::seconds> boxAge; // how long ago the case last spoke; none: never
     NoiseMode noise = NoiseMode::Unknown;
     bool busy = false; // a switch is waiting for the device to agree
@@ -44,6 +45,7 @@ inline View ViewOf(const Session& session, Session::Clock::time_point now, std::
     view.connected = session.Connected();
     view.name = std::move(name);
     view.cells = session.Cells();
+    view.wear = session.Worn();
     view.boxAge = session.CaseAge(now);
     view.noise = session.Noise();
     view.busy = session.Busy();
@@ -62,7 +64,8 @@ inline bool SameView(const View& a, const View& b)
         return !x || x->count() / 60 == y->count() / 60;
     };
     return a.connected == b.connected && a.name == b.name && a.noise == b.noise && a.busy == b.busy && a.cells.boxReported == b.cells.boxReported &&
-           sameAge(a.boxAge, b.boxAge) && sameCell(a.cells.left, b.cells.left) && sameCell(a.cells.right, b.cells.right) && sameCell(a.cells.box, b.cells.box);
+           a.wear.known == b.wear.known && a.wear.inEar == b.wear.inEar && a.wear.outOfCase == b.wear.outOfCase && sameAge(a.boxAge, b.boxAge) &&
+           sameCell(a.cells.left, b.cells.left) && sameCell(a.cells.right, b.cells.right) && sameCell(a.cells.box, b.cells.box);
 }
 
 } // namespace atrium::earbuds

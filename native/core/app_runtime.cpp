@@ -460,7 +460,7 @@ void ToggleEarbudsPanel(RECT anchor)
 // The card the earphones get when their link comes up: the bar's, at the entry that just appeared.
 // Not over a full-screen app or a game — Atrium says nothing there — not while the bar is away, and
 // not over another popup: the control centre already shows the same reading.
-void ShowEarbudsCard(const earbuds::View& view)
+void ShowEarbudsCard(const earbuds::View& view, bool budsShowcase)
 {
     if (g_app.gamePause.paused || !g_app.bar || !g_app.earbudsPopup)
         return;
@@ -469,7 +469,7 @@ void ShowEarbudsCard(const earbuds::View& view)
         return;
     if (FullScreenInFront(bar.Monitor()))
         return;
-    g_app.earbudsPopup->Show(view, bar.BarRect());
+    g_app.earbudsPopup->Show(view, bar.BarRect(), budsShowcase);
 }
 
 void ApplyEarbuds(const earbuds::View& view)
@@ -477,8 +477,11 @@ void ApplyEarbuds(const earbuds::View& view)
     const bool appeared = view.connected && !g_app.earbudsShown;
     const bool reopened =
         view.connected && view.cells.boxReported && !g_app.earbudsBoxReported && (GetTickCount64() - g_app.earbudsPopup->LastHidden() >= 10000);
+    const bool putInEar =
+        view.connected && view.wear.known && view.wear.inEar && !g_app.earbudsInEar && (GetTickCount64() - g_app.earbudsPopup->LastHidden() >= 4000);
     g_app.earbudsShown = view.connected;
     g_app.earbudsBoxReported = view.connected && view.cells.boxReported;
+    g_app.earbudsInEar = view.connected && view.wear.known && view.wear.inEar;
     ForBars([&](Bar& bar) { bar.SetEarbuds(view); });
     if (g_app.earbudsPanel)
         g_app.earbudsPanel->Update(view);
@@ -491,8 +494,8 @@ void ApplyEarbuds(const earbuds::View& view)
     }
     if (g_app.earbudsPopup->Visible())
         g_app.earbudsPopup->Update(view);
-    else if (appeared || reopened)
-        ShowEarbudsCard(view);
+    else if (appeared || reopened || putInEar)
+        ShowEarbudsCard(view, putInEar && !appeared && !reopened);
 }
 
 // A press on the card the earphones rose from opens their own panel, above the entry it came from

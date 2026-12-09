@@ -646,7 +646,8 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
             view.cells.boxReported = true;
             view.noise = earbuds::NoiseMode::Off;
         }
-        ShowEarbudsCard(view);
+        const bool showcase = (w != 0) || (view.wear.known && view.wear.inEar);
+        ShowEarbudsCard(view, showcase);
         return true;
     }
     default: return false;

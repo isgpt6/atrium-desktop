@@ -29,7 +29,8 @@ public:
     EarbudsPopup& operator=(const EarbudsPopup&) = delete;
 
     // `bar` is the bar's glass: the card sits centered above the bar at the bottom of the screen.
-    void Show(earbuds::View view, RECT bar);
+    // `budsShowcase` renders the two standalone earbuds rotating (e.g. on in-ear detection).
+    void Show(earbuds::View view, RECT bar, bool budsShowcase = false);
     // A new reading while the card is up; a pair that dropped takes the card with it.
     void Update(earbuds::View view);
     void Hide();
@@ -52,6 +53,7 @@ private:
     void ReleaseAssets();
     void Paint(Canvas& c);
     void PaintMedia(Canvas& c);
+    void PaintBudsShowcase(Canvas& c, D2D1_RECT_F box);
     void PaintFallbackArtwork(Canvas& c, D2D1_RECT_F box);
     void PaintBatteries(Canvas& c);
     void PaintNoiseSwitch(Canvas& c);
@@ -72,6 +74,7 @@ private:
     earbuds::EarbudsVideo video_;
     winrt::com_ptr<ID2D1Bitmap> videoBmp_;
     bool assetsLoaded_ = false;
+    bool budsShowcase_ = false;
     IconImage detailImg_, leftImg_, rightImg_, caseImg_;
 
     std::vector<Hit> hits_;

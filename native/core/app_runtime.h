@@ -159,6 +159,7 @@ struct AppState {
     std::optional<bool> barOn; // the bar module, as last applied
     bool earbudsShown = false; // the earphones were connected as of the last reading (their card's cue)
     bool earbudsBoxReported = false; // detects case lid reopening after buds were out of case
+    bool earbudsInEar = false;       // detects earbuds transitioning to in-ear state
     int brightness = -1;       // the built-in screen's, from GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS
     HPOWERNOTIFY brightnessNotify = nullptr;
     HDEVNOTIFY usbNotify = nullptr; // volume interface events, for the USB card
@@ -193,7 +194,7 @@ void ToggleStart(RECT);
 // One reading of the earphones, from the layer that owns their session (shell/earbuds): the bar's
 // entry comes and goes with `view.connected`, the control centre's card shows it, and the card rises
 // by itself when a pair connects — quiet in a game or when another popup is already open.
-void ShowEarbudsCard(const earbuds::View& view);
+void ShowEarbudsCard(const earbuds::View& view, bool budsShowcase = false);
 void ApplyEarbuds(const earbuds::View& view);
 
 void SetBarModule(bool on);
