@@ -880,11 +880,7 @@
   "github.com/wynter-yaxley/atrium-desktop": "github.com/wynter-yaxley/atrium-desktop",
   "{0} test items": {
    "one": "{0} test öğesi",
-   "other": "{0} test öğesi",
-    "Earbuds": "Kulaklık",
-    "Earbuds connection popup": "Kulaklık bağlantı penceresi",
-    "Preview the bottom-centered earbuds popup on your screen.": "Ekranın alt ortasında kulaklık açılır penceresini önizleyin.",
-    "Preview": "Önizle"
+   "other": "{0} test öğesi"
   },
   "Safe to remove hardware": "Donanımı güvenle kaldır",
   "USB device removed": "USB aygıtı kaldırıldı",
@@ -1183,10 +1179,10 @@
   "No peripherals connected": "Bağlı çevre birimi yok",
   "%d connected": "%d bağlı",
   "Device rings with name and level": "Ad ve pil içeren halkalar",
-  "Four device rings across the glass": "Cam üzerinde dört cihaz halkası"
- },
-  "Preview the bottom-centered earbuds popup on your screen.": "Ekranın alt ortasında kulaklık açılır penceresini önizleyin.",
+  "Four device rings across the glass": "Cam üzerinde dört cihaz halkası",
   "Earbuds": "Kulaklık",
-  "Preview": "Önizle",
-  "Earbuds connection popup": "Kulaklık bağlantı penceresi"
+  "Earbuds connection popup": "Kulaklık bağlantı penceresi",
+  "Preview the bottom-centered earbuds popup on your screen.": "Ekranın alt ortasında kulaklık açılır penceresini önizleyin.",
+  "Preview": "Önizle"
+ }
 }

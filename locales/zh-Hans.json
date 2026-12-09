@@ -880,11 +880,7 @@
   "github.com/wynter-yaxley/atrium-desktop": "github.com/wynter-yaxley/atrium-desktop",
   "{0} test items": {
    "one": "{0} 项测试",
-   "other": "{0} 项测试",
-    "Earbuds": "耳机",
-    "Earbuds connection popup": "耳机连接弹窗",
-    "Preview the bottom-centered earbuds popup on your screen.": "在屏幕底部居中预览耳机连接弹窗效果。",
-    "Preview": "预览"
+   "other": "{0} 项测试"
   },
   "Safe to remove hardware": "安全删除硬件",
   "USB device removed": "USB 设备已移除",
@@ -1185,10 +1181,10 @@
   "No peripherals connected": "未连接无线外设",
   "%d connected": "已连接 %d 台",
   "Device rings with name and level": "四个设备圆环、名称与电量",
-  "Four device rings across the glass": "横排四个外设电量圆环"
- },
-  "Preview the bottom-centered earbuds popup on your screen.": "在屏幕底部居中预览耳机连接弹窗效果。",
+  "Four device rings across the glass": "横排四个外设电量圆环",
   "Earbuds": "耳机",
-  "Preview": "预览",
-  "Earbuds connection popup": "耳机连接弹窗"
+  "Earbuds connection popup": "耳机连接弹窗",
+  "Preview the bottom-centered earbuds popup on your screen.": "在屏幕底部居中预览耳机连接弹窗效果。",
+  "Preview": "预览"
+ }
 }

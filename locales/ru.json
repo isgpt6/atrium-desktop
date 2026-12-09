@@ -880,11 +880,7 @@
   "github.com/wynter-yaxley/atrium-desktop": "github.com/wynter-yaxley/atrium-desktop",
   "{0} test items": {
    "one": "{0} тестовый элемент",
-   "other": "Элементов теста: {0}",
-    "Earbuds": "Наушники",
-    "Earbuds connection popup": "Всплывающее окно наушников",
-    "Preview the bottom-centered earbuds popup on your screen.": "Показать всплывающее окно наушников в нижней части экрана.",
-    "Preview": "Предпросмотр"
+   "other": "Элементов теста: {0}"
   },
   "Safe to remove hardware": "Безопасное извлечение устройства",
   "USB device removed": "USB-устройство извлечено",
@@ -1183,10 +1179,10 @@
   "No peripherals connected": "Нет подключённых устройств",
   "%d connected": "Подключено: %d",
   "Device rings with name and level": "Кольца, названия и заряд",
-  "Four device rings across the glass": "Четыре кольца устройств в ряд"
- },
-  "Preview the bottom-centered earbuds popup on your screen.": "Показать всплывающее окно наушников в нижней части экрана.",
+  "Four device rings across the glass": "Четыре кольца устройств в ряд",
   "Earbuds": "Наушники",
-  "Preview": "Предпросмотр",
-  "Earbuds connection popup": "Всплывающее окно наушников"
+  "Earbuds connection popup": "Всплывающее окно наушников",
+  "Preview the bottom-centered earbuds popup on your screen.": "Показать всплывающее окно наушников в нижней части экрана.",
+  "Preview": "Предпросмотр"
+ }
 }
