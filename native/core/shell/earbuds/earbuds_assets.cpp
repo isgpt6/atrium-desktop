@@ -178,7 +178,30 @@ IconImage LoadPngImageWic(const std::wstring& path)
     std::vector<uint8_t> pixels(static_cast<size_t>(stride) * h);
     if (FAILED(conv->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data())))
         return {};
-    return IconImage::FromBgra(static_cast<int>(w), static_cast<int>(h), std::move(pixels));
+    UINT minX = w, minY = h, maxX = 0, maxY = 0;
+    for (UINT y = 0; y < h; ++y) {
+        for (UINT x = 0; x < w; ++x) {
+            if (pixels[static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4 + 3] > 8) {
+                minX = std::min(minX, x);
+                minY = std::min(minY, y);
+                maxX = std::max(maxX, x);
+                maxY = std::max(maxY, y);
+            }
+        }
+    }
+    if (minX > maxX || minY > maxY)
+        return IconImage::FromBgra(static_cast<int>(w), static_cast<int>(h), std::move(pixels));
+    const UINT tw = maxX - minX + 1;
+    const UINT th = maxY - minY + 1;
+    if (tw == w && th == h)
+        return IconImage::FromBgra(static_cast<int>(w), static_cast<int>(h), std::move(pixels));
+    const UINT tStride = tw * 4;
+    std::vector<uint8_t> trimmed(static_cast<size_t>(tStride) * th);
+    for (UINT y = 0; y < th; ++y) {
+        const BYTE* srcRow = pixels.data() + static_cast<size_t>(minY + y) * stride + static_cast<size_t>(minX) * 4;
+        std::copy_n(srcRow, tStride, trimmed.data() + static_cast<size_t>(y) * tStride);
+    }
+    return IconImage::FromBgra(static_cast<int>(tw), static_cast<int>(th), std::move(trimmed));
 }
 
 } // namespace atrium::earbuds

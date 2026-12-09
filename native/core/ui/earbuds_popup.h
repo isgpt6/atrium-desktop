@@ -6,7 +6,6 @@
 #include "icon_image.h"
 #include "motion.h"
 #include "shell/earbuds/earbuds_assets.h"
-#include "shell/earbuds/earbuds_video.h"
 #include "shell/earbuds/earbuds_view.h"
 #include "ui/surface.h"
 
@@ -48,7 +47,7 @@ private:
     static constexpr UINT_PTR kDwellTimer = 0x4542;
     static constexpr UINT kDwellMs = 5000;
 
-    void LoadAssets(bool darkTheme);
+    void LoadAssets();
     void ReleaseAssets();
     void Paint(Canvas& c);
     void PaintMedia(Canvas& c);
@@ -69,10 +68,8 @@ private:
     ULONGLONG lastHidden_ = 0;
 
     earbuds::EarbudsAssets assets_;
-    earbuds::EarbudsVideo video_;
-    winrt::com_ptr<ID2D1Bitmap> videoBmp_;
-    bool loadedDark_ = false;
     bool assetsLoaded_ = false;
+    double shownAtMs_ = 0;
     IconImage detailImg_, leftImg_, rightImg_, caseImg_;
 
     std::vector<Hit> hits_;

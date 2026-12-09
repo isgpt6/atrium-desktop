@@ -1,5 +1,6 @@
 #include "ui/earbuds_popup.h"
 
+#include "clock.h"
 #include "localization.h"
 #include "ui/popup_theme.h"
 
@@ -38,17 +39,6 @@ D2D1_RECT_F FitAspect(D2D1_RECT_F box, float srcW, float srcH)
     return D2D1::RectF(x, y, x + w, y + h);
 }
 
-void DrawCenteredVideoFrame(Canvas& c, ID2D1Bitmap* bmp, D2D1_RECT_F box)
-{
-    ID2D1DeviceContext* d2d = c.D2D();
-    if (!d2d || !bmp)
-        return;
-    const D2D1_SIZE_F sz = bmp->GetSize();
-    const D2D1_RECT_F src = D2D1::RectF(sz.width * 0.345f, sz.height * 0.125f, sz.width * 0.655f, sz.height * 0.555f);
-    const D2D1_RECT_F dest = FitAspect(box, src.right - src.left, src.bottom - src.top);
-    d2d->DrawBitmap(bmp, c.Px(dest), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &src);
-}
-
 } // namespace
 
 EarbudsPopup::EarbudsPopup(HINSTANCE instance) : surface_(instance, L"Atrium Earphones", false)
@@ -66,34 +56,24 @@ EarbudsPopup::~EarbudsPopup()
     ReleaseAssets();
 }
 
-void EarbudsPopup::LoadAssets(bool darkTheme)
+void EarbudsPopup::LoadAssets()
 {
-    if (assetsLoaded_ && loadedDark_ == darkTheme)
+    if (assetsLoaded_)
         return;
-    ReleaseAssets();
-    loadedDark_ = darkTheme;
     assetsLoaded_ = true;
     assets_ = earbuds::FindLocalEarbudsAssets(L"067C10");
-
-    const std::wstring& videoPath = darkTheme ? (assets_.videoDarkMp4.empty() ? assets_.videoLightMp4 : assets_.videoDarkMp4) :
-                                                (assets_.videoLightMp4.empty() ? assets_.videoDarkMp4 : assets_.videoLightMp4);
-    if (!videoPath.empty())
-        video_.Open(videoPath);
-
     if (!assets_.leftBudPng.empty())
         leftImg_ = earbuds::LoadPngImageWic(assets_.leftBudPng);
     if (!assets_.rightBudPng.empty())
         rightImg_ = earbuds::LoadPngImageWic(assets_.rightBudPng);
     if (!assets_.casePng.empty())
         caseImg_ = earbuds::LoadPngImageWic(assets_.casePng);
-    if (!video_.IsOpen() && !assets_.detailPng.empty())
+    if (!assets_.detailPng.empty())
         detailImg_ = earbuds::LoadPngImageWic(assets_.detailPng);
 }
 
 void EarbudsPopup::ReleaseAssets()
 {
-    video_.Close();
-    videoBmp_ = nullptr;
     detailImg_ = {};
     leftImg_ = {};
     rightImg_ = {};
@@ -105,9 +85,11 @@ void EarbudsPopup::Show(earbuds::View view, RECT bar)
 {
     view_ = std::move(view);
     bar_ = bar;
+    shownAtMs_ = ClockMs();
     hover_.clear();
     pressed_.clear();
     hoverAnim_.clear();
+    LoadAssets();
     Place();
     ResetDwellTimer();
 }
@@ -272,35 +254,32 @@ void EarbudsPopup::PaintFallbackArtwork(Canvas& c, D2D1_RECT_F box)
 
 void EarbudsPopup::PaintMedia(Canvas& c)
 {
-    const D2D1_RECT_F mediaBox = D2D1::RectF(kPad, kMediaTop - 4, kW - kPad, kMediaTop + kMediaH + 4);
-
-    if (video_.IsOpen()) {
-        video_.Step(c.now);
-        ID2D1DeviceContext* d2d = c.D2D();
-        const int vw = video_.Width();
-        const int vh = video_.Height();
-        const uint8_t* data = video_.Data();
-        if (d2d && vw > 0 && vh > 0 && data) {
-            const D2D1_SIZE_U want{static_cast<UINT32>(vw), static_cast<UINT32>(vh)};
-            if (!videoBmp_ || videoBmp_->GetPixelSize().width != want.width || videoBmp_->GetPixelSize().height != want.height) {
-                videoBmp_ = nullptr;
-                const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-                d2d->CreateBitmap(want, props, videoBmp_.put());
-            }
-            if (videoBmp_) {
-                videoBmp_->CopyFromMemory(nullptr, data, video_.Stride());
-                DrawCenteredVideoFrame(c, videoBmp_.get(), mediaBox);
-                c.Continue();
-                return;
-            }
-        }
-    }
-
-    if (!detailImg_.Empty()) {
-        c.Image(L"earbuds:detail", detailImg_, FitAspect(mediaBox, static_cast<float>(detailImg_.width), static_cast<float>(detailImg_.height)));
-    } else {
+    const D2D1_RECT_F mediaBox = D2D1::RectF(kPad, kMediaTop + 2, kW - kPad, kMediaTop + kMediaH - 2);
+    if (detailImg_.Empty()) {
         PaintFallbackArtwork(c, mediaBox);
+        return;
     }
+
+    const double elapsed = std::max(0.0, (c.now - shownAtMs_) / 1000.0);
+    const double enter = std::clamp(elapsed / 0.52, 0.0, 1.0);
+    const double ease = 1.0 - std::pow(1.0 - enter, 3.0);
+    const double overshoot = enter < 1.0 ? std::sin(enter * 3.14159265) * 0.05 : 0.0;
+    const float popScale = static_cast<float>(0.72 + 0.28 * ease + overshoot);
+    const float enterDy = static_cast<float>((1.0 - ease) * 20.0);
+    const float idlePhase = static_cast<float>(std::max(0.0, elapsed - 0.45));
+    const float bobDy = static_cast<float>(std::sin(idlePhase * 2.0)) * 2.6f;
+    const float yawDeg = static_cast<float>((1.0 - ease) * -28.0 + std::sin(idlePhase * 1.4) * 14.0);
+
+    const D2D1_RECT_F dest = FitAspect(mediaBox, static_cast<float>(detailImg_.width), static_cast<float>(detailImg_.height));
+    const float cxPx = (dest.left + dest.right) * 0.5f * c.scale;
+    const float cyPx = (dest.top + dest.bottom) * 0.5f * c.scale;
+    const float dyPx = (enterDy + bobDy) * c.scale;
+
+    const D2D1_MATRIX_4X4_F m = D2D1::Matrix4x4F::Translation(-cxPx, -cyPx, 0) * D2D1::Matrix4x4F::RotationY(yawDeg) *
+                                D2D1::Matrix4x4F::Scale(popScale, popScale, 1.0f) * D2D1::Matrix4x4F::PerspectiveProjection(900.0f) *
+                                D2D1::Matrix4x4F::Translation(cxPx, cyPx + dyPx, 0);
+    c.ImagePerspective(L"earbuds:detail", detailImg_, dest, m, static_cast<float>(std::clamp(enter * 1.4, 0.0, 1.0)));
+    c.Continue();
 }
 
 void EarbudsPopup::PaintBatteries(Canvas& c)
@@ -371,7 +350,7 @@ void EarbudsPopup::Paint(Canvas& c)
 {
     hits_.clear();
     const Theme& t = c.theme;
-    LoadAssets(!t.light);
+    LoadAssets();
 
     const D2D1_RECT_F card = D2D1::RectF(0, 0, kW, kH);
     if (c.panel)
