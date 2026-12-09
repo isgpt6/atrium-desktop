@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>Download</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#features"><b>Features</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#getting-started"><b>Getting started</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="CHANGELOG.md"><b>Changelog</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README.md"><b>简体中文</b></a>
+  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>Download</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#features"><b>Features</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#getting-started"><b>Getting started</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="CHANGELOG.md"><b>Changelog</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="AI_COLLABORATION.md"><b>AI Guide</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="HANDOFF.md"><b>Handoff</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README.md"><b>简体中文</b></a>
 </p>
 
 <p align="center">

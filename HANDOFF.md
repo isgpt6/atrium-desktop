@@ -53,7 +53,7 @@ curl -s -x socks5h://127.0.0.1:10808 -H "Authorization: Bearer $TOKEN" \
 
 | 项 | 状态 |
 | --- | --- |
-| HEAD | `220c51e fix(settings): raise the running window past the foreground lock` |
+| HEAD | *(随本轮同步更新)* |
 | 版本号 | `3.2.2` |
 | 正式 Release | `v3.2.2`（2026-12-09 09:08 UTC 发布，**是** `releases/latest`） |
 | 作废 Release | `v3.3.0`、`v3.3.2` —— 代码已并入 3.2.2，tag 与 Release 保留但**已标 pre-release**，不再作为版本依据 |
@@ -170,10 +170,8 @@ AttachThreadInput(GetCurrentThreadId(), fgThread, false);
 | --- | --- | --- |
 | 1 | 确认 `220c51e` 的 CI 最终结论 | run `48271057075`，重点看 `Verify packaged portable zip` |
 | 2 | 人工验证托盘激活 | CI 不覆盖前台断言，必须手动点一次 |
-| 3 | 补 `NOTICE` | GPL 合规，见 §7 |
-| 4 | `CHANGELOG.md` 第 16 行仍写"3.2.2 — 待发布" | 实际已发布，需改状态；`220c51e` 也未记录 |
-| 5 | `README.md` 未指向 `AI_COLLABORATION.md` | 新接手者找不到必读文档 |
-| 6 | `AI_COLLABORATION.md` 内部数字不一致 | 118 行"5 个文件 / 8 处" vs 159 行"5 处" |
+| `NOTICE`、`AI_COLLABORATION.md`、`CHANGELOG.md`、`README*.md` | 已补齐 GPL-3.0 协议出处 `NOTICE`、统一 AI 总说明与交接规范、修正 8 处版本号表述及 `3.2.2` 发布状态 |
+| CI/CD 与本地检验 | 已按“本地 VS BuildTools 快检（`.tools/verify-local.bat`）+ 云端 `-DiffOnly` 轻量化门禁”改写 |
 | 7 | README 缺耳机面板截图 | 有 `ATRIUM_EARBUDS_DEMO=1` 可造图 |
 | 8 | 开机自启需用户手动加 Run 项 | 见 §9.1 |
 

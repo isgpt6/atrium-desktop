@@ -1,0 +1,14 @@
+Third-Party Protocol Notice
+===========================
+
+Atrium Desktop itself is licensed under the MIT License (see `LICENSE`).
+
+The Bluetooth earbuds module (`native/core/shell/earbuds/`) implements the
+OPPO / OnePlus Enco RFCOMM protocol in clean-room C++ from protocol notes
+documented by the EncoDeck project (GPL-3.0):
+
+  - Reference project: EncoDeck (protocol specification / frame notes)
+  - Scope in this repository: wire frame encoding, command/response constants,
+    and state machine implemented from scratch in C++.
+  - No GPL-licensed source code, binaries, icons, or image assets are copied
+    or linked into this repository.

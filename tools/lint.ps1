@@ -23,6 +23,7 @@ param(
     [switch]$Tidy,
     [switch]$DotNet,
     [switch]$Fix,
+    [switch]$DiffOnly,
     [switch]$UpdateBaseline
 )
 $ErrorActionPreference = 'Stop'
@@ -177,8 +178,9 @@ if ($Base) {
     $fullConfig = '.clang-tidy', '.clang-format', '.editorconfig', '.gitattributes', 'Directory.Build.props', 'global.json',
         'tools/lint.ps1', 'tools/lint-*.ps1', 'tools/lint-baseline.json', 'tools/check-localization.ps1',
         'native/CMakeLists.txt', 'native/CMakePresets.json'
-    $fullRun = [bool]($touchedFiles | Where-Object { Test-Glob $_ $fullConfig } | Select-Object -First 1) -or
-        (Test-SubCmakeNeedsFullRun $Root $mergeBase $touchedFiles)
+    $fullRun = (-not $DiffOnly) -and (
+        [bool]($touchedFiles | Where-Object { Test-Glob $_ $fullConfig } | Select-Object -First 1) -or
+        (Test-SubCmakeNeedsFullRun $Root $mergeBase $touchedFiles))
     if ($fullRun -and ($touchedFiles | Where-Object {
         Test-Glob $_ @('**/*.cs', '**/*.xaml', '**/*.csproj', '.editorconfig', 'Directory.Build.props', 'global.json')
     } | Select-Object -First 1)) { $DotNet = $true }

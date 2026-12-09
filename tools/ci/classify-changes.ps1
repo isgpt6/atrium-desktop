@@ -39,7 +39,7 @@ function Get-ChangeClassification {
         [bool]($norm | Where-Object { $_ -match $pattern } | Select-Object -First 1)
     }
 
-    $pureDocsRx = '^(?:docs/(?!SETTINGS-PROTOCOL\.md$)|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)'
+    $pureDocsRx = '^(?:docs/(?!SETTINGS-PROTOCOL\.md$)|[^/]+\.md$|NOTICE$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)'
     $full = & $matchAny '^(\.github/workflows/(build|release)\.yml|global\.json|Directory\.[^/]+|native/CMakeLists\.txt|native/CMakePresets\.json|tools/ci/.*)$'
     $lint = $full -or [bool]($norm | Where-Object { $_ -notmatch $pureDocsRx } | Select-Object -First 1)
 

@@ -154,6 +154,7 @@ jobs:
           GH_BASE_REF: ${{ github.base_ref }}
           GH_BEFORE: ${{ github.event.before }}
           CHANGES_FULL: ${{ needs.changes.outputs.full }}
+          CHANGES_SETTINGS: ${{ needs.changes.outputs.settings }}
           FORCE_FULL: ${{ inputs.force_full }}
           ATRIUM_TIDY_CACHE_DIR: ${{ github.event_name != 'schedule' && format('{0}/atrium-tidy-cache', runner.temp) || '' }}
         # Normal main pushes and non-full PRs pass a verified -Base (lint.ps1 still escalates to full tidy on global config edits).
@@ -185,7 +186,14 @@ jobs:
               }
             }
           }
-          ./tools/lint.ps1 -Tidy -DotNet @baseArgs
+          $lintArgs = @{ Tidy = $true }
+          if ($env:FORCE_FULL -eq 'true' -or $env:GH_EVENT -eq 'schedule' -or $env:CHANGES_FULL -eq 'true' -or $env:CHANGES_SETTINGS -eq 'true') {
+            $lintArgs['DotNet'] = $true
+          }
+          if ($baseArgs.Count -gt 0 -and $env:FORCE_FULL -ne 'true' -and $env:GH_EVENT -ne 'schedule') {
+            $lintArgs['DiffOnly'] = $true
+          }
+          ./tools/lint.ps1 @lintArgs @baseArgs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test lint rules
         if: needs.changes.outputs.full == 'true' || needs.changes.outputs.tools == 'true'
@@ -267,7 +275,7 @@ jobs:
           dotnet run --project tests/LocalizationChecks/LocalizationChecks.csproj -c Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test updater and package scripts
-        if: env.FULL_PACKAGE == 'true'
+        if: inputs.force_full == true || needs.changes.outputs.full == 'true' || needs.changes.outputs.packaging == 'true'
         shell: pwsh
         run: |
           $zips = @(Get-ChildItem -LiteralPath dist -Filter 'Atrium-*-win-x64.zip')
@@ -279,7 +287,7 @@ jobs:
           ./tools/tests/verify-package.tests.ps1 -CandidateZipPath $zips[0].FullName -RequireRealPackage
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify packaged portable zip
-        if: env.FULL_PACKAGE == 'true'
+        if: inputs.package_only == true || inputs.force_full == true || needs.changes.outputs.full == 'true' || needs.changes.outputs.packaging == 'true'
         shell: pwsh
         run: ./tools/verify-package.ps1 -SmokeStart
       - name: Show sccache statistics
@@ -312,7 +320,7 @@ jobs:
 
   asan:
     needs: changes
-    if: inputs.package_only != true && (needs.changes.outputs.full == 'true' || needs.changes.outputs.native == 'true')
+    if: inputs.package_only != true && (inputs.force_full == true || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.full == 'true')
     runs-on: windows-2022
     timeout-minutes: 20
     env:
@@ -405,7 +413,7 @@ jobs:
 
   debug:
     needs: changes
-    if: inputs.package_only != true && (inputs.force_full == true || needs.changes.outputs.full == 'true' || (needs.changes.outputs.native == 'true' && github.event_name != 'pull_request'))
+    if: inputs.package_only != true && (inputs.force_full == true || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.full == 'true')
     runs-on: windows-2022
     timeout-minutes: 25
     env:

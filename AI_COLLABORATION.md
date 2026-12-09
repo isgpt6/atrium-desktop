@@ -14,7 +14,7 @@
   - **内存**：16 GB DDR5-5600（2 × 8 GB）
   - **GPU**：NVIDIA GeForce RTX 4050 Laptop GPU + 核显混合/独显直连扫描输出
   - **本地部署路径**：`D:\桌面美化\Atrium`（个人数据位于 `%LOCALAPPDATA%\Atrium`）
-  - **本地未安装 MSVC / CMake / Win11 SDK / .NET 10 SDK**：所有正式编译、测试与打包 **一律通过 GitHub Actions 完成**；本地拉取 Releases 时如需加速可通过系统代理（如 `127.0.0.1:10808`）。
+  - **本地构建与验证工具**：已安装 **Visual Studio 2022 BuildTools**（含 `cmake.exe`、`ninja.exe`、`MSBuild.exe`，`.tools/build-tests.bat` 与 `.tools/verify-local.bat` 可直接在本地完成 Release 编译、490+ 原生单测、格式化与文本/版本规则自检）；`.NET 10 SDK` 与完整 `clang-tidy 19` 仍由 GitHub Actions 兜底执行，本地拉取 Releases 时如需加速可通过系统代理（如 `127.0.0.1:10808`）。
 
 ---
 
@@ -130,7 +130,11 @@
 
 ### 3.1 CI 提速与并发规则（`.github/workflows/build.yml` & `release.yml`）
 - **标签并发取消**：`build.yml` 中 `cancel-in-progress` 对所有 `push`（含 tag 重推）均为 `true`，重推同标签时自动取消作废运行，避免阻塞队列。
-- **推送按差异分档**：`tools/ci/classify-changes.ps1` 对 `pull_request` 以 PR base 为基准、对 `push` 以 `github.event.before` 为基准（经 `merge-base --is-ancestor` 校验；零值、非祖先或取不到基准一律回退全量）。纯文档提交（`docs/`、根目录 `*.md`）不再触发任何构建；`schedule`（每周一 03:00）、`workflow_dispatch`、tag 推送与 `force_full: true` 仍是全量入口。判据本身未放宽。
+- **推送按差异分档与轻量化门禁**：`tools/ci/classify-changes.ps1` 对 `pull_request` 以 PR base 为基准、对 `push` 以 `github.event.before` 为基准（经 `merge-base --is-ancestor` 校验）。纯文档提交（`docs/`、根目录 `*.md`、`NOTICE`）不触发任何构建；日常 `push` 到 `main` 默认只对 `git diff` 实际改动的 `.cpp/.h` 文件运行 `clang-tidy -DiffOnly`（不再因 `CMakeLists.txt` 或共用头改动升级为 60 分钟全仓扫描），仅在改动 `.cs`/`.xaml`/`.csproj` 时运行 `-DotNet`，仅在改动打包/升级脚本时运行 15 分钟的脚本测试与冒烟；`debug`、`asan` 与全仓 `clang-tidy` 仅在 `schedule`（每周一 03:00）、`workflow_dispatch` 或 `force_full: true` 时执行。
+- **本地先检再推**：改码后先运行 `.tools/verify-local.bat`（VS BuildTools Release 编译 + 全套原生 CTest + `clang-format` + 文本/8 处版本号自检），确认通过后再推送 GitHub，严禁盲目推代码试错。
+- **标准化 AI 交接协议**：
+  1. 本文件（`AI_COLLABORATION.md`）为**唯一固定开发总说明**，负责长期规则、架构边界、版本号铁律与上游同步规范；
+  2. `HANDOFF.md` 为**唯一动态交接板**，每次交接只在原地更新状态快照（`HEAD` / 版本号 / CI / 本机部署状态 / 待办事项 / 本机坑），禁止散落新建多份互相冲突的交接文件。
 - **发版只打包、不再复跑审查**：`release.yml` 先由 `verify-main` 确认该 commit 在 main 上的 `ci-gate` 已绿（未绿即失败并提示先推 main；`workflow_dispatch` 可用 `skip_green_check` 绕过），再以 `package_only: true` 调用 `build.yml`，跳过 lint / ASan / Debug，保留全部 488+ 原生测试、Settings 与本地化检查、打包及真机冒烟验证。发版关键路径由约 90 分钟降到约 20 分钟。
 - **tidy 缓存内容寻址**：`build.yml` 的 clang-tidy 结果缓存 key 由 `github.sha` 改为 `native/**` 源码树哈希（`tidy-v2-`），文档/工具提交可直接命中，源码改动时仍按前缀 restore 复用上一份。
 - **Fork 缺历史标签兼容**：Fork 创建时通常只复制 `main` 分支而无上游旧标签，`tools/tests/update.tests.ps1` Case 5a 已支持在缺少 `v2.7.0` tag 时回退读取历史提交 `63ea4ed6783823293f1169ecf6e638935b8255e5`。
@@ -156,7 +160,7 @@
 2. **核查 Fork 不变量**：
    - 确认 3 处自更新 URL 仍为 `isgpt6/atrium-desktop`。
    - 确认 `.github/workflows/release.yml` 保持“先验 `ci-gate`、再 `package_only` 打包”的模式与公开发布（无 `--draft`），`.github/workflows/build.yml` 保持推送差异分档与并发取消逻辑，`tools/tests/update.tests.ps1` 保持历史 commit 回退。
-   - 统一更新 5 处版本号（高于当前版本，如上游 `3.3.0` -> `3.3.0` 或 `3.3.1`）。
+   - 统一更新 **5 个文件 / 8 处版本号**（高于当前版本，如上游 `3.3.0` -> `3.3.1`）。
 3. **验证与发布**：
    - 推送 `main` 与对应 `vX.Y.Z` 标签触发 `release` 工作流，确认全绿发布到 Releases。
    - 使用本地代理下载发布 zip 与 `SHA256SUMS.txt` 校验并部署至 `D:\桌面美化\Atrium`（或提醒用户通过软件内 `autoUpdate` 升级），最后运行 `D:\桌面美化\Monitor-Atrium.ps1` 进行实机健康验证。
