@@ -16,7 +16,7 @@ namespace atrium {
 namespace {
 
 constexpr float kW = 352, kH = 294, kPad = 16, kRadius = 18;
-constexpr float kMediaTop = 44, kMediaH = 136, kMediaRadius = 12;
+constexpr float kMediaTop = 44, kMediaH = 136;
 constexpr float kBatTop = 188, kBarH = 5, kBarW = 64;
 constexpr float kPillH = 30;
 
@@ -38,24 +38,15 @@ D2D1_RECT_F FitAspect(D2D1_RECT_F box, float srcW, float srcH)
     return D2D1::RectF(x, y, x + w, y + h);
 }
 
-void DrawRoundedVideoFrame(Canvas& c, ID2D1Bitmap* bmp, D2D1_RECT_F box)
+void DrawCenteredVideoFrame(Canvas& c, ID2D1Bitmap* bmp, D2D1_RECT_F box)
 {
     ID2D1DeviceContext* d2d = c.D2D();
     if (!d2d || !bmp)
         return;
     const D2D1_SIZE_F sz = bmp->GetSize();
-    const D2D1_RECT_F dest = FitAspect(box, sz.width, sz.height);
-    winrt::com_ptr<ID2D1Factory> factory;
-    d2d->GetFactory(factory.put());
-    winrt::com_ptr<ID2D1RoundedRectangleGeometry> geo;
-    if (factory && SUCCEEDED(factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(box, kMediaRadius, kMediaRadius), geo.put()))) {
-        D2D1_LAYER_PARAMETERS1 params = D2D1::LayerParameters1(box, geo.get());
-        d2d->PushLayer(&params, nullptr);
-        d2d->DrawBitmap(bmp, c.Px(dest), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-        d2d->PopLayer();
-    } else {
-        d2d->DrawBitmap(bmp, c.Px(dest), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    }
+    const D2D1_RECT_F src = D2D1::RectF(sz.width * 0.22f, sz.height * 0.12f, sz.width * 0.78f, sz.height * 0.88f);
+    const D2D1_RECT_F dest = FitAspect(box, src.right - src.left, src.bottom - src.top);
+    d2d->DrawBitmap(bmp, c.Px(dest), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &src);
 }
 
 } // namespace
@@ -281,9 +272,7 @@ void EarbudsPopup::PaintFallbackArtwork(Canvas& c, D2D1_RECT_F box)
 
 void EarbudsPopup::PaintMedia(Canvas& c)
 {
-    const Theme& t = c.theme;
-    const D2D1_RECT_F mediaBox = D2D1::RectF(kPad, kMediaTop, kW - kPad, kMediaTop + kMediaH);
-    const D2D1_RECT_F frameBox = D2D1::RectF(mediaBox.left + 1, mediaBox.top + 1, mediaBox.right - 1, mediaBox.bottom - 1);
+    const D2D1_RECT_F mediaBox = D2D1::RectF(kPad, kMediaTop - 4, kW - kPad, kMediaTop + kMediaH + 4);
 
     if (video_.IsOpen()) {
         video_.Step(c.now);
@@ -295,24 +284,20 @@ void EarbudsPopup::PaintMedia(Canvas& c)
             const D2D1_SIZE_U want{static_cast<UINT32>(vw), static_cast<UINT32>(vh)};
             if (!videoBmp_ || videoBmp_->GetPixelSize().width != want.width || videoBmp_->GetPixelSize().height != want.height) {
                 videoBmp_ = nullptr;
-                const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+                const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
                 d2d->CreateBitmap(want, props, videoBmp_.put());
             }
             if (videoBmp_) {
                 videoBmp_->CopyFromMemory(nullptr, data, video_.Stride());
-                DrawRoundedVideoFrame(c, videoBmp_.get(), frameBox);
-                c.Stroke(mediaBox, kMediaRadius, Alpha(t.text, 0.14f), 1.0f);
+                DrawCenteredVideoFrame(c, videoBmp_.get(), mediaBox);
                 c.Continue();
                 return;
             }
         }
     }
 
-    c.Fill(mediaBox, kMediaRadius, Alpha(t.text, 0.06f));
-    c.Stroke(mediaBox, kMediaRadius, Alpha(t.text, 0.12f), 1.0f);
     if (!detailImg_.Empty()) {
-        const D2D1_RECT_F padBox = D2D1::RectF(mediaBox.left + 12, mediaBox.top + 8, mediaBox.right - 12, mediaBox.bottom - 8);
-        c.Image(L"earbuds:detail", detailImg_, FitAspect(padBox, static_cast<float>(detailImg_.width), static_cast<float>(detailImg_.height)));
+        c.Image(L"earbuds:detail", detailImg_, FitAspect(mediaBox, static_cast<float>(detailImg_.width), static_cast<float>(detailImg_.height)));
     } else {
         PaintFallbackArtwork(c, mediaBox);
     }

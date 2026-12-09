@@ -87,10 +87,21 @@ bool CopySampleToBgra(IMFSample* sample, int width, int height, std::vector<uint
     const LONG absPitch = pitch < 0 ? -pitch : pitch;
     const bool ok = src && static_cast<uint32_t>(absPitch) >= dstStride && (locked2d || curLen >= static_cast<DWORD>(absPitch) * static_cast<DWORD>(height));
     if (ok) {
+        const BYTE* corner = src + static_cast<size_t>(pitch < 0 ? (height - 1) : 0) * static_cast<size_t>(absPitch) + 16;
+        const int bgB = corner[0], bgG = corner[1], bgR = corner[2];
         for (int y = 0; y < height; ++y) {
             const int srcY = pitch < 0 ? (height - 1 - y) : y;
             const BYTE* row = src + static_cast<size_t>(srcY) * static_cast<size_t>(absPitch);
-            std::memcpy(out.data() + static_cast<size_t>(y) * dstStride, row, dstStride);
+            BYTE* dst = out.data() + static_cast<size_t>(y) * dstStride;
+            for (int x = 0; x < width; ++x) {
+                const int b = row[x * 4 + 0], g = row[x * 4 + 1], r = row[x * 4 + 2];
+                const int diff = std::max({std::abs(b - bgB), std::abs(g - bgG), std::abs(r - bgR)});
+                const int a = diff <= 10 ? 0 : diff >= 26 ? 255 : (diff - 10) * 255 / 16;
+                dst[x * 4 + 0] = static_cast<BYTE>(b * a / 255);
+                dst[x * 4 + 1] = static_cast<BYTE>(g * a / 255);
+                dst[x * 4 + 2] = static_cast<BYTE>(r * a / 255);
+                dst[x * 4 + 3] = static_cast<BYTE>(a);
+            }
         }
         outStride = dstStride;
     }

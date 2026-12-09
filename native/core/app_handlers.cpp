@@ -648,8 +648,12 @@ bool HandleSystemAndLifecycleMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT
         result = TRUE;
         return true;
     case WM_DEVICECHANGE:
-        if (w == 0x0007 && g_app.batteries) // DBT_DEVNODES_CHANGED
-            g_app.batteries->RefreshNow();
+        if (w == 0x0007) { // DBT_DEVNODES_CHANGED
+            if (g_app.batteries)
+                g_app.batteries->RefreshNow();
+            if (g_app.earbuds)
+                g_app.earbuds->Wake();
+        }
         if (HandleDeviceBroadcast(w, l)) {
             result = TRUE;
             return true;

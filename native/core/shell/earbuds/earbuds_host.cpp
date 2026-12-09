@@ -47,6 +47,13 @@ void Host::Start()
     thread_ = std::thread([this] { Run(); });
 }
 
+void Host::Wake()
+{
+    wakeRequested_ = true;
+    if (wake_)
+        SetEvent(wake_);
+}
+
 void Host::Stop()
 {
     stopping_ = true;
@@ -91,6 +98,8 @@ void Host::Run()
             break;
         if (!channel->Open()) {
             Wait(RetryDelay(++attempt));
+            if (wakeRequested_.exchange(false))
+                attempt = 0;
             continue;
         }
         attempt = 0;

@@ -32,6 +32,8 @@ public:
 
     // Safe to call twice. Starting with no pair in range is normal: it waits and asks again.
     void Start();
+    // Wakes the retry loop immediately (e.g. on WM_DEVICECHANGE when Bluetooth connects).
+    void Wake();
     // Joins the thread. An attempt already under way finishes first, so this can take as long as
     // Windows' own connect timeout when the pair was in range but silent.
     void Stop();
@@ -59,6 +61,7 @@ private:
     HANDLE wake_ = nullptr;
     std::thread thread_;
     std::atomic<bool> stopping_{false};
+    std::atomic<bool> wakeRequested_{false};
     Session session_;
 };
 
