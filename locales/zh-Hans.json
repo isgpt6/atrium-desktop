@@ -1182,5 +1182,9 @@
   "%d connected": "已连接 %d 台",
   "Device rings with name and level": "四个设备圆环、名称与电量",
   "Four device rings across the glass": "横排四个外设电量圆环"
- }
+ },
+  "Preview the bottom-centered earbuds popup on your screen.": "在屏幕底部居中预览耳机连接弹窗效果。",
+  "Earbuds": "耳机",
+  "Preview": "预览",
+  "Earbuds connection popup": "耳机连接弹窗"
 }

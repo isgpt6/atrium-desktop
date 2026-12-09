@@ -1180,5 +1180,9 @@
   "%d connected": "Подключено: %d",
   "Device rings with name and level": "Кольца, названия и заряд",
   "Four device rings across the glass": "Четыре кольца устройств в ряд"
- }
+ },
+  "Preview the bottom-centered earbuds popup on your screen.": "Показать всплывающее окно наушников в нижней части экрана.",
+  "Earbuds": "Наушники",
+  "Preview": "Предпросмотр",
+  "Earbuds connection popup": "Всплывающее окно наушников"
 }

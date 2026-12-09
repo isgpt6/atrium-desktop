@@ -35,8 +35,14 @@ public sealed partial class MainWindow
         {
             _adminHooked = true;
             MainSystem.AdminActionClicked += OnAdminActionClick;
+            MainSystem.PreviewEarbudsClicked += OnPreviewEarbudsClick;
         }
         RefreshAdminCard();
+    }
+
+    private async void OnPreviewEarbudsClick(object sender, RoutedEventArgs e)
+    {
+        await _client.PreviewEarbudsAsync();
     }
 
     private void DetachCoreProcess()

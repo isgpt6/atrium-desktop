@@ -348,6 +348,12 @@ std::string SettingsServer::Handle(const std::string& request)
         SendMessageTimeoutW(host_, WM_ATRIUM_ADD_WIDGET, WPARAM(widgetKind), LPARAM(widgetSize), SMTO_ABORTIFHUNG, 3000, &added);
         return added ? Reply(L"ok") : Reply(L"error", L"no room for another widget");
     }
+    if (op == L"preview-earbuds") {
+        if (!host_)
+            return Reply(L"error", L"not ready");
+        PostMessageW(host_, WM_PREVIEW_EARBUDS, 0, 0);
+        return Reply(L"ok");
+    }
     if (std::optional<std::string> reply = HandlePick(op, o))
         return *reply;
 

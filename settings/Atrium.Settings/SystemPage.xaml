@@ -64,6 +64,23 @@
                 </local:ResponsiveGrid>
             </StackPanel>
         </StackPanel>
+        <StackPanel x:Name="EarbudsSection">
+            <TextBlock Text="Earbuds" Style="{StaticResource SectionStyle}" />
+            <Border Style="{StaticResource TileStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="Earbuds connection popup" Style="{StaticResource RowTitleStyle}" />
+                        <TextBlock Text="Preview the bottom-centered earbuds popup on your screen." Style="{StaticResource RowNoteStyle}" />
+                    </StackPanel>
+                    <Button x:Name="PreviewEarbudsButton" Grid.Column="1" VerticalAlignment="Center" MinWidth="140"
+                            Content="Preview" Click="OnPreviewEarbudsClicked" />
+                </Grid>
+            </Border>
+        </StackPanel>
         <StackPanel x:Name="AdminSection">
             <TextBlock Text="Administrator privileges" Style="{StaticResource SectionStyle}" />
             <Border Style="{StaticResource TileStyle}">

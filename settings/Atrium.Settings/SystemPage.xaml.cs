@@ -17,6 +17,7 @@ public sealed partial class SystemPage : UserControl
     }
 
     internal event RoutedEventHandler? AdminActionClicked;
+    internal event RoutedEventHandler? PreviewEarbudsClicked;
 
     internal void UpdateAdminCard(AdminCardState model)
     {
@@ -121,4 +122,5 @@ public sealed partial class SystemPage : UserControl
     private void OnRemoteVisibleToggled(object sender, RoutedEventArgs e) => Apply(s => s.RemoteVisible = RemoteVisibleSwitch.IsOn);
     private void OnPauseDuringGamesToggled(object sender, RoutedEventArgs e) => Apply(s => s.PauseDuringGames = PauseDuringGamesSwitch.IsOn);
     private void OnAdminActionClicked(object sender, RoutedEventArgs e) => AdminActionClicked?.Invoke(sender, e);
+    private void OnPreviewEarbudsClicked(object sender, RoutedEventArgs e) => PreviewEarbudsClicked?.Invoke(sender, e);
 }

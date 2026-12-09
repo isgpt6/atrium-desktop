@@ -1180,5 +1180,9 @@
   "%d connected": "%d bağlı",
   "Device rings with name and level": "Ad ve pil içeren halkalar",
   "Four device rings across the glass": "Cam üzerinde dört cihaz halkası"
- }
+ },
+  "Preview the bottom-centered earbuds popup on your screen.": "Ekranın alt ortasında kulaklık açılır penceresini önizleyin.",
+  "Earbuds": "Kulaklık",
+  "Preview": "Önizle",
+  "Earbuds connection popup": "Kulaklık bağlantı penceresi"
 }
