@@ -880,7 +880,11 @@
   "github.com/wynter-yaxley/atrium-desktop": "github.com/wynter-yaxley/atrium-desktop",
   "{0} test items": {
    "one": "{0} тестовый элемент",
-   "other": "Элементов теста: {0}"
+   "other": "Элементов теста: {0}",
+    "Earbuds": "Наушники",
+    "Earbuds connection popup": "Всплывающее окно наушников",
+    "Preview the bottom-centered earbuds popup on your screen.": "Показать всплывающее окно наушников в нижней части экрана.",
+    "Preview": "Предпросмотр"
   },
   "Safe to remove hardware": "Безопасное извлечение устройства",
   "USB device removed": "USB-устройство извлечено",

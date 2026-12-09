@@ -880,7 +880,11 @@
   "github.com/wynter-yaxley/atrium-desktop": "github.com/wynter-yaxley/atrium-desktop",
   "{0} test items": {
    "one": "{0} 项测试",
-   "other": "{0} 项测试"
+   "other": "{0} 项测试",
+    "Earbuds": "耳机",
+    "Earbuds connection popup": "耳机连接弹窗",
+    "Preview the bottom-centered earbuds popup on your screen.": "在屏幕底部居中预览耳机连接弹窗效果。",
+    "Preview": "预览"
   },
   "Safe to remove hardware": "安全删除硬件",
   "USB device removed": "USB 设备已移除",
