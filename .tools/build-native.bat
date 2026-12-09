@@ -17,8 +17,13 @@ if exist "build\win-x64\CMakeCache.txt" (
     echo CLEANING_OLD_CACHE
     rmdir /s /q "build\win-x64"
 )
-echo === CONFIGURE ===
-"%CMAKE%" --preset win-x64-ninja
+rem Default: release-quality build (ATRIUM_DEVELOPMENT=OFF) so the app registers
+rem itself in Installed apps, creates the Start menu shortcut and syncs startup.
+rem Pass "dev" as the first argument to build a development binary instead.
+set "DEVFLAG=OFF"
+if /i "%~1"=="dev" set "DEVFLAG=ON"
+echo === CONFIGURE (ATRIUM_DEVELOPMENT=%DEVFLAG%) ===
+"%CMAKE%" --preset win-x64-ninja "-DATRIUM_DEVELOPMENT=%DEVFLAG%"
 if errorlevel 1 (
     echo CONFIGURE_FAILED
     exit /b 1
