@@ -16,7 +16,7 @@ namespace atrium {
 namespace {
 
 constexpr float kW = 352, kH = 294, kPad = 16, kRadius = 18;
-constexpr float kMediaTop = 44, kMediaH = 136;
+constexpr float kMediaTop = 38, kMediaH = 148;
 constexpr float kBatTop = 188, kBarH = 5, kBarW = 64;
 constexpr float kPillH = 30;
 
@@ -44,7 +44,7 @@ void DrawCenteredVideoFrame(Canvas& c, ID2D1Bitmap* bmp, D2D1_RECT_F box)
     if (!d2d || !bmp)
         return;
     const D2D1_SIZE_F sz = bmp->GetSize();
-    const D2D1_RECT_F src = D2D1::RectF(sz.width * 0.22f, sz.height * 0.12f, sz.width * 0.78f, sz.height * 0.88f);
+    const D2D1_RECT_F src = D2D1::RectF(sz.width * 0.31f, sz.height * 0.10f, sz.width * 0.69f, sz.height * 0.62f);
     const D2D1_RECT_F dest = FitAspect(box, src.right - src.left, src.bottom - src.top);
     d2d->DrawBitmap(bmp, c.Px(dest), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &src);
 }
