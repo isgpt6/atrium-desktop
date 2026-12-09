@@ -34,5 +34,6 @@ constexpr UINT WM_LISTENER_ACCESS = WM_APP + 27; // wParam 1: NotificationListen
 constexpr UINT WM_GAME_WATCH = WM_APP + 28;      // watched game process exited while paused/suppressed
 constexpr UINT WM_PERIPHERAL_BATTERIES = WM_APP + 29; // shared Bluetooth + 2.4 GHz HID batteries updated
 constexpr UINT WM_EARBUDS = WM_APP + 30;              // the earphones' session has a new reading
+constexpr UINT WM_PREVIEW_EARBUDS = WM_APP + 31;      // debug/preview trigger: show the earbuds card on screen
 
 } // namespace atrium

@@ -635,6 +635,20 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
         if (g_app.earbuds)
             ApplyEarbuds(g_app.earbuds->Snapshot()); // read here, so a queued post never shows an old reading
         return true;
+    case WM_PREVIEW_EARBUDS: {
+        earbuds::View view = g_app.earbuds ? g_app.earbuds->Snapshot() : earbuds::View{};
+        if (!view.connected) {
+            view.connected = true;
+            view.name = L"OPPO Enco Air4 Pro";
+            view.cells.left = earbuds::Cell{100, false, true};
+            view.cells.right = earbuds::Cell{100, false, true};
+            view.cells.box = earbuds::Cell{100, false, true};
+            view.cells.boxReported = true;
+            view.noise = earbuds::NoiseMode::Off;
+        }
+        ShowEarbudsCard(view);
+        return true;
+    }
     default: return false;
     }
 }
