@@ -16,8 +16,8 @@ namespace atrium {
 namespace {
 
 constexpr float kW = 352, kH = 294, kPad = 16, kRadius = 18;
-constexpr float kMediaTop = 34, kMediaH = 154;
-constexpr float kBatTop = 188, kBarH = 5, kBarW = 64;
+constexpr float kMediaTop = 42, kMediaH = 152;
+constexpr float kBatTop = 190, kBarH = 5, kBarW = 64;
 constexpr float kPillH = 30;
 
 D2D1_COLOR_F Alpha(D2D1_COLOR_F c, float a) { return D2D1::ColorF(c.r, c.g, c.b, c.a * a); }
@@ -44,7 +44,7 @@ void DrawCenteredVideoFrame(Canvas& c, ID2D1Bitmap* bmp, D2D1_RECT_F box)
     if (!d2d || !bmp)
         return;
     const D2D1_SIZE_F sz = bmp->GetSize();
-    const D2D1_RECT_F src = D2D1::RectF(sz.width * 0.28f, sz.height * 0.08f, sz.width * 0.72f, sz.height * 0.62f);
+    const D2D1_RECT_F src = D2D1::RectF(sz.width * 0.31f, sz.height * 0.09f, sz.width * 0.69f, sz.height * 0.57f);
     const D2D1_RECT_F dest = FitAspect(box, src.right - src.left, src.bottom - src.top);
     d2d->DrawBitmap(bmp, c.Px(dest), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &src);
 }
