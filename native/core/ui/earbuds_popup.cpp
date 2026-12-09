@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <ranges>
 #include <utility>
 
 namespace atrium {
@@ -164,9 +165,9 @@ std::wstring EarbudsPopup::HitAt(POINT pt) const
         return {};
     const float x = static_cast<float>(pt.x) / s;
     const float y = static_cast<float>(pt.y) / s;
-    for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
-        if (In(it->rect, x, y))
-            return it->id;
+    for (const Hit& hit : std::views::reverse(hits_)) {
+        if (In(hit.rect, x, y))
+            return hit.id;
     }
     return {};
 }

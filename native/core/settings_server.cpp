@@ -328,16 +328,11 @@ std::optional<std::string> SettingsServer::HandlePick(const std::wstring& op, co
     return std::nullopt;
 }
 
-std::string SettingsServer::Handle(const std::string& request)
+// Non-settings UI actions (no txn_: the UI thread may be waiting for it in Modify).
+std::optional<std::string> HandleHostAction(HWND host, const std::wstring& op, const json::JsonObject& o)
 {
-    json::JsonObject o{nullptr};
-    if (!json::JsonObject::TryParse(Widen(request), o) || !o.HasKey(L"op"))
-        return Reply(L"error", L"malformed request");
-    std::wstring op(o.GetNamedString(L"op", L""));
-
     if (op == L"add-widget") {
-        // Not a settings change (no txn_: the UI thread may be waiting for it in Modify).
-        if (!host_)
+        if (!host)
             return Reply(L"error", L"no room for another widget");
         std::wstring kind(o.GetNamedString(L"kind", L"")), size(o.GetNamedString(L"size", L"small"));
         WidgetKind widgetKind;
@@ -345,15 +340,27 @@ std::string SettingsServer::Handle(const std::string& request)
         if (!DesktopWidgets::ParseNames(kind, size, widgetKind, widgetSize))
             return Reply(L"error", L"unknown widget kind");
         DWORD_PTR added = 0;
-        SendMessageTimeoutW(host_, WM_ATRIUM_ADD_WIDGET, WPARAM(widgetKind), LPARAM(widgetSize), SMTO_ABORTIFHUNG, 3000, &added);
+        SendMessageTimeoutW(host, WM_ATRIUM_ADD_WIDGET, WPARAM(widgetKind), LPARAM(widgetSize), SMTO_ABORTIFHUNG, 3000, &added);
         return added ? Reply(L"ok") : Reply(L"error", L"no room for another widget");
     }
     if (op == L"preview-earbuds") {
-        if (!host_)
+        if (!host)
             return Reply(L"error", L"not ready");
-        PostMessageW(host_, WM_PREVIEW_EARBUDS, 0, 0);
+        PostMessageW(host, WM_PREVIEW_EARBUDS, 0, 0);
         return Reply(L"ok");
     }
+    return std::nullopt;
+}
+
+std::string SettingsServer::Handle(const std::string& request)
+{
+    json::JsonObject o{nullptr};
+    if (!json::JsonObject::TryParse(Widen(request), o) || !o.HasKey(L"op"))
+        return Reply(L"error", L"malformed request");
+    std::wstring op(o.GetNamedString(L"op", L""));
+
+    if (std::optional<std::string> reply = HandleHostAction(host_, op, o))
+        return *reply;
     if (std::optional<std::string> reply = HandlePick(op, o))
         return *reply;
 
