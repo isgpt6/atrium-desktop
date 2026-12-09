@@ -87,34 +87,19 @@ bool CopySampleToBgra(IMFSample* sample, int width, int height, std::vector<uint
     const LONG absPitch = pitch < 0 ? -pitch : pitch;
     const bool ok = src && static_cast<uint32_t>(absPitch) >= dstStride && (locked2d || curLen >= static_cast<DWORD>(absPitch) * static_cast<DWORD>(height));
     if (ok) {
-        const int sampleX = std::clamp(width * 30 / 100, 0, width - 1);
-        const int sampleY = std::clamp(height * 25 / 100, 0, height - 1);
+        const int sampleX = std::clamp(width / 16, 0, width - 1);
+        const int sampleY = std::clamp(height / 16, 0, height - 1);
         const int mappedY = pitch < 0 ? (height - 1 - sampleY) : sampleY;
         const BYTE* bg = src + static_cast<size_t>(mappedY) * static_cast<size_t>(absPitch) + static_cast<size_t>(sampleX) * 4;
         const int bgB = bg[0], bgG = bg[1], bgR = bg[2];
-        const float cx = static_cast<float>(width) * 0.50f;
-        const float cy = static_cast<float>(height) * 0.34f;
-        const float rx = static_cast<float>(width) * 0.155f;
-        const float ry = static_cast<float>(height) * 0.215f;
         for (int y = 0; y < height; ++y) {
             const int srcY = pitch < 0 ? (height - 1 - y) : y;
             const BYTE* row = src + static_cast<size_t>(srcY) * static_cast<size_t>(absPitch);
             BYTE* dst = out.data() + static_cast<size_t>(y) * dstStride;
-            const float dy = (static_cast<float>(y) - cy) / ry;
             for (int x = 0; x < width; ++x) {
-                const float dx = (static_cast<float>(x) - cx) / rx;
-                const float dist2 = dx * dx + dy * dy;
-                if (dist2 >= 1.0f) {
-                    dst[x * 4 + 0] = dst[x * 4 + 1] = dst[x * 4 + 2] = dst[x * 4 + 3] = 0;
-                    continue;
-                }
                 const int b = row[x * 4 + 0], g = row[x * 4 + 1], r = row[x * 4 + 2];
                 const int diff = std::max({std::abs(b - bgB), std::abs(g - bgG), std::abs(r - bgR)});
-                int a = diff <= 16 ? 0 : diff >= 34 ? 255 : (diff - 16) * 255 / 18;
-                if (dist2 > 0.64f && a > 0) {
-                    const float edge = (1.0f - dist2) / 0.36f;
-                    a = static_cast<int>(static_cast<float>(a) * edge);
-                }
+                const int a = diff <= 14 ? 0 : diff >= 24 ? 255 : (diff - 14) * 255 / 10;
                 dst[x * 4 + 0] = static_cast<BYTE>(b * a / 255);
                 dst[x * 4 + 1] = static_cast<BYTE>(g * a / 255);
                 dst[x * 4 + 2] = static_cast<BYTE>(r * a / 255);

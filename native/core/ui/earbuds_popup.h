@@ -6,6 +6,7 @@
 #include "icon_image.h"
 #include "motion.h"
 #include "shell/earbuds/earbuds_assets.h"
+#include "shell/earbuds/earbuds_video.h"
 #include "shell/earbuds/earbuds_view.h"
 #include "ui/surface.h"
 
@@ -68,8 +69,9 @@ private:
     ULONGLONG lastHidden_ = 0;
 
     earbuds::EarbudsAssets assets_;
+    earbuds::EarbudsVideo video_;
+    winrt::com_ptr<ID2D1Bitmap> videoBmp_;
     bool assetsLoaded_ = false;
-    double shownAtMs_ = 0;
     IconImage detailImg_, leftImg_, rightImg_, caseImg_;
 
     std::vector<Hit> hits_;
