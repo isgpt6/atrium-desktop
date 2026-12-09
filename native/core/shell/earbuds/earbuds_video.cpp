@@ -99,11 +99,20 @@ bool CopySampleToBgra(IMFSample* sample, int width, int height, std::vector<uint
             for (int x = 0; x < width; ++x) {
                 const int b = row[x * 4 + 0], g = row[x * 4 + 1], r = row[x * 4 + 2];
                 const int diff = std::max({std::abs(b - bgB), std::abs(g - bgG), std::abs(r - bgR)});
-                const int a = diff <= 14 ? 0 : diff >= 24 ? 255 : (diff - 14) * 255 / 10;
-                dst[x * 4 + 0] = static_cast<BYTE>(b * a / 255);
-                dst[x * 4 + 1] = static_cast<BYTE>(g * a / 255);
-                dst[x * 4 + 2] = static_cast<BYTE>(r * a / 255);
-                dst[x * 4 + 3] = static_cast<BYTE>(a);
+                const int a = diff <= 16 ? 0 : diff >= 40 ? 255 : (diff - 16) * 255 / 24;
+                if (a == 0) {
+                    dst[x * 4 + 0] = dst[x * 4 + 1] = dst[x * 4 + 2] = dst[x * 4 + 3] = 0;
+                } else if (a < 255) {
+                    dst[x * 4 + 0] = static_cast<BYTE>(std::min(a, std::max(0, b - bgB) * a / std::max(diff, 1)));
+                    dst[x * 4 + 1] = static_cast<BYTE>(std::min(a, std::max(0, g - bgG) * a / std::max(diff, 1)));
+                    dst[x * 4 + 2] = static_cast<BYTE>(std::min(a, std::max(0, r - bgR) * a / std::max(diff, 1)));
+                    dst[x * 4 + 3] = static_cast<BYTE>(a);
+                } else {
+                    dst[x * 4 + 0] = static_cast<BYTE>(b);
+                    dst[x * 4 + 1] = static_cast<BYTE>(g);
+                    dst[x * 4 + 2] = static_cast<BYTE>(r);
+                    dst[x * 4 + 3] = 255;
+                }
             }
         }
         outStride = dstStride;
