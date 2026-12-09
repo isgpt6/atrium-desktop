@@ -1,10 +1,10 @@
 # 更新日志
 
-本仓库是 Atrium Desktop 的 fork。上游版本号由原项目维护，本 fork 在此之上叠加改动；下面的版本号指本 fork 自己的构建产物。
+本仓库是 Atrium Desktop 的 fork。版本号规则：**前两位（主.次）永远与上游一致，第三位是本 fork 自己加功能的序号**——上游停在 `3.2.x`，本 fork 就是 `3.2.1`、`3.2.2`……；上游发布 `3.3.0` 之后，本 fork 才跟着变成 `3.3.1`。不自行升次版本号。详见 [AI_COLLABORATION.md](AI_COLLABORATION.md) 的 2.5 节。
 
-尚未发布独立安装包：3.4.0 目前只存在于 `feat/earbuds` 分支和 CI 的构建产物里，没有对应的 GitHub Release，也没有 tag。
+尚未发布独立安装包：3.2.1 目前只存在于 `feat/earbuds` 分支和 CI 的构建产物里，没有对应的 GitHub Release，也没有 tag。
 
-## 3.4.0 — 未发布
+## 3.2.1 — 未发布
 
 基于上游 3.3.2。主要变化是蓝牙耳机，其次是构建与 CI。
 
@@ -49,4 +49,4 @@
 
 ### 版本号
 
-- `native/CMakeLists.txt`：3.3.2 → 3.4.0。
+- 3.4.0 → **3.2.1**。上游官方最新仍是 `v3.2.0`，因此本 fork 回到 `3.2.x` 线，耳机是本 fork 在 3.2 线上的第一个功能增量。此前把自己升到 3.4.0 不符合「次版本号跟上游」的规则，见 [AI_COLLABORATION.md](AI_COLLABORATION.md) 2.5 节。
