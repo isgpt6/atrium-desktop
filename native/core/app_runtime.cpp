@@ -460,16 +460,14 @@ void ToggleEarbudsPanel(RECT anchor)
 // The card the earphones get when their link comes up: the bar's, at the entry that just appeared.
 // Not over a full-screen app or a game — Atrium says nothing there — not while the bar is away, and
 // not over another popup: the control centre already shows the same reading.
-void ShowEarbudsCard(const earbuds::View& view, bool budsShowcase)
+void ShowEarbudsCard(const earbuds::View& view)
 {
-    if (g_app.gamePause.paused || !g_app.bar || !g_app.earbudsPopup)
+    if (!g_app.bar || !g_app.earbudsPopup)
         return;
     Bar& bar = ActiveBar();
-    if (!bar.ShownOnScreen() || BarPopupOpen())
+    if (BarPopupOpen())
         return;
-    if (FullScreenInFront(bar.Monitor()))
-        return;
-    g_app.earbudsPopup->Show(view, bar.BarRect(), budsShowcase);
+    g_app.earbudsPopup->Show(view, bar.BarRect());
 }
 
 void ApplyEarbuds(const earbuds::View& view)
@@ -495,7 +493,7 @@ void ApplyEarbuds(const earbuds::View& view)
     if (g_app.earbudsPopup->Visible())
         g_app.earbudsPopup->Update(view);
     else if (appeared || reopened || putInEar)
-        ShowEarbudsCard(view, putInEar && !appeared && !reopened);
+        ShowEarbudsCard(view);
 }
 
 // A press on the card the earphones rose from opens their own panel, above the entry it came from

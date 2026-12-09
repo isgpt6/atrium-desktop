@@ -10,18 +10,20 @@
 | `3.3.0` | **作废**（预发布） | 外设电量顶栏与桌面小组件；次版本号是本 fork 自行升的，不符合规则 |
 | `3.3.2` | **作废**（预发布） | DDC/CI 外接显示器亮度、CI 改造；同上 |
 | `3.2.2` | 已发布（2026-12-09） | 外设电量、DDC 亮度、蓝牙耳机三批功能一并落地 |
-| `3.2.3` | 即将发布 | 底部居中 EncoDeck 风格旋转耳机弹窗（复用本地缓存动画 + 直接降噪切换） |
+| `3.2.3` | 已发布（2026-12-09） | 底部居中 EncoDeck 风格旋转耳机弹窗（3D 动画 + 入耳触发 + 设置页预览） |
 
 `3.3.0` 与 `3.3.2` 的代码没有丢，已随 `3.2.2` 一起发布；两个 tag 与 Release 保留作为历史记录，但标记为预发布，不再作为版本依据，也不再是内置更新检查指向的「最新版」。
 
-## 3.2.3 — 待发布
+## 3.2.3（2026-12-09 已发布）
 
 ### 新增
 
 - **EncoDeck 风格底部居中旋转耳机弹窗**：
-  - `EarbudsPopup` 改为屏幕底部工作区水平居中（悬浮在任务栏 Dock 上方），卡片尺寸升级为 `352×294` DIP 液态玻璃卡片。
-  - 新增本地资源发现与 Media Foundation 循环播放（`earbuds_assets.{h,cpp}` / `earbuds_video.{h,cpp}`），自动读取 `%LOCALAPPDATA%\Atrium\earbuds\` 或 `%LOCALAPPDATA%\EncoDeck\Resources\downloads\` 缓存中的 `boot.mp4`（随深浅色主题切换 `video` / `video-night`）及 `img_left/right/box.png` 分体图，弹窗关闭即释放内存与解码器，无缓存时回退内置矢量动效。
-  - 弹窗底部直接内置「降噪 / 通透 / 关闭」三档切换按钮（悬停保持不关闭，离开 5 秒自动淡出），并支持开盖恢复上报冷却重弹。
+  - `EarbudsPopup` 改为屏幕底部工作区水平居中（悬浮在任务栏 Dock 上方），卡片尺寸为 `360×336` DIP 液态玻璃卡片。
+  - 新增本地资源发现与 Media Foundation 循环播放（`earbuds_assets.{h,cpp}` / `earbuds_video.{h,cpp}`），自动读取 `%LOCALAPPDATA%\Atrium\earbuds\` 或 `%LOCALAPPDATA%\EncoDeck\Resources\downloads\` 缓存中的 `video-night/boot.mp4`（含前景色去黑边解混与宽裁剪避免开盖裁切）及 `img_left/right/box.png` 分体图，弹窗关闭即释放内存与解码器，无缓存时回退内置矢量动效。
+  - 弹窗底部直接内置「降噪 / 通透 / 关闭」三档切换按钮（悬停保持不关闭，离开 5 秒自动淡出）。
+  - 支持蓝牙 `WM_DEVICECHANGE` 即时唤醒、开盖恢复冷却重弹，以及 `kEvent 0x02` 佩戴事件触发的**入耳检测弹窗**（戴上耳机后再次弹出 3D 旋转卡片）。
+  - 在设置应用「系统」页新增 **耳机连接弹窗 · 预览** 按钮（`op: "preview-earbuds"` / `WM_PREVIEW_EARBUDS`），可随时预览弹窗效果。
 
 ## 3.2.2（2026-12-09 已发布）
 

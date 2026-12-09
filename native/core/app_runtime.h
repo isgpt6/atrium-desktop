@@ -194,7 +194,7 @@ void ToggleStart(RECT);
 // One reading of the earphones, from the layer that owns their session (shell/earbuds): the bar's
 // entry comes and goes with `view.connected`, the control centre's card shows it, and the card rises
 // by itself when a pair connects — quiet in a game or when another popup is already open.
-void ShowEarbudsCard(const earbuds::View& view, bool budsShowcase = false);
+void ShowEarbudsCard(const earbuds::View& view);
 void ApplyEarbuds(const earbuds::View& view);
 
 void SetBarModule(bool on);

@@ -351,8 +351,7 @@ std::string SettingsServer::Handle(const std::string& request)
     if (op == L"preview-earbuds") {
         if (!host_)
             return Reply(L"error", L"not ready");
-        const WPARAM showcase = o.GetNamedBoolean(L"showcase", false) ? 1 : 0;
-        PostMessageW(host_, WM_PREVIEW_EARBUDS, showcase, 0);
+        PostMessageW(host_, WM_PREVIEW_EARBUDS, 0, 0);
         return Reply(L"ok");
     }
     if (std::optional<std::string> reply = HandlePick(op, o))
