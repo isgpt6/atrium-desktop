@@ -19,6 +19,9 @@ public partial class App : Application
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, UIntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint attach, uint to, bool on);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int MessageBox(IntPtr hwnd, string text, string title, uint type);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint message, uint action, ref ChangeFilterStruct changeFilterStruct);
@@ -95,8 +98,7 @@ public partial class App : Application
                     Exit();
                     return;
                 }
-                ShowWindow(other, 9 /* SW_RESTORE */);
-                SetForegroundWindow(other);
+                RaiseWindow(other);
                 if (PageFromArgs(Environment.GetCommandLineArgs()) is int page)
                     PostMessage(other, OpenPageMessage, (UIntPtr)page, IntPtr.Zero);
             }
@@ -113,6 +115,29 @@ public partial class App : Application
         {
             LogCrash(e);
             throw;
+        }
+    }
+
+    // Windows only lets the foreground process raise a window, and this second instance runs
+    // in the background: a plain SetForegroundWindow is refused without an error, so the
+    // restored window stays behind everything and the click looks like it did nothing.
+    // Sharing the input state with the foreground thread for the length of the call is the
+    // documented way around that; the detach in finally keeps the queues separate afterwards.
+    private static void RaiseWindow(IntPtr hwnd)
+    {
+        IntPtr foreground = GetForegroundWindow();
+        uint foregroundThread = foreground == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foreground, out _);
+        uint thread = GetCurrentThreadId();
+        bool attached = foregroundThread != 0 && foregroundThread != thread && AttachThreadInput(thread, foregroundThread, true);
+        try
+        {
+            ShowWindow(hwnd, 9 /* SW_RESTORE */);
+            SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached)
+                AttachThreadInput(thread, foregroundThread, false);
         }
     }
 
