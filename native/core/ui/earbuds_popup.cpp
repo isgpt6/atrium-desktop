@@ -15,9 +15,9 @@ namespace atrium {
 
 namespace {
 
-constexpr float kW = 352, kH = 304, kPad = 16, kRadius = 18;
-constexpr float kMediaTop = 36, kMediaH = 182;
-constexpr float kBatTop = 200, kBarH = 5, kBarW = 64;
+constexpr float kW = 352, kH = 324, kPad = 16, kRadius = 18;
+constexpr float kMediaTop = 30, kMediaH = 212;
+constexpr float kBatTop = 220, kBarH = 5, kBarW = 64;
 constexpr float kPillH = 30;
 
 D2D1_COLOR_F Alpha(D2D1_COLOR_F c, float a) { return D2D1::ColorF(c.r, c.g, c.b, c.a * a); }
