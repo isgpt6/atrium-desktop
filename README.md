@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>下载</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#功能"><b>功能</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#开始使用"><b>开始使用</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README_EN.md"><b>English</b></a>
+  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>下载</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#功能"><b>功能</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#开始使用"><b>开始使用</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="CHANGELOG.md"><b>更新日志</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README_EN.md"><b>English</b></a>
 </p>
 
 <p align="center">
@@ -145,6 +145,14 @@ Windows 的桌面是几代设计叠起来的：任务栏、托盘、开始菜单
 
 设置中心的“通知 → 通知位置”可选择“跟随任务栏”（默认）或主屏四角（左上、右上、左下、右下）。屏幕角落模式下，新通知从屏幕边缘滑入，已有通知平滑让位；通知较多时可滚动查看，点击铃铛打开的通知中心也会在该角落展开。
 
+### 蓝牙耳机
+
+配对好的耳机连上时，栏的右侧会多出一只耳机图标，跟着升起一张小卡片：型号、左右耳和盒子的电量、现在是降噪还是通透。四秒后收起，指针停在上面就留住它；点图标打开耳机自己的面板，降噪、通透、关闭三档可以切换。
+
+切换不是发号施令。按下之后面板先变半透明，等耳机回了话才真的换过来；耳机没应声，就退回原来的样子，不会显示一个它其实不在的模式。盒子合上以后不再报电量，那一格会变灰并标出上次读数的时间，不假装它和左右耳一样新鲜。
+
+目前适配 OPPO Enco Air4 Pro 一款，协议是按 EncoDeck 的协议文档重新实现的，没有用它的一行代码。耳机在盒子里或关着机时，图标不出现、面板也打不开——Atrium 不扫描无线电，找不到就是找不到。想适配别的型号，路径见 [docs/EARBUDS.md](docs/EARBUDS.md)。
+
 ### 桌面小组件
 
 <p align="center">
@@ -215,7 +223,7 @@ Atrium 的发布包没有代码签名，每个新版本的文件在 Windows 那�
 ## 当前状态
 
 - **可以日常使用**：任务栏、菜单栏、开始菜单、启动台、文件堆栈、正在播放、控制中心、日历、托盘、通知、桌面小组件、台前调度、设置中心。
-- **实验功能**：把 Windows 通知显示为 Atrium 卡片；微信和飞书消息；读取微信 4.x 本地数据库。
+- **实验功能**：把 Windows 通知显示为 Atrium 卡片；微信和飞书消息；读取微信 4.x 本地数据库；蓝牙耳机（目前只适配 OPPO Enco Air4 Pro，睡眠唤醒、多设备抢占、佩戴识别尚未验证）。
 - **还没有验证**：多显示器、HDR、高刷新率、睡眠唤醒、稳定版 Windows 11。
 - **已知限制**：使用 DXGI 桌面复制的录屏和远程控制软件（UU 远程、ToDesk、向日葵等）默认看不到 Atrium，可在“系统”里打开“远程控制兼容”（玻璃改为映出壁纸）；双显卡笔记本第一次运行后需要重启一次 Atrium。
 

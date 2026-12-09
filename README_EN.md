@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>Download</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#features"><b>Features</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#getting-started"><b>Getting started</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README.md"><b>简体中文</b></a>
+  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>Download</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#features"><b>Features</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#getting-started"><b>Getting started</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="CHANGELOG.md"><b>Changelog</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README.md"><b>简体中文</b></a>
 </p>
 
 <p align="center">
@@ -145,6 +145,14 @@ Click the bell for notifications: new ones stack up, and a click lays the stack 
 
 Under Notifications → Notification position in Settings, choose Follow taskbar (default) or any of the primary screen's four corners (top left, top right, bottom left, bottom right); in corner mode, new notifications slide in from the screen edge, existing ones shift smoothly to make room, long lists scroll, and the notification centre opens in that corner.
 
+### Bluetooth earphones
+
+When a paired pair of earphones connects, an earphone icon appears on the right of the bar and a small card rises with it: the model, the two buds' and the case's batteries, and whether it is cancelling noise or letting it through. The card folds away after four seconds and stays put if the pointer rests on it; click the icon for the earphones' own panel, where Noise cancelling, Transparency and Off can be switched between.
+
+The switch asks rather than orders. Press it and the panel fades to half first; the mode changes only once the earphones have answered, and falls back to what it was if they do not — it never shows a mode the pair is not actually in. The case stops reporting once it closes, so that cell turns grey and says when it last spoke instead of pretending to be as fresh as the buds.
+
+Only the OPPO Enco Air4 Pro is adapted so far; the protocol was reimplemented from EncoDeck's protocol notes, not a line of its code. With the pair in its case or switched off there is no icon and no panel — Atrium does not scan the radio, so what it cannot find it does not show. For another model, see [docs/EARBUDS.md](docs/EARBUDS.md).
+
 ### Desktop widgets
 
 <p align="center">
@@ -215,7 +223,7 @@ Atrium's releases are not code-signed, so each new version's files have no reput
 ## Status
 
 - **Ready for daily use**: taskbar, menu bar, start menu, Launchpad, File Stacks, Now playing, control centre, calendar, tray, notifications, desktop widgets, Stage Manager, settings.
-- **Experimental**: Windows notifications shown as Atrium cards; WeChat and Feishu messages; reading WeChat 4.x's local database.
+- **Experimental**: Windows notifications shown as Atrium cards; WeChat and Feishu messages; reading WeChat 4.x's local database; Bluetooth earphones (only the OPPO Enco Air4 Pro so far, with sleep and wake, a second device taking over, and wear detection still unverified).
 - **Not yet verified**: multiple displays, HDR, high refresh rates, sleep and wake, stable releases of Windows 11.
 - **Known limits**: recorders and remote-control apps that use DXGI desktop duplication (UU Remote, ToDesk, Sunlogin) do not see Atrium unless Remote control compatibility is on under System (the glass then shows the wallpaper); on laptops with two GPUs, Atrium needs one restart after its first run.
 
