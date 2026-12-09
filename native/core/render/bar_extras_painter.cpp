@@ -50,6 +50,8 @@ bool BarExtrasPainter::Draw(const std::wstring& key, ID2D1DeviceContext2* d2d, D
         DrawMusic(d2d, r, bars, brush, faded);
     else if (key == L"#stacks")
         DrawStacks(d2d, r, brush, faded);
+    else if (key == L"#earbuds")
+        DrawEarbuds(d2d, r, brush, faded);
     else
         return false;
     return true;
@@ -175,6 +177,20 @@ void BarExtrasPainter::DrawStacks(ID2D1DeviceContext2* d2d, D2D1_RECT_F r, ID2D1
     back.a *= 0.55f;
     brush->SetColor(back);
     d2d->DrawGeometry(behind.get(), brush, stroke, round.get());
+}
+
+void BarExtrasPainter::DrawEarbuds(ID2D1DeviceContext2* d2d, D2D1_RECT_F r, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink)
+{
+    // A pair, mirrored about the middle: a round body with a stem under it, as buds sit in an ear.
+    const D2D1_RECT_F box = Square(r, 0.78f);
+    const float s = box.right - box.left, cx = (box.left + box.right) / 2;
+    const float bodyR = s * 0.155f, stemW = s * 0.105f, stemTop = box.top + s * 0.38f, stemBottom = box.top + s * 0.82f;
+    brush->SetColor(ink);
+    for (int side = -1; side <= 1; side += 2) {
+        const float bx = cx + float(side) * s * 0.215f;
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, box.top + s * 0.31f), bodyR, bodyR), brush);
+        d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx - stemW / 2, stemTop, bx + stemW / 2, stemBottom), stemW / 2, stemW / 2), brush);
+    }
 }
 
 } // namespace atrium

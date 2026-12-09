@@ -795,6 +795,19 @@ void Bar::SetStatus(const SystemStatus& status)
     UpdateTooltips();
 }
 
+void Bar::SetEarbuds(const earbuds::View& view)
+{
+    const bool appeared = view.connected != earbuds_.connected;
+    if (!appeared && earbuds::SameView(view, earbuds_))
+        return;
+    earbuds_ = view;
+    // The entry takes a slot only while they are connected: the apps move over when it comes or goes.
+    if (appeared)
+        Relayout();
+    Publish();
+    UpdateTooltips();
+}
+
 void Bar::SetIme(const std::wstring& glyph)
 {
     if (glyph == scene_.imeGlyph)

@@ -32,6 +32,8 @@
 #include "ui/calendar_panel.h"
 #include "ui/control_center.h"
 #include "ui/desktop_widgets.h"
+#include "ui/earbuds_panel.h"
+#include "ui/earbuds_popup.h"
 #include "ui/genie_minimize.h"
 #include "ui/glass_menu.h"
 #include "ui/menu_bar.h"
@@ -527,7 +529,8 @@ void ApplySettings(const Settings& s)
 // A popup of the bar's is open: the notification cards keep clear of it.
 bool BarPopupOpen()
 {
-    return g_app.start->Visible() || g_app.trayPanel->Visible() || g_app.control->Visible() || g_app.calendar->Visible() || g_app.extras->AnyPopupVisible();
+    return g_app.start->Visible() || g_app.trayPanel->Visible() || g_app.control->Visible() || g_app.calendar->Visible() || g_app.extras->AnyPopupVisible() ||
+           (g_app.earbudsPanel && g_app.earbudsPanel->Visible());
 }
 
 void CloseBarPopups()
@@ -539,6 +542,10 @@ void CloseBarPopups()
     g_app.calendar->Close();
     g_app.menu->Close();
     g_app.preview->Close();
+    if (g_app.earbudsPopup)
+        g_app.earbudsPopup->Hide(); // a reading, not a panel: it goes with the others
+    if (g_app.earbudsPanel)
+        g_app.earbudsPanel->Close();
     if (g_app.notes->CenterVisible())
         g_app.notes->ToggleCenter();
 }
@@ -571,6 +578,7 @@ void ConfigureBar(Bar& bar)
     bar.onTrayClick = ToggleTray;
     bar.onDesktopClick = [] { SendWinShortcut('D'); }; // the system's Show Desktop: a second click brings the windows back
     bar.onStatusClick = ToggleControl;
+    bar.onEarbudsClick = ToggleEarbudsPanel; // the earphones' entry: their own panel, above it
     g_app.extras->ConfigureBar(bar);
     bar.onImeClick = ToggleIme;
     if (!g_app.imeWatch.State().Empty())

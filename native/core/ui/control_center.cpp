@@ -142,8 +142,8 @@ float ControlCenter::PageHeight(Page page) const
 
 float ControlCenter::MaxHeight() const
 {
-    const float mainWithPeripherals = kPeriphH + kGap + kTopH + kGap + ModulesHeight() + kSliderH + kGap + DdcHeight() + kSliderH;
-    return std::max({mainWithPeripherals, kHeader + float(kListRows + 2) * kRowH + kFooter + 6,
+    const float mainFull = kPeriphH + kGap + kTopH + kGap + ModulesHeight() + kSliderH + kGap + DdcHeight() + kSliderH;
+    return std::max({mainFull, kHeader + float(kListRows + 2) * kRowH + kFooter + 6,
                      kHeader + float(kListRows) * kRowH + kSection + float(kListRows) * kAppRowH + kFooter + 6,
                      kHeader + float(kListRows) * kRowH + kSection + kModeH + kFooter + 6});
 }
@@ -513,15 +513,11 @@ void ControlCenter::OnDdcResult()
     if (!surface_.Visible())
         return;
     if (countChanged) {
-        Place(); // the window is only as tall as its tallest page
-        if (page_ == Page::Main) {
-            const float target = MainHeight();
-            if (std::abs(target - toH_) > 0.5f) {
-                fromH_ = shownH_;
-                toH_ = target;
-                heightMs_ = ClockMs();
-            }
+        if (!alone_ && page_ == Page::Main) {
+            shownH_ = fromH_ = toH_ = MainHeight();
+            heightMs_ = 0;
         }
+        Place(); // the window is only as tall as its tallest page
     }
     surface_.Invalidate();
 }
@@ -638,13 +634,10 @@ void ControlCenter::SetPeripherals(std::vector<BluetoothBattery> devices)
     peripherals_ = std::move(devices);
     if (!surface_.Visible())
         return;
-    if (countChanged && page_ == Page::Main) {
-        const float target = MainHeight();
-        if (std::abs(target - toH_) > 0.5f) {
-            fromH_ = shownH_;
-            toH_ = target;
-            heightMs_ = ClockMs();
-        }
+    if (countChanged && !alone_ && page_ == Page::Main) {
+        shownH_ = fromH_ = toH_ = MainHeight();
+        heightMs_ = 0;
+        Place();
     }
     surface_.Invalidate();
 }

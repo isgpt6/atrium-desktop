@@ -6,7 +6,16 @@ on:
   pull_request:
   schedule:
     - cron: '0 3 * * 1' # the whole tree, every unit, once a week
+  # The same two switches by hand and by release, so a branch can be packed the way a tag is.
   workflow_dispatch:
+    inputs:
+      force_full:
+        type: boolean
+        default: false
+      # Only build, test and pack: the shortest path to a zip from a branch.
+      package_only:
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       force_full:

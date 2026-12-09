@@ -84,6 +84,46 @@
   - **EDID 只能用设备接口名定位**：`EnumDisplayDevicesW` 不加 `EDD_GET_DEVICE_INTERFACE_NAME` 时给出的 `DeviceID` 是兼容 ID 形式（`MONITOR\AOC2415\{class guid}\0001`），拼出的注册表路径 `HKLM\SYSTEM\...\Enum\MONITOR\...` 在本机根本不存在（实际的键在 `Enum\DISPLAY\<硬件ID>\<实例ID>`），于是 EDID 读空、标题永远退化成兜底文案。加该标志后 `DeviceID` 变成 `\\?\DISPLAY#AOC2415#5&37cb5b9b&0&UID4354#{guid}`，由 `MonitorInstancePath()` 拆成 `DISPLAY\AOC2415\5&37cb5b9b&0&UID4354` 才能读到 `Device Parameters\EDID`。该函数有独立单测，不要退回旧写法。
   - **`MainHeight`、`MaxHeight`、`MainShapes`、`PaintMain` 四处必须同步按 `ddc_.size()` 计算**；漏掉 `MaxHeight` 会把玻璃底边裁掉，漏掉 `MainShapes` 会出现没有玻璃的悬空滑条。
 
+### 2.4 OPPO 耳机（Enco Air4 Pro）
+
+控制中心与 Dock 上多了一对耳机：连上才出现，点图标开面板，链路建立时从状态栏右端升起一张 284×184 的卡片。协议移植自 EncoDeck（GPL-3.0）的**协议文档**，用 C++ 重写，不复制其 `.cs`、不引其二进制或图片素材（否则污染 MIT 仓库）。
+
+- **改动文件**：`native/core/shell/earbuds/` 下 `earbuds_frame`、`earbuds_config`、`earbuds_messages`、`earbuds_channel`、`earbuds_fake`、`earbuds_session`、`earbuds_view`、`earbuds_link`、`earbuds_host`；`native/core/ui/earbuds_panel.{h,cpp}`、`earbuds_popup.{h,cpp}`、`control_center*`、`control_layout.h`、`bar*`、`render/bar_extras_painter.*`、`app_runtime.*`、`app_handlers.cpp`、`host_messages.h`、`native/tests/earbuds_protocol.cpp`
+- **分层与可测性**（改任何一层前先看清边界）：
+  - `earbuds_frame` / `earbuds_messages` / `earbuds_session` 是**纯逻辑**：无 socket、无线程、无时钟。`Session` 只接收「字节 + 现在几点」，吐出「想写什么」。因此整条流程能在单测里跑完。
+  - `IByteChannel` 是**拉取式**接口（`Read(buffer, capacity, wait)` 返回 `optional<size_t>`：`nullopt` 表示链路已断、`0` 表示暂无数据）。早期写成推送式回调，会让会话被两个线程同时碰；改成拉取后单线程完成读、写、Tick、发布，会话不需要锁。
+  - `earbuds_link` 是唯一碰设备的一层：枚举已配对设备（`GetDeviceSelectorFromPairingState(true)`）→ `GetRfcommServicesForIdAsync` 确认服务 → 从 SDP `0x0004` 解析通道号 → 用 **Winsock `AF_BTH` 原始套接字**（`BTHPROTO_RFCOMM`，地址 = 蓝牙地址 + 通道）连接，收发走 `send` / `recv`。**不要改回 WinRT `StreamSocket`**：它在 RFCOMM 上会报告连接成功，随后约半秒被蓝牙栈关掉（`RPC_E_SERVER_UNAVAILABLE`），表现就是耳机图标反复闪烁；原始套接字能长连接（实测 142 秒零断连）。`ConnectionServiceName()` 返回的是无效的 `RFCOMM:000000`，通道号只能从 SDP 读，Air4 Pro 为 `12`。**不扫描无线电**，没开的耳机就是不在列表里。
+  - `earbuds_host` 是线程 + 重试策略：连上 → 握手 → 30 秒轮询 → 掉线后按 `RetryDelay` 退避（2s 起、翻倍、封顶 30s）重连。它把读数通过 `PostMessage(WM_EARBUDS)` 交给 UI 线程，绝不从工作线程碰窗口。
+- **设计要点**：
+  - 链路帧 `AA` + base-128 varint 长度 + CTRL + 保留 0 + 分片号；应用包 5 字节头（cmd 2 + seq 1 + payload 长度 2）；响应 = 请求 CMD | `0x8000`；服务 UUID `0000079A-D102-11E1-9B23-00025B00A5A5`。
+  - **降噪按钮只是「请求」**：写成功不算数，设备回了对应模式才改 `View`；未回期间 `busy` 为真、药丸半透明。写失败要回滚，绝不能显示耳机实际不在的模式。
+  - **盒子一旦取出就停止上报**，所以盒电量用 `boxAge` 判新旧：过期画灰 + 时钟标记，不假装和左右耳一样新鲜。`SameView` 按**整分钟**比较 `boxAge`，否则每秒都判定「变了」。
+  - `MainHeight`、`MaxHeight`、`MainShapes`、`PaintMain` 四处同样要按 `EarbudsOffset()` 同步；耳机卡片只在自己 `connected` 时占位，Dock 图标同理（`kEarbudsKey` 只在连接时进 `extras`）。
+  - 弹窗是**纯矢量绘制**，不解码任何图片，因此没有「用到才解码、关闭即释放」的生命周期问题；全屏应用在前、游戏暂停、Dock 不在屏上、已有其它弹窗时都不弹。
+  - **机型常量已实测填回**：`earbuds_config.h` 里 Air4 Pro 的降噪索引（`0` 关 / `5` 降噪 / `2` 通透）与电量 3 段均已从真机抓包确认，不是占位值。仅剩 `ParseWear` 一处 `stage0-air4pro:` 标记——佩戴上报报文尚未抓全，按单分量兜底，且佩戴状态目前不上界面。用 `grep -rn "stage0-air4pro" native/` 可列全。换机型时按 `docs/EARBUDS.md` 的步骤重新抓取并填表。
+  - lint 禁止 `TODO`/`FIXME`/`XXX`/`HACK`，占位标记只能写成 `stage0-air4pro:` 这种纯注释形式。
+
+### 2.5 版本号规则
+
+**前两位跟上游，第三位记自己的功能。** 不要自行升次版本号——这是本 fork 之前犯过的错。
+
+| 位 | 取什么 | 例 |
+| --- | --- | --- |
+| 主.次 `X.Y` | 上游 `wynter-yaxley/atrium-desktop` **最新 release** 的 `X.Y` | 上游 `v3.2.0` → 本 fork 一律 `3.2.x` |
+| 修订 `Z` | 本 fork 每加一个功能 +1，从 1 起 | `3.2.1`、`3.2.2`、`3.2.3`…… |
+
+- 上游发 `v3.3.0` 之后，本 fork 的下一个版本才是 `3.3.1`；不是 `3.3.0`，更不是 `3.4.0`。上游不动，前两位就不动。
+- 若本 fork 已因历史原因发出过更高的次版本（见下），则在该次版本上继续加第三位，不回退；等上游发到同一次版本或更高时再对齐。
+- 纯修复、文档、CI 改动不单独占一个号，并进下一个功能版本一起发。
+- 改号时 **5 个文件 / 8 处必须同步**（清单见 2.2）；`release.yml` 会把它们和 tag `vX.Y.Z` 强制比对，漏一处发不出去。
+
+**历史遗留与处置**：本 fork 在 2026-12-07 / 12-08 自行发出 `v3.2.1`、`v3.3.0`、`v3.3.2` 三个 tag，且三者的 Release 均已发布。
+
+- `v3.2.1`（性能优化）符合本规则，保留为正式历史，不重打、不覆盖。
+- `v3.3.0`、`v3.3.2` 的次版本号是自己升的，代码已随 `3.2.2` 一并发布；两个 tag 保留不改（不重写历史），Release 标记为 **pre-release**，不再作为版本依据，也不再是内置更新检查指向的「最新版」。
+- 当前发布线为 `3.2.2`，随蓝牙耳机合并进 `main` 后发出；`feat/earbuds` 合并完成即删除。
+- **发布过的号只增不减**：内置更新检查读 `releases/latest`（发布时间最新的非 pre-release），回退版本号只会把用户引向旧包，所以已发布的号一律不回收、不复用，只能往后加第三位。
+
 ---
 
 ## 3. Fork 专属 CI/CD 规则与 Lint 规范（修改代码前必读）

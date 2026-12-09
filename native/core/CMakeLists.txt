@@ -124,6 +124,8 @@ add_library(atrium_core_lib STATIC
     ui/control_center.cpp
     ui/control_center_paint.cpp
     ui/control_modules.cpp
+    ui/earbuds_popup.cpp
+    ui/earbuds_panel.cpp
     ui/desktop_widgets.cpp
     ui/widget_input.cpp
     ui/widget_storage.cpp
@@ -150,6 +152,14 @@ add_library(atrium_core_lib STATIC
     shell/bluetooth_batteries.cpp
     shell/hid_batteries.cpp
     shell/ddc_brightness.cpp
+    shell/earbuds/earbuds_config.cpp
+    shell/earbuds/earbuds_demo.cpp
+    shell/earbuds/earbuds_fake.cpp
+    shell/earbuds/earbuds_frame.cpp
+    shell/earbuds/earbuds_host.cpp
+    shell/earbuds/earbuds_link.cpp
+    shell/earbuds/earbuds_messages.cpp
+    shell/earbuds/earbuds_session.cpp
     shell/network_monitor.cpp
     shell/logon_task.cpp
     ui/window_peek.cpp
@@ -184,7 +194,7 @@ endif()
 target_link_libraries(atrium_core_lib PUBLIC
     windowsapp d3d11 dxgi dxguid dcomp d2d1 dwrite shcore user32 gdi32 shell32 ole32
     dwmapi version propsys shlwapi xmllite oleaut32 uuid imm32 powrprof wlanapi windowscodecs winhttp setupapi taskschd
-    iphlpapi advapi32 comctl32 icu wbemuuid secur32 winsqlite3 bcrypt)
+    iphlpapi advapi32 comctl32 icu wbemuuid secur32 winsqlite3 bcrypt ws2_32)
 
 add_executable(atrium_core WIN32 main.cpp app_launch.cpp app_runtime.cpp app_bars.cpp app_handlers.cpp core.rc core.manifest)
 # build/win-x64/<Config>/Atrium.exe

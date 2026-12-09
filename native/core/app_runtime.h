@@ -5,6 +5,8 @@
 #include "host_messages.h"
 #include "notice_actions.h"
 #include "settings.h"
+#include "shell/earbuds/earbuds_host.h"
+#include "shell/earbuds/earbuds_view.h"
 #include "shell/game_pause.h"
 #include "shell/ime_status.h"
 #include "shell/messengers.h"
@@ -31,6 +33,8 @@ class CalendarPanel;
 class ControlCenter;
 class DesktopAgentClient;
 class DesktopWidgets;
+class EarbudsPanel;
+class EarbudsPopup;
 class ExtrasHost;
 class FeishuSource;
 class GenieMinimize;
@@ -122,6 +126,9 @@ struct AppState {
     std::unique_ptr<ExtrasHost> extras; // Launchpad, the now-playing entry, the folder stack
     std::unique_ptr<ControlCenter> control;
     std::unique_ptr<CalendarPanel> calendar;
+    std::unique_ptr<EarbudsPanel> earbudsPanel; // the earphones' own panel, opened from their entry
+    std::unique_ptr<EarbudsPopup> earbudsPopup; // the card that rises when the earphones' link comes up
+    std::unique_ptr<earbuds::Host> earbuds;     // the session with the earphones, on a thread of its own
     std::unique_ptr<DesktopWidgets> widgets;
     std::unique_ptr<SystemChrome> chrome;
     std::unique_ptr<GlassMenu> menu;
@@ -150,6 +157,7 @@ struct AppState {
     HANDLE gameProcess = nullptr;
     HANDLE gameWait = nullptr;
     std::optional<bool> barOn; // the bar module, as last applied
+    bool earbudsShown = false; // the earphones were connected as of the last reading (their card's cue)
     int brightness = -1;       // the built-in screen's, from GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS
     HPOWERNOTIFY brightnessNotify = nullptr;
     HDEVNOTIFY usbNotify = nullptr; // volume interface events, for the USB card
@@ -176,8 +184,15 @@ void UpdateStatus();
 
 void ToggleTray(RECT);
 void ToggleControl(RECT);
+// The earphones' own panel, opened above `anchor` (their entry on the bar).
+void ToggleEarbudsPanel(RECT anchor);
 void ToggleCalendar();
 void ToggleStart(RECT);
+
+// One reading of the earphones, from the layer that owns their session (shell/earbuds): the bar's
+// entry comes and goes with `view.connected`, the control centre's card shows it, and the card rises
+// by itself when a pair connects — quiet in a game or when another popup is already open.
+void ApplyEarbuds(const earbuds::View& view);
 
 void SetBarModule(bool on);
 void SetWidgetsModule(bool on);

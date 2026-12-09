@@ -88,6 +88,7 @@ struct Bar::LayoutMetrics {
     bool showDesktop = false;
     bool showMusic = false;
     bool showStacks = false;
+    bool showEarbuds = false;
     int rightCount = 0;
     int groupGap = 0;
     int sepGap = 0;
@@ -231,6 +232,9 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     m.showDesktop = showRight && st.showDesktop;
     m.showMusic = showRight && st.showNowPlaying && musicShown_;
     m.showStacks = showRight && st.showFolderStacks;
+    // The earphones ride in the status group, between the input method and the status icons, while a
+    // pair is connected. It is not the user's to switch off — it comes and goes with the link.
+    m.showEarbuds = earbuds_.connected;
 
     // Metrics (px). Every icon sits centred on a square plate (press and drag
     // feedback); the plate has the same gap `v` to the top and bottom edge,
@@ -258,7 +262,8 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     const int statusSlots = st.statusStyle == L"icons" ? int(status_.audio) + int(status_.battery) : 0;
     // Show Desktop: a narrow slot at the bar's right end, a thin line in it, as the system taskbar's.
     m.deskW = m.showDesktop ? std::max(Px(10, s), int(std::lround(m.icon * 0.45))) : 0;
-    const int rightPlates = int(m.showStacks) + int(m.showTray) + int(m.showIme) + int(m.showStatus) + int(m.showMusic) + int(m.showNotifications);
+    const int rightPlates =
+        int(m.showStacks) + int(m.showTray) + int(m.showIme) + int(m.showEarbuds) + int(m.showStatus) + int(m.showMusic) + int(m.showNotifications);
     m.rightCount = rightPlates + int(m.clockW != 0) + int(m.showDesktop);
     m.groupGap = m.rightCount ? m.sepGap : 0;
 
@@ -364,7 +369,7 @@ void Bar::ResolveTaskIcon(const TaskItem& t, int iconPx, std::map<std::wstring, 
 
 // The right-hand group on the scene: each entry a plate (the status entry and Show Desktop as wide as
 // they are), its hit cell splitting the gaps; the last one reaches to the bar's very end.
-void Bar::PlaceRight(BarScene& scene, const std::array<RightEntry, 8>& right, const EntryMetrics& m, float timePx, float datePx)
+void Bar::PlaceRight(BarScene& scene, const std::array<RightEntry, 9>& right, const EntryMetrics& m, float timePx, float datePx)
 {
     const RightEntry* last = nullptr;
     for (const auto& e : right)
@@ -428,11 +433,12 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         cursor -= m.gap;
         return left;
     };
-    std::array<RightEntry, 8> right{{{kDesktopKey, m.deskW, L"", m.showDesktop},
+    std::array<RightEntry, 9> right{{{kDesktopKey, m.deskW, L"", m.showDesktop},
                                      {kNotifyKey, m.plate, dnd_ ? L"\uE7ED" : L"\uEA8F", m.showNotifications},
                                      {kClockKey, m.clockW, L"", m.clockW != 0},
                                      {kMusicKey, m.plate, L"", m.showMusic},
                                      {kStatusKey, m.statusW, L"", m.showStatus},
+                                     {kEarbudsKey, m.plate, L"", m.showEarbuds},
                                      {kImeKey, m.plate, L"", m.showIme},
                                      {kTrayKey, m.plate, L"\uE70E", m.showTray},
                                      {kStacksKey, m.plate, L"", m.showStacks}}};

@@ -22,6 +22,7 @@
 #include "render/genie_renderer.h"
 #include "render/glass_panel.h"
 #include "settings.h"
+#include "shell/earbuds/earbuds_view.h"
 #include "shell/task_model.h"
 #include "shell/displays.h"
 #include "shell/taskbar_audio.h"
@@ -56,7 +57,7 @@ inline int ChooseAutoBarRoomWidth(int currentRoomW, int barW, int maxW, int step
 
 inline constexpr wchar_t kClockKey[] = L"#clock", kStartKey[] = L"#start", kNotifyKey[] = L"#notify", kTrayKey[] = L"#tray", kImeKey[] = L"#ime",
                          kStatusKey[] = L"#status", kMoreKey[] = L"#more", kDesktopKey[] = L"#desktop", kLaunchpadKey[] = L"#launchpad",
-                         kMusicKey[] = L"#music", kStacksKey[] = L"#stacks";
+                         kMusicKey[] = L"#music", kStacksKey[] = L"#stacks", kEarbudsKey[] = L"#earbuds";
 
 // Bar entries and the clock start with '#'; app keys are AUMIDs or paths.
 inline bool IsEntry(const std::wstring& key) { return !key.empty() && key[0] == L'#'; }
@@ -102,6 +103,10 @@ public:
     void SetDoNotDisturb(bool on);
     // Network, battery and volume for the status icon.
     void SetStatus(const SystemStatus& status);
+    // The earphones, as the layer that owns their session last read them: the entry after the fixed
+    // ones appears while `view.connected` and goes when it drops, so the bar never shows a pair that
+    // is not there.
+    void SetEarbuds(const earbuds::View& view);
     // The foreground window's input (中/a/A) in the input method entry; empty: not known.
     void SetIme(const std::wstring& glyph);
     // The app at `index` (0-based, in bar order) as a click on it would (Win + digit).
@@ -162,6 +167,7 @@ public:
     std::function<void(RECT anchor)> onTrayClick;   // the tray entry (Atrium's tray panel)
     std::function<void()> onDesktopClick;           // the Show Desktop slot at the bar's right end
     std::function<void(RECT anchor)> onStatusClick; // the status icon (Wi-Fi, battery: the control centre)
+    std::function<void(RECT anchor)> onEarbudsClick; // the earphones entry: the control centre, on their card
     std::function<void()> onImeClick;               // the input method entry: Chinese/English, or the next language
     std::function<void(int notches)> onStatusWheel; // the wheel over the status icon (volume)
     // Launchpad (#launchpad), the now-playing entry (#music) and the folder stack (#stacks).
@@ -276,6 +282,7 @@ private:
     bool ClickShowsWindowPicker(const std::wstring& key) const; // several windows: its click presents them
     bool ShowPreviewFor(const std::wstring& key); // the app's windows above its icon; false when it has none
     std::wstring TooltipText(const std::wstring& key) const;
+    std::wstring EarbudsTip() const;
     void ClickEntry(const std::wstring& key);
     // The right-hand group (Relayout): each entry from the bar's end leftwards, and the metrics they share.
     struct RightEntry {
@@ -289,7 +296,7 @@ private:
         int plate, gap, icon, hitTop, hitBottom, barEnd;
         float plateTop, iconTop;
     };
-    void PlaceRight(BarScene& scene, const std::array<RightEntry, 8>& right, const EntryMetrics& m, float timePx, float datePx);
+    void PlaceRight(BarScene& scene, const std::array<RightEntry, 9>& right, const EntryMetrics& m, float timePx, float datePx);
     void BeginDrag(POINT pt);
     void UpdateDrag(POINT pt);
     void EndDrag(bool commit);
@@ -381,6 +388,7 @@ private:
     bool musicShown_ = false;
     std::wstring musicTip_;
     SystemStatus status_;
+    earbuds::View earbuds_;
     bool belowTray_ = false;   // yielded to the system taskbar the user is using
     bool trayHeldUp_ = false;  // the system taskbar is up without the user (logged once)
     HWND previousForeground_ = nullptr;

@@ -19,6 +19,9 @@
 #include "shell/app_catalog.h"
 #include "shell/bluetooth_batteries.h"
 #include "shell/desktop_agent_client.h"
+#include "shell/displays.h"
+#include "shell/earbuds/earbuds_demo.h"
+#include "shell/earbuds/earbuds_link.h"
 #include "shell/feishu_source.h"
 #include "shell/jump_list.h"
 #include "shell/notification_listener.h"
@@ -34,6 +37,8 @@
 #include "ui/calendar_panel.h"
 #include "ui/control_center.h"
 #include "ui/desktop_widgets.h"
+#include "ui/earbuds_panel.h"
+#include "ui/earbuds_popup.h"
 #include "ui/genie_minimize.h"
 #include "ui/glass_menu.h"
 #include "ui/ime_bubble.h"
@@ -54,6 +59,33 @@
 namespace atrium {
 
 namespace {
+
+// ATRIUM_EARBUDS_DEMO=1: hold the earphones' panels against a pair that is not there, so the card,
+// the switch and the Dock entry can be looked at on a machine with nothing paired. Same shape as
+// ATRIUM_PRIVACY: an environment switch read once, never a setting anybody can stumble into.
+bool EarbudsDemo()
+{
+    wchar_t value[8]{};
+    const DWORD n = GetEnvironmentVariableW(L"ATRIUM_EARBUDS_DEMO", value, 8);
+    return n > 0 && value[0] == L'1';
+}
+
+// The channel the session speaks through: the earphones themselves, or a stand-in when
+// ATRIUM_EARBUDS_DEMO asked for one. Kept out of the wiring below so that function stays a list of
+// what is connected to what.
+std::unique_ptr<earbuds::IByteChannel> MakeEarbudsChannel()
+{
+    if (EarbudsDemo())
+        return std::make_unique<earbuds::DemoChannel>();
+    return std::make_unique<earbuds::RfcommChannel>();
+}
+
+// The switch in the earphones' card asks the session; the card then shows what the device agreed to.
+void AskNoise(earbuds::NoiseMode mode)
+{
+    if (g_app.earbuds)
+        g_app.earbuds->RequestNoise(mode);
+}
 
 // Atrium's tray panel and control centre open above their entries on the
 // bar; a click on the entry while one is open closes it (and must not reopen
@@ -407,6 +439,67 @@ void ToggleControl(RECT)
     TogglePopup(*g_app.control, [] { g_app.control->Open(ActiveBar().EntryRect(L"#status"), ActiveBar().BarRect()); });
 }
 
+// The earphones' own panel, above `anchor` — their entry — and, when the pair has already gone and
+// taken the entry with it, above the status entry instead.
+void OpenEarbudsPanel(RECT anchor)
+{
+    if (!g_app.earbudsPanel || !g_app.earbuds)
+        return;
+    if (IsRectEmpty(&anchor))
+        anchor = ActiveBar().EntryRect(kEarbudsKey);
+    if (IsRectEmpty(&anchor))
+        anchor = ActiveBar().EntryRect(kStatusKey);
+    g_app.earbudsPanel->Open(g_app.earbuds->Snapshot(), anchor, ActiveBar().BarRect());
+}
+
+void ToggleEarbudsPanel(RECT anchor)
+{
+    TogglePopup(*g_app.earbudsPanel, [anchor] { OpenEarbudsPanel(anchor); });
+}
+
+// The card the earphones get when their link comes up: the bar's, at the entry that just appeared.
+// Not over a full-screen app or a game — Atrium says nothing there — not while the bar is away, and
+// not over another popup: the control centre already shows the same reading.
+void ShowEarbudsCard(const earbuds::View& view)
+{
+    if (g_app.gamePause.paused || !g_app.bar || !g_app.earbudsPopup)
+        return;
+    Bar& bar = ActiveBar();
+    if (!bar.ShownOnScreen() || BarPopupOpen())
+        return;
+    if (FullScreenInFront(bar.Monitor()))
+        return;
+    g_app.earbudsPopup->Show(view, bar.BarRect());
+}
+
+void ApplyEarbuds(const earbuds::View& view)
+{
+    const bool appeared = view.connected && !g_app.earbudsShown;
+    g_app.earbudsShown = view.connected;
+    ForBars([&](Bar& bar) { bar.SetEarbuds(view); });
+    if (g_app.earbudsPanel)
+        g_app.earbudsPanel->Update(view);
+    if (!g_app.earbudsPopup)
+        return;
+    if (!view.connected) {
+        if (g_app.earbudsPopup->Visible()) // the pair went: the card goes with it
+            g_app.earbudsPopup->Hide();
+        return;
+    }
+    if (g_app.earbudsPopup->Visible())
+        g_app.earbudsPopup->Update(view);
+    else if (appeared)
+        ShowEarbudsCard(view);
+}
+
+// A press on the card the earphones rose from opens their own panel, above the entry it came from
+// — or above the status entry when the pair has already gone from the bar.
+void OpenEarbudsCard()
+{
+    g_app.earbudsPopup->Hide();
+    OpenEarbudsPanel({});
+}
+
 void ToggleCalendar()
 {
     TogglePopup(*g_app.calendar, [] { g_app.calendar->Open(ActiveBar().EntryRect(L"#clock"), ActiveBar().BarRect()); });
@@ -560,6 +653,16 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.trayPanel->SetAttention(g_app.tasks->Snapshot(true));
     g_app.control = std::make_unique<ControlCenter>(instance);
     g_app.control->onChanged = UpdateStatus, g_app.control->onStage = SetStageManager;
+    // The earphones' session: a thread that connects, polls and answers the switch. It reports a
+    // new reading by posting, never by touching a window from its own thread.
+    g_app.earbuds = std::make_unique<earbuds::Host>(MakeEarbudsChannel, [](const earbuds::View&) { PostMessageW(g_app.host, WM_EARBUDS, 0, 0); });
+    g_app.earbuds->Start();
+    // The earphones' own panel, opened from their entry: the switch in it asks the device.
+    g_app.earbudsPanel = std::make_unique<EarbudsPanel>(instance);
+    g_app.earbudsPanel->onNoise = AskNoise;
+    // The card the earphones get when they connect: a press on it opens their panel.
+    g_app.earbudsPopup = std::make_unique<EarbudsPopup>(instance);
+    g_app.earbudsPopup->onOpen = OpenEarbudsCard;
     g_app.start->onStatusRequest = UpdateStatus;
     g_app.calendar = std::make_unique<CalendarPanel>(instance);
     InitializeMenuBar(instance);
@@ -737,6 +840,13 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
         g_app.genie->SignalSnapshotStop();
     }
     g_app.winKey.reset(), g_app.imeWatcher.reset(), g_app.status.reset();
+    if (g_app.earbudsPanel)
+        g_app.earbudsPanel->Close();
+    // Joined before anything it reports to goes away, and before the window it posts to is destroyed.
+    if (g_app.earbuds) {
+        g_app.earbuds->Stop();
+        g_app.earbuds.reset();
+    }
     g_app.preview->Close();
     std::vector<Bar*> stopBars;
     ForBars([&](Bar& bar) { stopBars.push_back(&bar); });
