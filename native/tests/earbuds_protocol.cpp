@@ -26,10 +26,12 @@ using atrium::earbuds::NoiseMode;
 using atrium::earbuds::Packet;
 using atrium::earbuds::ParseBattery;
 using atrium::earbuds::ParseNoise;
+using atrium::earbuds::ParseWear;
 using atrium::earbuds::SameView;
 using atrium::earbuds::Session;
 using atrium::earbuds::View;
 using atrium::earbuds::ViewOf;
+using atrium::earbuds::Wear;
 
 namespace {
 
@@ -203,6 +205,28 @@ TEST(EarbudsMessagesTest, NamesTheModesTheTreeHolds)
     EXPECT_EQ(atrium::earbuds::ModeOfIndex(4, config), NoiseMode::Anc);
     EXPECT_EQ(atrium::earbuds::ModeOfIndex(8, config), NoiseMode::Transparency);
     EXPECT_EQ(atrium::earbuds::ModeOfIndex(42, config), NoiseMode::Unknown);
+}
+
+TEST(EarbudsMessagesTest, ReadsTheAir4ProWearReport)
+{
+    // Captured 0x8109: left bud in the ear, right bud out of the case, lid open.
+    const Bytes payload{0x00, 0x03, 0x01, 0x03, 0x02, 0x01, 0x03, 0x04};
+    Wear wear;
+    ASSERT_TRUE(ParseWear(payload, wear));
+    EXPECT_TRUE(wear.known);
+    EXPECT_TRUE(wear.inEar);
+    EXPECT_TRUE(wear.outOfCase);
+    EXPECT_TRUE(wear.lidOpen);
+}
+
+TEST(EarbudsMessagesTest, ReadsTheAir4ProWearReportWhenNeitherBudIsIn)
+{
+    const Bytes payload{0x00, 0x03, 0x01, 0x01, 0x02, 0x01, 0x03, 0x04};
+    Wear wear;
+    ASSERT_TRUE(ParseWear(payload, wear));
+    EXPECT_FALSE(wear.inEar);
+    EXPECT_TRUE(wear.outOfCase);
+    EXPECT_TRUE(wear.lidOpen);
 }
 
 namespace {

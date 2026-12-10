@@ -76,7 +76,7 @@ void FakeDevice::Handle(const Packet& packet, std::vector<uint8_t>& out)
         payload = BatteryPayload();
         break;
     case kWear:
-        payload = {0x01, 0x07}; // out of the case, in the ear, lid open
+        payload = {0x00, 0x03, 0x01, 0x03, 0x02, 0x03, 0x03, 0x04}; // both buds out of the case and in the ear, lid open
         break;
     case kNoiseQuery: {
         payload = {0x00, 0x01, 0x01};

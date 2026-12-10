@@ -57,13 +57,27 @@ bool ParseBattery(const std::vector<uint8_t>& payload, Battery& out)
 
 bool ParseWear(const std::vector<uint8_t>& payload, Wear& out)
 {
+    // `[status][n]{component, flag}*n`: each bud reports its own flag (bit 0 out of the case,
+    // bit 1 in the ear) and the case reports the lid (bit 2). A bud in the ear counts when either
+    // one says so; the case's flag only speaks for the lid.
     if (payload.size() < 2)
         return false;
-    const uint8_t flags = payload.back();
-    out.outOfCase = (flags & 0x01) != 0;
-    out.inEar = (flags & 0x02) != 0;
-    out.lidOpen = (flags & 0x04) != 0;
-    out.known = true;
+    const size_t count = payload[1];
+    if (count == 0 || payload.size() < 2 + count * 2)
+        return false;
+    Wear wear;
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t component = payload[2 + i * 2];
+        const uint8_t flags = payload[3 + i * 2];
+        if (component == 3) {
+            wear.lidOpen = (flags & 0x04) != 0;
+        } else {
+            wear.outOfCase = wear.outOfCase || (flags & 0x01) != 0;
+            wear.inEar = wear.inEar || (flags & 0x02) != 0;
+        }
+    }
+    wear.known = true;
+    out = wear;
     return true;
 }
 

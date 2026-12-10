@@ -61,9 +61,9 @@ bool Succeeded(const std::vector<uint8_t>& payload);
 // and as the in-case state on others, so it is not interpreted here: the counts decide.
 bool ParseBattery(const std::vector<uint8_t>& payload, Battery& out);
 
-// `[n]{component, flag}*n`, the flag's bit 0 out of the case, bit 1 in the ear, bit 2 the lid open.
-// stage0-air4pro: the Air4 Pro's wear report is not captured yet; the last byte is taken as the
-// flags of the single component a headset reports, which fits the X4's three samples.
+// `[status][n]{component, flag}*n`: the left and right buds each report their own flag (bit 0 out
+// of the case, bit 1 in the ear), the case reports the lid (bit 2). A bud in the ear counts when
+// either one says so. Captured on the Air4 Pro (product 0x067C10).
 bool ParseWear(const std::vector<uint8_t>& payload, Wear& out);
 
 // `[status][subtype][type][mask little endian]`: the mode in use is the index whose bit is set.
