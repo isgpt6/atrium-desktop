@@ -23,9 +23,11 @@ struct Config {
     // 3 when it joins in. The count in the report itself is what decides; this only says what to
     // expect before the first reading. The Air4 Pro reports all three (left, right and case).
     int batteryCells = 3;
-    // A battery reading every 30 seconds while a consumer is on screen: the events that would
-    // replace it were not subscribable on the Air4 Pro (24 of 24 attempts timed out).
-    std::chrono::seconds poll{30};
+    // The state poll also drives the in-ear popup, and the Air4 Pro does not emit wear events
+    // (24 of 24 subscribe attempts timed out), so a quick remove-and-reinsert can otherwise fall
+    // between two reads and miss its rising edge. 3 seconds keeps that window tight while staying
+    // light on the RFCOMM link.
+    std::chrono::seconds poll{3};
     // A command unanswered this long counts as lost; two loses in a row and the link is dropped.
     std::chrono::seconds timeout{3};
 };
