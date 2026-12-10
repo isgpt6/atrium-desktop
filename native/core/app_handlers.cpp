@@ -636,16 +636,22 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
             ApplyEarbuds(g_app.earbuds->Snapshot()); // read here, so a queued post never shows an old reading
         return true;
     case WM_PREVIEW_EARBUDS: {
-        earbuds::View view = g_app.earbuds ? g_app.earbuds->Snapshot() : earbuds::View{};
-        if (!view.connected) {
-            view.connected = true;
-            view.name = L"OPPO Enco Air4 Pro";
-            view.cells.left = earbuds::Cell{100, false, true};
-            view.cells.right = earbuds::Cell{100, false, true};
-            view.cells.box = earbuds::Cell{100, false, true};
-            view.cells.boxReported = true;
-            view.noise = earbuds::NoiseMode::Off;
-        }
+        // The settings page's preview: a made-up pair at the charge the caller asked for (low byte
+        // left, next byte right; 0xFF each when it named none). It never reads the real pair, so
+        // every level can be looked at without waiting for the batteries to run down.
+        const int left = int(w & 0xFF), right = int((w >> 8) & 0xFF);
+        earbuds::View view;
+        view.connected = true;
+        view.name = L"OPPO Enco Air4 Pro";
+        view.cells.left = earbuds::Cell{left <= 100 ? left : 82, false, true};
+        view.cells.right = earbuds::Cell{right <= 100 ? right : 59, false, true};
+        view.cells.box = earbuds::Cell{100, false, true};
+        view.cells.boxReported = true;
+        view.wear.known = true;
+        view.wear.outOfCase = true;
+        view.wear.inEar = true;
+        view.noise = earbuds::NoiseMode::Off;
+        g_app.earbudsPreviewUntil = GetTickCount64() + 6000; // out, three seconds, and back in
         ShowEarbudsCard(view);
         return true;
     }

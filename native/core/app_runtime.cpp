@@ -485,6 +485,10 @@ void ApplyEarbuds(const earbuds::View& view)
         g_app.earbudsPanel->Update(view);
     if (!g_app.earbudsPopup)
         return;
+    // The settings page's preview is a made-up pair: a real reading must not fold it while it is
+    // being looked at. The bar's own entry and the panel keep following the real pair.
+    if (GetTickCount64() < g_app.earbudsPreviewUntil)
+        return;
     if (!view.connected) {
         if (g_app.earbudsPopup->Visible()) // the pair went: the card goes with it
             g_app.earbudsPopup->Hide();

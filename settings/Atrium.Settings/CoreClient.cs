@@ -561,9 +561,12 @@ internal sealed partial class CoreClient : IDisposable
         return r["op"]?.GetValue<string>() == "ok" ? null : r["message"]?.GetValue<string>() ?? "error";
     }
 
-    public async Task<string?> PreviewEarbudsAsync()
+    public async Task<string?> PreviewEarbudsAsync(int left = -1, int right = -1)
     {
-        var r = await RequestAsync(new JsonObject { ["op"] = "preview-earbuds" });
+        var request = new JsonObject { ["op"] = "preview-earbuds" };
+        if (left >= 0) request["left"] = left;
+        if (right >= 0) request["right"] = right;
+        var r = await RequestAsync(request);
         if (r == null) return Loc.T("Atrium is not running");
         return r["op"]?.GetValue<string>() == "ok" ? null : r["message"]?.GetValue<string>() ?? "error";
     }

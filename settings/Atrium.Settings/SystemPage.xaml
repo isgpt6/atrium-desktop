@@ -73,11 +73,18 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2" VerticalAlignment="Center">
-                        <TextBlock Text="Earbuds connection popup" Style="{StaticResource RowTitleStyle}" />
-                        <TextBlock Text="Preview the bottom-centered earbuds popup on your screen." Style="{StaticResource RowNoteStyle}" />
+                        <TextBlock Text="In-ear capsule" Style="{StaticResource RowTitleStyle}" />
+                        <TextBlock Text="Show the capsule that opens above the bar when the earphones go in, at a chosen charge."
+                                   Style="{StaticResource RowNoteStyle}" />
                     </StackPanel>
-                    <Button x:Name="PreviewEarbudsButton" Grid.Column="1" VerticalAlignment="Center" MinWidth="140"
-                            Content="Preview" Click="OnPreviewEarbudsClicked" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button x:Name="PreviewEarbudsButton" MinWidth="92" Content="Charged" Tag="100,100"
+                                Click="OnPreviewEarbudsClicked" />
+                        <Button x:Name="PreviewEarbudsMixedButton" MinWidth="92" Content="Mixed" Tag="82,15"
+                                Click="OnPreviewEarbudsClicked" />
+                        <Button x:Name="PreviewEarbudsLowButton" MinWidth="92" Content="Low" Tag="8,5"
+                                Click="OnPreviewEarbudsClicked" />
+                    </StackPanel>
                 </Grid>
             </Border>
         </StackPanel>

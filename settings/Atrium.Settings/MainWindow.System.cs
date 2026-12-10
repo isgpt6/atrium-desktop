@@ -40,9 +40,9 @@ public sealed partial class MainWindow
         RefreshAdminCard();
     }
 
-    private async void OnPreviewEarbudsClick(object sender, RoutedEventArgs e)
+    private async void OnPreviewEarbudsClick(int left, int right)
     {
-        await _client.PreviewEarbudsAsync();
+        await _client.PreviewEarbudsAsync(left, right);
     }
 
     private void DetachCoreProcess()

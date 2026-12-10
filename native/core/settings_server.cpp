@@ -7,6 +7,7 @@
 #include "shell/logon_task.h"
 #include "ui/desktop_widgets.h"
 
+#include <algorithm>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
@@ -346,7 +347,9 @@ std::optional<std::string> HandleHostAction(HWND host, const std::wstring& op, c
     if (op == L"preview-earbuds") {
         if (!host)
             return Reply(L"error", L"not ready");
-        PostMessageW(host, WM_PREVIEW_EARBUDS, 0, 0);
+        // "left" / "right" name the charge to show (0..100); without them the core picks a mixed pair.
+        const auto level = [&](const wchar_t* key) { return int(std::clamp(o.GetNamedNumber(key, 255), 0.0, 255.0)); };
+        PostMessageW(host, WM_PREVIEW_EARBUDS, WPARAM(level(L"left") | (level(L"right") << 8)), 0);
         return Reply(L"ok");
     }
     return std::nullopt;
