@@ -115,7 +115,7 @@ void DrawBudFront(ID2D1DeviceContext* d2d, float ox, float oy, float s, float di
 
 } // namespace
 
-EarbudsPopup::EarbudsPopup(HINSTANCE instance) : surface_(instance, L"Atrium Earphones", false)
+EarbudsPopup::EarbudsPopup(HINSTANCE instance) : surface_(instance, L"Atrium Earphones Capsule", false)
 {
     surface_.paint = [this](Canvas& c) { Paint(c); };
     surface_.message = [this](UINT m, WPARAM w, LPARAM l, LRESULT& r) { return Message(m, w, l, r); };

@@ -33,6 +33,7 @@ class CalendarPanel;
 class ControlCenter;
 class DesktopAgentClient;
 class DesktopWidgets;
+class EarbudsCard;
 class EarbudsPanel;
 class EarbudsPopup;
 class ExtrasHost;
@@ -127,7 +128,8 @@ struct AppState {
     std::unique_ptr<ControlCenter> control;
     std::unique_ptr<CalendarPanel> calendar;
     std::unique_ptr<EarbudsPanel> earbudsPanel; // the earphones' own panel, opened from their entry
-    std::unique_ptr<EarbudsPopup> earbudsPopup; // the card that rises when the earphones' link comes up
+    std::unique_ptr<EarbudsCard> earbudsCard;   // the bottom-centred card the link coming up and the lid opening raise
+    std::unique_ptr<EarbudsPopup> earbudsPopup; // the capsule above the bar that opening for a pair worn in the ear
     std::unique_ptr<earbuds::Host> earbuds;     // the session with the earphones, on a thread of its own
     std::unique_ptr<DesktopWidgets> widgets;
     std::unique_ptr<SystemChrome> chrome;
@@ -193,9 +195,11 @@ void ToggleCalendar();
 void ToggleStart(RECT);
 
 // One reading of the earphones, from the layer that owns their session (shell/earbuds): the bar's
-// entry comes and goes with `view.connected`, the control centre's card shows it, and the card rises
-// by itself when a pair connects — quiet in a game or when another popup is already open.
+// entry comes and goes with `view.connected`, the control centre's card shows it, and the bottom
+// card rises by itself when a pair connects or its lid opens — quiet in a game or when another popup
+// is already open. Wearing the pair is its own cue: that one raises the capsule above the bar.
 void ShowEarbudsCard(const earbuds::View& view);
+void ShowEarbudsCapsule(const earbuds::View& view);
 void ApplyEarbuds(const earbuds::View& view);
 
 void SetBarModule(bool on);

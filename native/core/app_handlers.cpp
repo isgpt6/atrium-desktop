@@ -652,7 +652,7 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
         view.wear.inEar = true;
         view.noise = earbuds::NoiseMode::Off;
         g_app.earbudsPreviewUntil = GetTickCount64() + 6000; // out, three seconds, and back in
-        ShowEarbudsCard(view);
+        ShowEarbudsCapsule(view);
         return true;
     }
     default: return false;

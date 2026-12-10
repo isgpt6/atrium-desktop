@@ -32,6 +32,7 @@
 #include "ui/calendar_panel.h"
 #include "ui/control_center.h"
 #include "ui/desktop_widgets.h"
+#include "ui/earbuds_card.h"
 #include "ui/earbuds_panel.h"
 #include "ui/earbuds_popup.h"
 #include "ui/genie_minimize.h"
@@ -542,8 +543,10 @@ void CloseBarPopups()
     g_app.calendar->Close();
     g_app.menu->Close();
     g_app.preview->Close();
+    if (g_app.earbudsCard)
+        g_app.earbudsCard->Hide(); // a reading, not a panel: it goes with the others
     if (g_app.earbudsPopup)
-        g_app.earbudsPopup->Hide(); // a reading, not a panel: it goes with the others
+        g_app.earbudsPopup->Hide();
     if (g_app.earbudsPanel)
         g_app.earbudsPanel->Close();
     if (g_app.notes->CenterVisible())

@@ -37,6 +37,7 @@
 #include "ui/calendar_panel.h"
 #include "ui/control_center.h"
 #include "ui/desktop_widgets.h"
+#include "ui/earbuds_card.h"
 #include "ui/earbuds_panel.h"
 #include "ui/earbuds_popup.h"
 #include "ui/genie_minimize.h"
@@ -457,16 +458,32 @@ void ToggleEarbudsPanel(RECT anchor)
     TogglePopup(*g_app.earbudsPanel, [anchor] { OpenEarbudsPanel(anchor); });
 }
 
-// The card the earphones get when their link comes up: the bar's, at the entry that just appeared.
-// Not over a full-screen app or a game — Atrium says nothing there — not while the bar is away, and
-// not over another popup: the control centre already shows the same reading.
+// The card the earphones get when their link comes up or their lid opens: the bar's, at the entry
+// that just appeared. Not over a full-screen app or a game — Atrium says nothing there — not while
+// the bar is away, and not over another popup: the control centre already shows the same reading.
 void ShowEarbudsCard(const earbuds::View& view)
+{
+    if (!g_app.bar || !g_app.earbudsCard)
+        return;
+    Bar& bar = ActiveBar();
+    if (BarPopupOpen())
+        return;
+    if (g_app.earbudsPopup && g_app.earbudsPopup->Visible())
+        g_app.earbudsPopup->Hide(); // the two would sit on one another
+    g_app.earbudsCard->Show(view, bar.BarRect());
+}
+
+// The capsule above the bar that a pair worn in the ear raises: its own cue, so it has no noise
+// switch of its own and never waits on the link coming up.
+void ShowEarbudsCapsule(const earbuds::View& view)
 {
     if (!g_app.bar || !g_app.earbudsPopup)
         return;
     Bar& bar = ActiveBar();
     if (BarPopupOpen())
         return;
+    if (g_app.earbudsCard && g_app.earbudsCard->Visible())
+        g_app.earbudsCard->Hide(); // the two would sit on one another
     g_app.earbudsPopup->Show(view, bar.BarRect());
 }
 
@@ -474,7 +491,7 @@ void ApplyEarbuds(const earbuds::View& view)
 {
     const bool appeared = view.connected && !g_app.earbudsShown;
     const bool reopened =
-        view.connected && view.cells.boxReported && !g_app.earbudsBoxReported && (GetTickCount64() - g_app.earbudsPopup->LastHidden() >= 10000);
+        view.connected && view.cells.boxReported && !g_app.earbudsBoxReported && (GetTickCount64() - g_app.earbudsCard->LastHidden() >= 10000);
     const bool putInEar =
         view.connected && view.wear.known && view.wear.inEar && !g_app.earbudsInEar && (GetTickCount64() - g_app.earbudsPopup->LastHidden() >= 4000);
     g_app.earbudsShown = view.connected;
@@ -483,28 +500,42 @@ void ApplyEarbuds(const earbuds::View& view)
     ForBars([&](Bar& bar) { bar.SetEarbuds(view); });
     if (g_app.earbudsPanel)
         g_app.earbudsPanel->Update(view);
-    if (!g_app.earbudsPopup)
+    if (!g_app.earbudsCard || !g_app.earbudsPopup)
         return;
     // The settings page's preview is a made-up pair: a real reading must not fold it while it is
     // being looked at. The bar's own entry and the panel keep following the real pair.
     if (GetTickCount64() < g_app.earbudsPreviewUntil)
         return;
-    if (!view.connected) {
-        if (g_app.earbudsPopup->Visible()) // the pair went: the card goes with it
+    if (!view.connected) { // the pair went: whatever it had raised goes with it
+        if (g_app.earbudsCard->Visible())
+            g_app.earbudsCard->Hide();
+        if (g_app.earbudsPopup->Visible())
             g_app.earbudsPopup->Hide();
         return;
     }
+    if (g_app.earbudsCard->Visible())
+        g_app.earbudsCard->Update(view);
+    else if (appeared || reopened)
+        ShowEarbudsCard(view);
     if (g_app.earbudsPopup->Visible())
         g_app.earbudsPopup->Update(view);
-    else if (appeared || reopened || putInEar)
-        ShowEarbudsCard(view);
+    else if (putInEar)
+        ShowEarbudsCapsule(view);
 }
 
 // A press on the card the earphones rose from opens their own panel, above the entry it came from
 // — or above the status entry when the pair has already gone from the bar.
 void OpenEarbudsCard()
 {
-    g_app.earbudsPopup->Hide();
+    if (g_app.earbudsCard)
+        g_app.earbudsCard->Hide();
+    OpenEarbudsPanel({});
+}
+
+void OpenEarbudsCapsule()
+{
+    if (g_app.earbudsPopup)
+        g_app.earbudsPopup->Hide();
     OpenEarbudsPanel({});
 }
 
@@ -668,9 +699,13 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     // The earphones' own panel, opened from their entry: the switch in it asks the device.
     g_app.earbudsPanel = std::make_unique<EarbudsPanel>(instance);
     g_app.earbudsPanel->onNoise = AskNoise;
-    // The card the earphones get when they connect: a press on it opens their panel.
+    // The card the earphones get when they connect or their lid opens: a press on it opens their panel.
+    g_app.earbudsCard = std::make_unique<EarbudsCard>(instance);
+    g_app.earbudsCard->onOpen = OpenEarbudsCard;
+    g_app.earbudsCard->onNoise = AskNoise;
+    // The capsule a pair worn in the ear raises: a press on it opens their panel too.
     g_app.earbudsPopup = std::make_unique<EarbudsPopup>(instance);
-    g_app.earbudsPopup->onOpen = OpenEarbudsCard;
+    g_app.earbudsPopup->onOpen = OpenEarbudsCapsule;
     g_app.earbudsPopup->onNoise = AskNoise;
     g_app.start->onStatusRequest = UpdateStatus;
     g_app.calendar = std::make_unique<CalendarPanel>(instance);
