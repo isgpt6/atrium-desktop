@@ -928,7 +928,7 @@ void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& sc
     // middle as the capsule's spring `earbudsCapsuleOpen_` rises from 0 to 1: the wash and the cells
     // are clipped to the growing width, so the capsule reads as opening out of the icon.
     const float open = motion::EaseOut(earbudsCapsuleOpen_); // 0..1, eased like the neighbours' slide
-    auto levelInk = [&](const earbuds::Cell& cell) -> D2D1_COLOR_F {
+    auto levelInk = [&](const CapsuleCell& cell) -> D2D1_COLOR_F {
         if (!cell.known || cell.percent < 0)
             return ink;
         if (cell.percent < 10)
@@ -962,7 +962,7 @@ void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& sc
     const float textSize = h * 0.30f;
     const float gap = h * 0.36f;
     const float cellFade = motion::EaseOut(std::clamp((open - 0.5f) / 0.5f, 0.f, 1.f)); // cells appear once the pill has room
-    auto cell = [&](const earbuds::Cell& c, const wchar_t* tag, float x) {
+    auto cell = [&](const CapsuleCell& c, const wchar_t* tag, float x) {
         const bool known = c.known && c.percent >= 0;
         const int pct = std::clamp(c.percent, 0, 100);
         const float cy = (pill.top + pill.bottom) / 2;

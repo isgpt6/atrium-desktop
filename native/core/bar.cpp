@@ -804,8 +804,8 @@ void Bar::SetEarbuds(const earbuds::View& view)
     if (!appeared && earbuds::SameView(view, earbuds_))
         return;
     earbuds_ = view;
-    scene_.earbudsLeft = view.cells.left;
-    scene_.earbudsRight = view.cells.right;
+    scene_.earbudsLeft = CapsuleCell{view.cells.left.percent, view.cells.left.charging, view.cells.left.known};
+    scene_.earbudsRight = CapsuleCell{view.cells.right.percent, view.cells.right.charging, view.cells.right.known};
     // The entry takes a slot only while they are connected: the apps move over when it comes or goes.
     if (appeared)
         Relayout();

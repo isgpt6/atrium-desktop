@@ -10,7 +10,6 @@
 #include "../bar_edge.h"
 #include "../icon_image.h"
 #include "../status.h"
-#include "../shell/earbuds/earbuds_view.h"
 #include "bar_extras_painter.h"
 #include "glass_panel.h"
 #include "hover_wave.h"
@@ -49,6 +48,15 @@ struct SceneItem {
     double bounceMs = 0;       // ClockMs() when a launch bounce started; 0 = none
 };
 
+// What the in-ear capsule paints for one bud: the render layer's own copy of the earbuds' charge
+// cell, so render/ stays free of shell/ includes (the layer rule allows this layer none). The bar
+// copies an earbuds::Cell into it; the field names match, so the painter reads them unchanged.
+struct CapsuleCell {
+    int percent = -1;      // < 0: never reported
+    bool charging = false;
+    bool known = false;    // the device reported this cell at all
+};
+
 struct BarScene {
     BarEdge edge = BarEdge::Bottom; // rects and points below are in the layout space of the bottom edge
     D2D1_RECT_F bar{};         // the glass shape inside the window (its width eases to this, D27)
@@ -75,7 +83,7 @@ struct BarScene {
     std::wstring dragKey;      // item being dragged: follows the pointer, drawn on top
     // The earphones' in-ear capsule: while it is open the #earbuds entry widens from its plate to
     // the capsule, carrying the two buds' charge and sliding the neighbours apart like a new app.
-    earbuds::Cell earbudsLeft, earbudsRight; // the buds' charge (unknown until reported)
+    CapsuleCell earbudsLeft, earbudsRight; // the buds' charge (unknown until reported)
     bool earbudsCapsule = false;            // the pair is worn: the entry grows into the capsule
     // Magnification: icons near the pointer grow up to `magnify` times, over a
     // wave `magnifyRange` px wide on each side; the glass stretches and rises with it.
