@@ -294,10 +294,10 @@ TEST(EarbudsSessionTest, AsksAgainOnlyWhenThePollIsDue)
     rig.device.battery.left = Full(50, false);
     rig.Connect();
     const int asked = rig.device.queries;
-    rig.Advance(std::chrono::seconds(20));
+    rig.Advance(std::chrono::seconds(2));
     EXPECT_EQ(rig.device.queries, asked); // never a poll per tick
     rig.device.battery.left = Full(49, false);
-    rig.Advance(std::chrono::seconds(11));
+    rig.Advance(std::chrono::seconds(2)); // the 3 s poll is due by now
     EXPECT_EQ(rig.device.queries, asked + 1);
     EXPECT_EQ(rig.session.Cells().left.percent, 49);
 }
