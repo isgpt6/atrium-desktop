@@ -267,6 +267,7 @@ private:
     WidgetLocationConfig location_;
     WidgetMaterial material_ = WidgetMaterial::Glass;
     std::unique_ptr<WeatherSource> weather_;
+    std::unique_ptr<BluetoothBatteries> bluetooth_;
     std::unique_ptr<NetworkMonitor> network_;
     std::unique_ptr<MediaSessionWatcher> media_; // while a music widget shows
     std::shared_ptr<MusicFeed> beat_;              // its player's level, for the bars
