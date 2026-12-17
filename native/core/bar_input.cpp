@@ -133,6 +133,10 @@ bool Bar::HandleInputTimer(HWND h, WPARAM w)
         return true;
     case kPointerTimer: WatchPointer(); return true;
     case kNearTimer: WatchNear(); return true;
+    case kEarbudsCapsuleTimer:
+        KillTimer(h, kEarbudsCapsuleTimer);
+        SetEarbudsCapsule(false); // its three seconds are over: fold back into the icon
+        return true;
     default: return false;
     }
 }

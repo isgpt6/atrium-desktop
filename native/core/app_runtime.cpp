@@ -468,23 +468,20 @@ void ShowEarbudsCard(const earbuds::View& view)
     Bar& bar = ActiveBar();
     if (BarPopupOpen())
         return;
-    if (g_app.earbudsPopup && g_app.earbudsPopup->Visible())
-        g_app.earbudsPopup->Hide(); // the two would sit on one another
     g_app.earbudsCard->Show(view, bar.BarRect());
 }
 
-// The capsule above the bar that a pair worn in the ear raises: its own cue, so it has no noise
-// switch of its own and never waits on the link coming up.
-void ShowEarbudsCapsule(const earbuds::View& view)
+// The in-ear capsule is the bar's own #earbuds entry growing wide in place (a Dynamic Island on the
+// dock): the neighbours slide apart like a new app. Nothing floats above the bar.
+void ShowEarbudsCapsule(const earbuds::View&)
 {
-    if (!g_app.bar || !g_app.earbudsPopup)
+    if (!g_app.bar)
         return;
-    Bar& bar = ActiveBar();
     if (BarPopupOpen())
         return;
     if (g_app.earbudsCard && g_app.earbudsCard->Visible())
-        g_app.earbudsCard->Hide(); // the two would sit on one another
-    g_app.earbudsPopup->Show(view, bar.BarRect());
+        g_app.earbudsCard->Hide(); // the card and the grown entry would double up
+    ForBars([&](Bar& bar) { bar.SetEarbudsCapsule(true); });
 }
 
 void ApplyEarbuds(const earbuds::View& view)
@@ -493,14 +490,15 @@ void ApplyEarbuds(const earbuds::View& view)
     const bool reopened =
         view.connected && view.cells.boxReported && !g_app.earbudsBoxReported && (GetTickCount64() - g_app.earbudsCard->LastHidden() >= 10000);
     const bool putInEar =
-        view.connected && view.wear.known && view.wear.inEar && !g_app.earbudsInEar && (GetTickCount64() - g_app.earbudsPopup->LastHidden() >= 4000);
+        view.connected && view.wear.known && view.wear.inEar && !g_app.earbudsInEar && (GetTickCount64() - g_app.earbudsCapsuleHiddenAt >= 4000);
     g_app.earbudsShown = view.connected;
     g_app.earbudsBoxReported = view.connected && view.cells.boxReported;
+    const bool leftEar = g_app.earbudsInEar && (!view.connected || !view.wear.known || !view.wear.inEar);
     g_app.earbudsInEar = view.connected && view.wear.known && view.wear.inEar;
     ForBars([&](Bar& bar) { bar.SetEarbuds(view); });
     if (g_app.earbudsPanel)
         g_app.earbudsPanel->Update(view);
-    if (!g_app.earbudsCard || !g_app.earbudsPopup)
+    if (!g_app.earbudsCard)
         return;
     // The settings page's preview is a made-up pair: a real reading must not fold it while it is
     // being looked at. The bar's own entry and the panel keep following the real pair.
@@ -509,18 +507,20 @@ void ApplyEarbuds(const earbuds::View& view)
     if (!view.connected) { // the pair went: whatever it had raised goes with it
         if (g_app.earbudsCard->Visible())
             g_app.earbudsCard->Hide();
-        if (g_app.earbudsPopup->Visible())
-            g_app.earbudsPopup->Hide();
+        ForBars([&](Bar& bar) { bar.SetEarbudsCapsule(false); });
+        g_app.earbudsCapsuleHiddenAt = GetTickCount64();
         return;
     }
     if (g_app.earbudsCard->Visible())
         g_app.earbudsCard->Update(view);
     else if (appeared || reopened)
         ShowEarbudsCard(view);
-    if (g_app.earbudsPopup->Visible())
-        g_app.earbudsPopup->Update(view);
-    else if (putInEar)
+    if (leftEar) {
+        ForBars([&](Bar& bar) { bar.SetEarbudsCapsule(false); });
+        g_app.earbudsCapsuleHiddenAt = GetTickCount64();
+    } else if (putInEar) {
         ShowEarbudsCapsule(view);
+    }
 }
 
 // A press on the card the earphones rose from opens their own panel, above the entry it came from

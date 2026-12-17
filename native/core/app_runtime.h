@@ -162,6 +162,7 @@ struct AppState {
     bool earbudsShown = false; // the earphones were connected as of the last reading (their card's cue)
     bool earbudsBoxReported = false; // detects case lid reopening after buds were out of case
     bool earbudsInEar = false;       // detects earbuds transitioning to in-ear state
+    ULONGLONG earbudsCapsuleHiddenAt = 0; // when the in-ear capsule last folded back (its 4 s re-arm)
     ULONGLONG earbudsPreviewUntil = 0; // the settings page's preview capsule stands until this tick
     int brightness = -1;       // the built-in screen's, from GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS
     HPOWERNOTIFY brightnessNotify = nullptr;

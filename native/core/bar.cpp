@@ -272,7 +272,7 @@ void Bar::DetachInput()
     StopAppAudio();
     UninstallStackingHooks();
     if (input_) {
-        for (UINT_PTR id : {kTooltipTimer, kFileHoverTimer, kGuardTimer, kSlideTimer, kPointerTimer, kDisplayTimer, kCoverTimer, kNearTimer})
+        for (UINT_PTR id : {kTooltipTimer, kFileHoverTimer, kGuardTimer, kSlideTimer, kPointerTimer, kDisplayTimer, kCoverTimer, kNearTimer, kEarbudsCapsuleTimer})
             KillTimer(input_, id);
         if (GetCapture() == input_)
             ReleaseCapture();
@@ -801,11 +801,27 @@ void Bar::SetEarbuds(const earbuds::View& view)
     if (!appeared && earbuds::SameView(view, earbuds_))
         return;
     earbuds_ = view;
+    scene_.earbudsLeft = view.cells.left;
+    scene_.earbudsRight = view.cells.right;
     // The entry takes a slot only while they are connected: the apps move over when it comes or goes.
     if (appeared)
         Relayout();
     Publish();
     UpdateTooltips();
+}
+
+void Bar::SetEarbudsCapsule(bool open)
+{
+    if (!earbuds_.connected || open == earbudsCapsule_)
+        return;
+    earbudsCapsule_ = open;
+    scene_.earbudsCapsule = open;
+    Relayout(); // the entry widens into the capsule (or folds back), sliding its neighbours
+    if (open)
+        SetTimer(input_, kEarbudsCapsuleTimer, kEarbudsCapsuleDwellMs, nullptr);
+    else
+        KillTimer(input_, kEarbudsCapsuleTimer);
+    Publish();
 }
 
 void Bar::SetIme(const std::wstring& glyph)

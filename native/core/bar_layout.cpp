@@ -105,6 +105,7 @@ struct Bar::LayoutMetrics {
     int statusW = 0;
     int deskW = 0;
     int clockW = 0;
+    int earbudsExtraW = 0; // the in-ear capsule's width beyond the icon's plate
     float timePx = 0;
     float datePx = 0;
     float mag = 1.f;
@@ -192,7 +193,7 @@ void Bar::FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int 
         int w = 2 * padFor(p) + prefix;                                    // logo / Launchpad and the air after
         w += slots ? slots * p + (slots - 1) * g : 0;                      // apps
         if (m.rightCount)
-            w += 2 * m.sepGap + p * rightPlates + (m.showStatus ? statusSlots * (p + g) : 0) + m.clockW + m.deskW + (m.rightCount - 1) * g;
+            w += 2 * m.sepGap + p * rightPlates + (m.showStatus ? statusSlots * (p + g) : 0) + m.clockW + m.deskW + (m.rightCount - 1) * g + m.earbudsExtraW;
         return std::max(w, m.barH * 2);
     };
     // Too many apps: tighten the gaps, then the plates; what still does not fit
@@ -235,6 +236,11 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     // The earphones ride in the status group, between the input method and the status icons, while a
     // pair is connected. It is not the user's to switch off — it comes and goes with the link.
     m.showEarbuds = earbuds_.connected;
+    // The in-ear capsule: the entry grows from its plate to this width while a pair is worn, so the
+    // bar lengthens and its neighbours slide apart exactly as a new app would. Sized to the bar's
+    // own proportions rather than the old floating capsule, which was far wider than a dock entry.
+    constexpr float kCapsuleW = 148; // content DIP
+    m.earbudsExtraW = earbudsCapsule_ ? std::max(0, int(std::lround(kCapsuleW * s)) - m.plate) : 0;
 
     // Metrics (px). Every icon sits centred on a square plate (press and drag
     // feedback); the plate has the same gap `v` to the top and bottom edge,
@@ -438,7 +444,7 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
                                      {kClockKey, m.clockW, L"", m.clockW != 0},
                                      {kMusicKey, m.plate, L"", m.showMusic},
                                      {kStatusKey, m.statusW, L"", m.showStatus},
-                                     {kEarbudsKey, m.plate, L"", m.showEarbuds},
+                                     {kEarbudsKey, m.plate + m.earbudsExtraW, L"", m.showEarbuds},
                                      {kImeKey, m.plate, L"", m.showIme},
                                      {kTrayKey, m.plate, L"\uE70E", m.showTray},
                                      {kStacksKey, m.plate, L"", m.showStacks}}};
@@ -507,6 +513,11 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
     scene.imeGlyph = scene_.imeGlyph;
     scene.imePrevGlyph = scene_.imePrevGlyph;
     scene.imeMs = scene_.imeMs;
+    // The earphones' capsule and charge ride through a rebuild too: Relayout is the very thing that
+    // opens the capsule, so the fresh scene must keep the state it is being built to show.
+    scene.earbudsCapsule = scene_.earbudsCapsule;
+    scene.earbudsLeft = scene_.earbudsLeft;
+    scene.earbudsRight = scene_.earbudsRight;
     scene_ = std::move(scene);
 }
 

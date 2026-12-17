@@ -10,6 +10,7 @@
 #include "../bar_edge.h"
 #include "../icon_image.h"
 #include "../status.h"
+#include "../shell/earbuds/earbuds_view.h"
 #include "bar_extras_painter.h"
 #include "glass_panel.h"
 #include "hover_wave.h"
@@ -68,6 +69,10 @@ struct BarScene {
     std::wstring hoverKey;     // item (or L"#clock") under the pointer
     std::wstring pressedKey;
     std::wstring dragKey;      // item being dragged: follows the pointer, drawn on top
+    // The earphones' in-ear capsule: while it is open the #earbuds entry widens from its plate to
+    // the capsule, carrying the two buds' charge and sliding the neighbours apart like a new app.
+    earbuds::Cell earbudsLeft, earbudsRight; // the buds' charge (unknown until reported)
+    bool earbudsCapsule = false;            // the pair is worn: the entry grows into the capsule
     // Magnification: icons near the pointer grow up to `magnify` times, over a
     // wave `magnifyRange` px wide on each side; the glass stretches and rises with it.
     float magnify = 1;         // 1 = off
@@ -153,6 +158,10 @@ private:
     void DrawStatusIcons(ID2D1DeviceContext2* d2d, const SystemStatus& st, D2D1_RECT_F r, float pitch, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink);
     void DrawStatusSpeakerIcon(ID2D1DeviceContext2* d2d, ID2D1Factory* factory, ID2D1StrokeStyle* round, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink, float l,
                                float mid, float h, float stroke, const SystemStatus& st);
+    // The in-ear capsule (the #earbuds entry grown wide): its glass pill, the two buds' charge and
+    // their icons, drawn in the bar's ink over `plate` (window px). It blooms out of the entry's
+    // middle as the capsule spring `earbudsCapsuleOpen_` rises.
+    void DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, D2D1_COLOR_F ink);
     float MapX(float u) const; // base x -> displayed x under the magnification
 
     struct Motion {
@@ -231,6 +240,9 @@ private:
     float imeFade_ = 1; // the input method glyph's crossfade, 0..1
     bool slideDown_ = false;
     double slideStartMs_ = 0;
+    // The in-ear capsule's bloom: 0..1, sprung toward scene.earbudsCapsule each frame so the entry
+    // visibly opens out of its middle and folds back, instead of snapping between the two widths.
+    float earbudsCapsuleOpen_ = 0, earbudsCapsuleV_ = 0;
     BarFrame frame_;
     winrt::com_ptr<ID2D1Bitmap1> layer_;
     std::wstring layerKey_;

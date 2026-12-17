@@ -652,6 +652,7 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
         view.wear.inEar = true;
         view.noise = earbuds::NoiseMode::Off;
         g_app.earbudsPreviewUntil = GetTickCount64() + 6000; // out, three seconds, and back in
+        ForBars([&](Bar& bar) { bar.SetEarbuds(view); });   // the capsule reads the pair from the bar's own entry
         ShowEarbudsCapsule(view);
         return true;
     }

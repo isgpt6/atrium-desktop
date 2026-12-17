@@ -9,8 +9,6 @@ namespace atrium {
 
 namespace {
 
-constexpr float kH = 52;    // the capsule's height
-constexpr float kRadius = kH / 2;
 constexpr float kPadX = 18; // the glass's own breathing room
 constexpr float kIcon = 30; // the buds' square
 constexpr float kIconGap = 12;
@@ -120,7 +118,7 @@ EarbudsPopup::EarbudsPopup(HINSTANCE instance) : surface_(instance, L"Atrium Ear
     surface_.paint = [this](Canvas& c) { Paint(c); };
     surface_.message = [this](UINT m, WPARAM w, LPARAM l, LRESULT& r) { return Message(m, w, l, r); };
     surface_.onDismiss = [this] { Hide(); };
-    surface_.SetRadius(kRadius);
+    surface_.SetRadius(kDefaultH / 2);
 }
 
 EarbudsPopup::~EarbudsPopup()
@@ -131,10 +129,10 @@ EarbudsPopup::~EarbudsPopup()
     }
 }
 
-void EarbudsPopup::Show(earbuds::View view, RECT bar)
+void EarbudsPopup::Show(earbuds::View view, RECT anchor)
 {
     view_ = std::move(view);
-    bar_ = bar;
+    anchor_ = anchor;
     worn_ = view_.connected && view_.wear.known && view_.wear.inEar;
     if (const HWND h = surface_.Hwnd())
         KillTimer(h, kFoldTimer);
@@ -182,8 +180,27 @@ void EarbudsPopup::Hide()
 
 void EarbudsPopup::Place()
 {
-    const RECT r = PopupRect(bar_, D2D1::SizeF(kW, kH), PopupAlign::Center);
-    const POINT origin{(r.left + r.right) / 2, r.bottom};
+    // The capsule sits inside the bar, exactly over the earbuds entry: same height as the icon's
+    // plate and on the same line, so the entry itself reads as blossoming left and right (a Dynamic
+    // Island on the dock) rather than a bubble above it. An empty anchor (the entry vanished) falls
+    // back to the centre above the primary work area.
+    RECT anchor = anchor_;
+    if (IsRectEmpty(&anchor)) {
+        HMONITOR mon = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(mon, &mi);
+        const RECT& wa = mi.rcWork;
+        anchor = RECT{(wa.left + wa.right) / 2, wa.bottom, (wa.left + wa.right) / 2 + 1, wa.bottom + 1};
+    }
+    const float s = PopupScale(anchor);
+    const int anchorH = anchor.bottom - anchor.top;
+    h_ = anchorH > 0 ? float(anchorH) / s : kDefaultH; // the plate's height, back in content DIP
+    const int w = int(std::lround(kW * s));
+    const int h = int(std::lround(h_ * s));
+    const int cx = (anchor.left + anchor.right) / 2;
+    const int cy = (anchor.top + anchor.bottom) / 2; // on the icon's own centre line, inside the bar
+    const RECT r{RECT{cx - w / 2, cy - h / 2, cx - w / 2 + w, cy - h / 2 + h}};
+    const POINT origin{cx, cy};
     surface_.Show(r, false, origin, false); // no DWM pop: the capsule opens out of its own middle
 }
 
@@ -257,9 +274,9 @@ void EarbudsPopup::PaintCell(Canvas& c, const earbuds::Cell& cell, float x)
     const Theme& t = c.theme;
     const bool known = cell.known && cell.percent >= 0;
     const int pct = std::clamp(cell.percent, 0, 100);
-    c.Battery(D2D1::RectF(x, kH / 2 - kBatH / 2, x + kBatW, kH / 2 + kBatH / 2), known ? pct : 0, cell.charging, LevelInk(cell, t));
+    c.Battery(D2D1::RectF(x, h_ / 2 - kBatH / 2, x + kBatW, h_ / 2 + kBatH / 2), known ? pct : 0, cell.charging, LevelInk(cell, t));
     const std::wstring text = known ? std::to_wstring(pct) + L"%" : std::wstring(L"\u2014");
-    c.Text(text, D2D1::RectF(x + kBatW + kTextGap, kH / 2 - 11, x + kBatW + kTextGap + kTextW, kH / 2 + 11), kTextSize, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    c.Text(text, D2D1::RectF(x + kBatW + kTextGap, h_ / 2 - 11, x + kBatW + kTextGap + kTextW, h_ / 2 + 11), kTextSize, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
 }
 
 void EarbudsPopup::Paint(Canvas& c)
@@ -276,28 +293,29 @@ void EarbudsPopup::Paint(Canvas& c)
     }
 
     const float open = std::clamp(open_, 0.f, 1.06f);
-    const float w = kH + (kW - kH) * open;
-    shape_ = D2D1::RectF((kW - w) / 2, 0, (kW + w) / 2, kH);
+    const float radius = h_ / 2;
+    const float w = h_ + (kW - h_) * open;
+    shape_ = D2D1::RectF((kW - w) / 2, 0, (kW + w) / 2, h_);
     ShapeDip glass{};
     glass.rect = shape_;
-    glass.radius = kRadius;
+    glass.radius = radius;
     surface_.SetShapes({glass}, moving);
     surface_.SetRegion(shape_);
 
     const Theme& t = c.theme;
     if (c.panel)
-        c.Fill(shape_, kRadius, t.panel);
+        c.Fill(shape_, radius, t.panel);
 
     // The pair rides from the middle of the dot to the head of the capsule.
     const float iconCx = kW / 2 + (kPadX + kIcon / 2 - kW / 2) * std::min(open, 1.f);
-    PaintBuds(c, D2D1::RectF(iconCx - kIcon / 2, (kH - kIcon) / 2, iconCx + kIcon / 2, (kH + kIcon) / 2), 1.f);
+    PaintBuds(c, D2D1::RectF(iconCx - kIcon / 2, (h_ - kIcon) / 2, iconCx + kIcon / 2, (h_ + kIcon) / 2), 1.f);
 
     // The charge follows once the glass has room for it.
     const float body = std::clamp((open - 0.45f) / 0.45f, 0.f, 1.f);
     if (body > 0.01f) {
-        c.BeginGroup(body, 1.f, kW / 2, kH / 2);
+        c.BeginGroup(body, 1.f, kW / 2, h_ / 2);
         c.Clip(shape_);
-        c.Line(kDividerX + 0.5f, kH / 2 - 11, kDividerX + 0.5f, kH / 2 + 11, t.divider, 1);
+        c.Line(kDividerX + 0.5f, h_ / 2 - 11, kDividerX + 0.5f, h_ / 2 + 11, t.divider, 1);
         PaintCell(c, view_.cells.left, kCellsX);
         PaintCell(c, view_.cells.right, kCellsX + kCellW + kCellGap);
         c.Unclip();

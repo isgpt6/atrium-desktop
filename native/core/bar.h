@@ -107,6 +107,10 @@ public:
     // ones appears while `view.connected` and goes when it drops, so the bar never shows a pair that
     // is not there.
     void SetEarbuds(const earbuds::View& view);
+    // The in-ear capsule: `open` grows the #earbuds entry into the charge capsule (the pair just
+    // went into an ear); false folds it back to the bare icon. The entry itself only shows while a
+    // pair is connected, so this is a no-op without one.
+    void SetEarbudsCapsule(bool open);
     // The foreground window's input (中/a/A) in the input method entry; empty: not known.
     void SetIme(const std::wstring& glyph);
     // The app at `index` (0-based, in bar order) as a click on it would (Win + digit).
@@ -207,7 +211,8 @@ private:
     static constexpr UINT_PTR kAudioFeedbackTimer = 9;
     static constexpr UINT WM_BAR_LAYOUT = WM_APP + 0x71; // defer DPI relayout until SetWindowPos returns
     static constexpr UINT_PTR kTooltipTimer = 1, kFileHoverTimer = 2, kGuardTimer = 3, kSlideTimer = 4, kPointerTimer = 5, kDisplayTimer = 6, kCoverTimer = 7,
-                              kNearTimer = 8;
+                              kNearTimer = 8, kEarbudsCapsuleTimer = 10;
+    static constexpr UINT kEarbudsCapsuleDwellMs = 3000; // how long the capsule stays open before folding back
     static constexpr UINT kGuardMs = 1000, kPointerMs = 50, kNearMs = 16, kCoverMs = 50;
     static constexpr UINT kTooltipDelayMs = 450, kPreviewSwapMs = 60, kFileHoverDelayMs = 600;
     static constexpr DWORD kLeaveMs = 500;
@@ -389,6 +394,7 @@ private:
     std::wstring musicTip_;
     SystemStatus status_;
     earbuds::View earbuds_;
+    bool earbudsCapsule_ = false; // the in-ear capsule is open: the #earbuds entry is grown wide
     bool belowTray_ = false;   // yielded to the system taskbar the user is using
     bool trayHeldUp_ = false;  // the system taskbar is up without the user (logged once)
     HWND previousForeground_ = nullptr;
