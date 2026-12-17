@@ -11,7 +11,7 @@
 
 `isgpt6/atrium-desktop` 是上游 `wynter-yaxley/atrium-desktop` 的 **fork**。Atrium 是一个 Windows 桌面状态栏工具（C++ 原生 + C# 设置界面）。
 
-本 fork 在保留上游全部功能的前提下，加了 4 批定制（见 §4）。**这是单人自用项目**，不是面向公众的产品：不需要严格的语义化版本仪式，但版本号规则必须守，否则内置更新检查会把用户引向错误版本。
+本 fork 在保留上游全部功能的前提下，加了 4 批定制（见 §4），并已于 2026-12-17 同步上游 v3.3.0。**这是单人自用项目**，不是面向公众的产品：不需要严格的语义化版本仪式，但版本号规则必须守，否则内置更新检查会把用户引向错误版本。
 
 | 项 | 值 |
 | --- | --- |
@@ -54,13 +54,13 @@ curl -s -x socks5h://127.0.0.1:10808 -H "Authorization: Bearer $TOKEN" \
 
 | 项 | 状态 |
 | --- | --- |
-| HEAD | *(随本轮同步更新)* |
-| 版本号 | `3.2.3`（本地已编通 534/534 单测，正在走轻量 CI 发版） |
-| 正式 Release | `v3.2.2`（2026-12-09 09:08 UTC 发布，`v3.2.3` 待推 tag 后生成） |
+| HEAD | `25a2b8c`（2026-12-17：合并上游 v3.3.0 + 耳机胶囊入库 + 合并修复，已推 origin/main） |
+| 版本号 | `3.3.1`（上游 v3.3.0 → 本 fork 3.3.x；本地 699 单测全过，`LOCAL_VERIFY_OK`，**尚未打 tag / 未发 Release**） |
+| 正式 Release | `v3.2.3`（当前最新非 pre-release；`v3.3.1` 待用户确认后推 tag） |
 | 作废 Release | `v3.3.0`、`v3.3.2` —— 代码已并入 3.2.2，tag 与 Release 保留但**已标 pre-release**，不再作为版本依据 |
-| 历史正式版 | `v3.2.1`（性能优化，符合规则，保留） |
-| 发布包 SHA-256 | `7c36c065b0af536b9ed6f8d2853d87d5b21f8da4afa43eb995a16d9d90b961bd` |
-| 部署体积 | 200.7 MB / 495 文件，含 `package-manifest.json`（494 条 SHA-256） |
+| 历史正式版 | `v3.2.1`（性能优化）、`v3.2.2`、`v3.2.3`（EncoDeck 弹窗） |
+| 部署状态 | `D:\桌面美化\Atrium\` 已部署 3.3.1（Atrium.exe 3.3.1 / AtriumIndexer.exe 3.3.1.4 / Settings 3.3.1.0），2026-12-17 启动运行正常；部署前全量备份在 `D:\桌面美化\_backup_atrium_pre330\`（507 文件 / 262.5 MB） |
+| CI | `build` 与 `codeql` 正在 `25a2b8c` 上运行（2026-12-17 14:34 触发）；结论以 GitHub Actions 为准 |
 
 > `v3.3.0` / `v3.3.2` 的来历：本 fork 早期自行升了次版本号，违反了"前两位跟上游"的规则。处置方式是**不重写历史**，把两个 Release 标 pre-release，把代码并进 `3.2.2`。**不要再删 tag 或改 tag 指向**，已发布的号只增不减。
 
@@ -68,11 +68,12 @@ curl -s -x socks5h://127.0.0.1:10808 -H "Authorization: Bearer $TOKEN" \
 
 ## 4. 已落地的定制（同步上游时逐项保住）
 
-1. **深度性能优化** — AVX2 / LTO-data 编译选项、零分配栏位 diff、时钟缓存。清单在 `AI_COLLABORATION.md` §2.1。
-2. **自更新源切换** — 3 处 URL 指向 `isgpt6/atrium-desktop`，不是上游。同步时务必核查。
-3. **外接显示器亮度（DDC/CI）** — §2.3。
-4. **OPPO 蓝牙耳机模块** — §2.4。纯矢量绘制、`ATRIUM_EARBUDS_TRACE=1` 抓包、`ATRIUM_EARBUDS_DEMO=1` 假数据调试。机型常量已从真机抓包确认（降噪 `0` 关 / `5` 降噪 / `2` 通透），仅剩 `ParseWear` 一处 `stage0-air4pro:` 占位。
-5. **设置窗口前台激活修复（`220c51e`）** — 见 §8，这是本文写就前最后一次改动。
+1. **深度性能优化** — AVX2 / LTO-data 编译选项、零分配栏位 diff、时钟缓存。清单在 `AI_COLLABORATION.md` §2.1。上游 v3.3.0 已自带时钟缓存（`bar_render.cpp` 的 `ClockCache`）与后台图标工作线程（`TaskIconWorker`），按"上游已吸收以更清晰者为准"取了上游实现；AVX2 编译选项与 fork 的内容键缓存仍是本 fork 独有。
+2. **自更新源切换** — 3 处 URL 指向 `isgpt6/atrium-desktop`，不是上游。同步时务必核查（2026-12-17 已核查 ✓）。
+3. **外接显示器亮度（DDC/CI）** — **已退役**：上游 v3.3.0 原生提供每显示器亮度（「显示器」页，内置屏 WMI + 外接屏 DDC/CI），fork 的 `ddc_brightness` 平行实现于 2026-12-17 同步时删除，避免重复滑条与 I2C 争用。不要再恢复。
+4. **OPPO 蓝牙耳机模块** — §2.4。纯矢量绘制、`ATRIUM_EARBUDS_TRACE=1` 抓包、`ATRIUM_EARBUDS_DEMO=1` 假数据调试。机型常量已从真机抓包确认（降噪 `0` 关 / `5` 降噪 / `2` 通透），仅剩 `ParseWear` 一处 `stage0-air4pro:` 占位。2026-12-17 起：入耳胶囊已作为任务栏布局条目入库（`db566ba`），开盖卡片 / 胶囊 / 面板 / 设置页预览全套保留。
+5. **设置窗口前台激活修复（`220c51e`）** — 见 §8。2026-12-17 同步时并入上游新的 `ActivateExistingWindow`（AttachThreadInput 挂接保留在函数内）。
+6. **外设电量** — 数据层（`bluetooth_batteries` 融合 2.4 GHz HID，`hid_batteries`）保留；桌面「外设电量」小组件保留，但 `Peripherals`  kind 现在直接用上游 `PaintBluetooth` 的面绘制（与蓝牙小组件同一视觉），设置画廊的独立「外设」预览已删（`fe129d6`）；控制中心的外设顶栏随 v3.3.0 重做退役（上游蓝牙页原生显示电量）。
 
 ---
 
@@ -162,6 +163,10 @@ AttachThreadInput(GetCurrentThreadId(), fgThread, false);
 1. **开机自启写不进 `HKCU\Run`**：联想电脑管家会拦截写入，`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 会保持为空，且**不报错**。重装后需要用户手动添加，或先退出管家。
 2. **重装会清空用户配置**：`%LOCALAPPDATA%` 下的设置被清掉。备份在 `D:\桌面美化\_backup_atrium_20261209\`（旧安装 202 MB + LocalAppData 412 KB），需要时从那里还原。
 3. **桌面优化相关脚本**：`D:\桌面美化\Apply-HostOptimization.ps1`（GPU 首选项锁定）、`D:\桌面美化\Monitor-Atrium.ps1`（性能/资源/管道延迟审计）。
+4. **v3.3.0 合并教训（2026-12-17）**：
+   - **自动合并会静默丢掉上游的行**：本次丢了 `desktop_widgets.h` 的 `bluetooth_` 成员声明（C++ 编译期才暴露）。以后合并完，对每个双方都改过的文件跑 `git diff upstream/main -- <file>`，确认差异只剩 fork 有意的增量。
+   - `build-tests.bat` 曾硬编码旧机器的 scratch 路径，本地永远跑不到测试；已改为按脚本自身位置取仓库根（`%~dp0..`，注意只有一级 `..`）。
+   - 改耳机轮询周期（`earbuds_config.h` 的 `poll`）必须同步 `earbuds_protocol.cpp` 的 `AsksAgainOnlyWhenThePollIsDue`：ee2c9db 把 30s 改 3s 时没动测试，坏了整整一周才被发现。
 
 ---
 
@@ -169,12 +174,12 @@ AttachThreadInput(GetCurrentThreadId(), fgThread, false);
 
 | # | 事项 | 说明 |
 | --- | --- | --- |
-| 1 | 确认 `220c51e` 的 CI 最终结论 | run `48271057075`，重点看 `Verify packaged portable zip` |
-| 2 | 人工验证托盘激活 | CI 不覆盖前台断言，必须手动点一次 |
-| `NOTICE`、`AI_COLLABORATION.md`、`CHANGELOG.md`、`README*.md` | 已补齐 GPL-3.0 协议出处 `NOTICE`、统一 AI 总说明与交接规范、修正 8 处版本号表述及 `3.2.2` 发布状态 |
-| CI/CD 与本地检验 | 已按“本地 VS BuildTools 快检（`.tools/verify-local.bat`）+ 云端 `-DiffOnly` 轻量化门禁”改写 |
-| 7 | README 缺耳机面板截图 | 有 `ATRIUM_EARBUDS_DEMO=1` 可造图 |
-| 8 | 开机自启需用户手动加 Run 项 | 见 §9.1 |
+| 1 | 确认 `25a2b8c` 的 CI 结论 | run `49993182944`（build）与 `49993182975`（codeql），2026-12-17 14:34 触发；本次合并 500+ 文件，tidy 耗时会长 |
+| 2 | 用户目视确认 3.3.1 新界面 | 入耳胶囊（148 宽 / L-R 标签）、Spotlight、新控制中心（行式模块、显示器页亮度）、触控；确认后推 tag `v3.3.1` 走 release 工作流 |
+| 3 | 人工验证托盘激活 | CI 不覆盖前台断言，必须手动点一次（220c51e 的修复已并入上游新函数，需重验） |
+| 4 | README 缺耳机面板截图 | 有 `ATRIUM_EARBUDS_DEMO=1` 可造图 |
+| 5 | 开机自启需用户手动加 Run 项 | 见 §9.1 |
+| 6 | `AtriumIndexer` 服务按需安装 | 仅在用户开启 Spotlight「增强搜索」时由更新程序提权安装；手动部署只放了 exe |
 
 ---
 

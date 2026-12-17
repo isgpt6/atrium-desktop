@@ -69,7 +69,9 @@
 
 此外，`.github/workflows/release.yml` 已移除 `--draft`，打标签通过测试后直接发布公开 Release，确保 `releases/latest` 接口可被客户端自动检测。
 
-### 2.3 外接显示器亮度（DDC/CI）
+### 2.3 外接显示器亮度（DDC/CI）—— 已退役（2026-12-17）
+
+> **状态**：上游 v3.3.0 原生提供每显示器亮度（控制中心「显示器」页：内置屏 WMI、外接屏 DDC/CI、主滑块调全部、不支持的屏标「不可调节」），功能覆盖且超过本节实现。同步 v3.3.0 时 fork 的 `ddc_brightness.{h,cpp}`、控制中心滑条集成与对应单测已删除，**不要再恢复**——两套 DDC 实现并存会造成重复滑条并争用 I2C 总线。以下内容仅存档。
 
 控制中心的亮度滑条原本只走 WMI（`WmiMonitorBrightness`），只触得到笔记本内置屏；合盖或「仅第二屏幕」时，拖动它调的是没人看的那块屏。外接屏的亮度是 DDC/CI 的 VCP `0x10` 特性，因此为每块应答该特性的屏各加一条滑条，位置在内置屏之下、声音之上，复用同一个 `PaintSlider`，观感与现有完全一致。
 
@@ -85,6 +87,8 @@
   - **`MainHeight`、`MaxHeight`、`MainShapes`、`PaintMain` 四处必须同步按 `ddc_.size()` 计算**；漏掉 `MaxHeight` 会把玻璃底边裁掉，漏掉 `MainShapes` 会出现没有玻璃的悬空滑条。
 
 ### 2.4 OPPO 耳机（Enco Air4 Pro）
+
+> **状态（2026-12-17，随 v3.3.0 同步更新）**：耳机 UI 已不在控制中心——入耳「灵动岛」胶囊是任务栏 `#earbuds` 条目原位展开的布局条目（`db566ba` 入库：`LayoutMetrics.earbudsExtraW`、`kCapsuleW=148`、弹簧 `earbudsCapsuleOpen_`、3 秒停留 + 4 秒再武装冷却）；开盖卡片（`earbuds_card`）、独立面板（`earbuds_panel`）、弹窗类（`earbuds_popup`，历史兼容保留）与设置页预览（`preview-earbuds` 管道操作）全套保留。另：桌面「外设电量」小组件的 `Peripherals` kind 现在直接用上游 `PaintBluetooth` 的面绘制（数据仍来自 fork 的 `bluetooth_batteries`，含 2.4 GHz HID），设置画廊的独立外设预览已删。
 
 控制中心与 Dock 上多了一对耳机：连上才出现，点图标开面板，链路建立时从状态栏右端升起一张 284×184 的卡片。协议移植自 EncoDeck（GPL-3.0）的**协议文档**，用 C++ 重写，不复制其 `.cs`、不引其二进制或图片素材（否则污染 MIT 仓库）。
 
