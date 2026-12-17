@@ -979,7 +979,8 @@ void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& sc
         const std::wstring text = known ? std::to_wstring(pct) + L"%" : std::wstring(L"\u2014");
         if (IDWriteTextFormat* f = Format(textSize, DWRITE_FONT_WEIGHT_NORMAL)) {
             brush->SetColor(FadeColor(ink, open * cellFade));
-            DrawUiText(d2d, dwrite_.get(), text, f, D2D1::RectF(x + batW + h * 0.12f, cy - h * 0.30f, x + batW + h * 0.12f + h * 0.78f, cy + h * 0.30f), brush.get());
+            DrawUiText(d2d, dwrite_.get(), text, f, D2D1::RectF(x + batW + h * 0.12f, cy - h * 0.30f, x + batW + h * 0.12f + h * 0.78f, cy + h * 0.30f),
+                       brush.get());
         }
         return x + batW + h * 0.12f + h * 0.78f;
     };

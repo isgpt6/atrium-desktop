@@ -28,7 +28,23 @@ namespace atrium {
 // and its apps' shortcuts gathered into a box (desktop organizers). Peripherals: the paired Bluetooth
 // and 2.4 GHz batteries, as four rings.
 // New kinds go last: HandleAddWidgetMessage accepts up to Peripherals.
-enum class WidgetKind { Clock, Calendar, Battery, Digital, System, Notes, Reminders, Photos, Weather, Bluetooth, Network, Music, DeskFiles, DeskApps, Peripherals };
+enum class WidgetKind {
+    Clock,
+    Calendar,
+    Battery,
+    Digital,
+    System,
+    Notes,
+    Reminders,
+    Photos,
+    Weather,
+    Bluetooth,
+    Network,
+    Music,
+    DeskFiles,
+    DeskApps,
+    Peripherals
+};
 enum class WidgetSize { Small, Medium, Large };
 // Glass: the bar's clear glass, its ink adapting to what shows through. Dusk: the same glass
 // dimmed by a dark veil, everything on it white (macOS's dimmed desktop widgets). Color: each
