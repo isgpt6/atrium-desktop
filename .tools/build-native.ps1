@@ -9,10 +9,11 @@ $sdk  = "C:\Program Files (x86)\Windows Kits\10"
 $sdkVer = "10.0.26100.0"
 
 # PATH
-$env:PATH = "$msvc\bin\Hostx64\x64;$bt\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64;$bt\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;$sdk\bin\$sdkVer\x64;$sdk\bin\x64;$env:PATH"
+$env:PATH = "$msvc\bin\Hostx64\x64;$bt\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;$sdk\bin\$sdkVer\x64;$sdk\bin\x64;$env:PATH"
 
 # INCLUDE
-$env:INCLUDE = "$msvc\include;$sdk\Include\$sdkVer\ucrt;$sdk\Include\$sdkVer\um;$sdk\Include\$sdkVer\shared;$sdk\Include\$sdkVer\winrt;$sdk\Include\$sdkVer\cppwinrt"
+$sdkInc = "$sdk\Include\$sdkVer"
+$env:INCLUDE = "$msvc\include;$sdkInc\ucrt;$sdkInc\um;$sdkInc\shared;$sdkInc\winrt;$sdkInc\cppwinrt"
 
 # LIB
 $env:LIB = "$msvc\lib\x64;$sdk\Lib\$sdkVer\ucrt\x64;$sdk\Lib\$sdkVer\um\x64"
