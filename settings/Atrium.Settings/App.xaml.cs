@@ -119,8 +119,6 @@ public partial class App : Application
         }
     }
 
-
-
     // A language change re-creates the window: every XAML string is loaded
     // again in the new language. The snapshots keep edits made while the save
     // was on its way, so the new window can show them as unsaved.
