@@ -924,16 +924,23 @@ void BarPainter::DrawItem(ID2D1DeviceContext2* d2d, const BarScene& scene, const
 
 void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, D2D1_COLOR_F ink)
 {
-    // A pill in the bar's own material, holding the two buds' charge. It blooms out of the entry's
-    // middle as the capsule's spring `earbudsCapsuleOpen_` rises from 0 to 1: the wash and the cells
-    // are clipped to the growing width, so the capsule reads as opening out of the icon.
+    // A region of the bar's own glass holding the pair's charge: it blooms out of the #earbuds entry's
+    // middle as the capsule's spring `earbudsCapsuleOpen_` rises from 0 to 1. Nothing is painted over
+    // the glass — the bar's refraction of the desktop shows through untouched — so the capsule is
+    // defined the way the design system defines every element on glass: a faint ink wash, an ink border.
     const float open = motion::EaseOut(earbudsCapsuleOpen_); // 0..1, eased like the neighbours' slide
+
+    // Dark ink on bright glass, light ink on dark glass: the tokens follow the bar's own ink.
+    const bool brightGlass = ink.r < 0.5f;
+    const D2D1_COLOR_F content = kit::Alpha(ink, brightGlass ? design::kInkText.dark : design::kInkText.light);
     auto levelInk = [&](const CapsuleCell& cell) -> D2D1_COLOR_F {
         if (!cell.known || cell.percent < 0)
-            return ink;
+            return content;
         if (cell.percent < 10)
-            return D2D1::ColorF(0xFF453A, open);
-        return cell.percent <= 20 ? D2D1::ColorF(0xFFD60A, open) : D2D1::ColorF(0x30D158, open);
+            return kit::PairColor(design::kColorRed, brightGlass);
+        if (cell.percent <= 20)
+            return kit::Argb(design::kColorOrange);
+        return kit::Argb(design::kColorGreen);
     };
     winrt::com_ptr<ID2D1SolidColorBrush> brush;
     if (FAILED(d2d->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), brush.put())))
@@ -949,49 +956,44 @@ void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& sc
     const D2D1_RECT_F pill = D2D1::RectF(cx - growW / 2, (plate.top + plate.bottom) / 2 - h / 2, cx + growW / 2, (plate.top + plate.bottom) / 2 + h / 2);
     const float radius = h / 2;
 
-    // The pill's wash, faint so the bar's glass reads through it; it blooms with the width too.
-    brush->SetColor(D2D1::ColorF(0, 0, 0, 0.14f * open));
+    // The glass stays glass: only a faint ink wash marks the region, at the hover plate's own opacity,
+    // so the bar's refraction of the desktop shows through the capsule untouched.
+    brush->SetColor(kit::Alpha(ink, (brightGlass ? design::kInkHover.dark : design::kInkHover.light) * open));
     d2d->FillRoundedRectangle(D2D1::RoundedRect(pill, radius, radius), brush.get());
 
-    // The charge cells: the battery reads as a battery (a real outline with its level), with a small
-    // L/R tag above it and a restrained percentage after it. They fade in once the pill has opened
-    // enough to hold them.
+    // The border is the capsule's edge: the bar's own ink, a token stronger than the wash, so the
+    // shape reads without any paint of its own.
+    brush->SetColor(kit::Alpha(ink, (brightGlass ? design::kInkBorder.dark : design::kInkBorder.light) * open));
+    d2d->DrawRoundedRectangle(D2D1::RoundedRect(pill, radius, radius), brush.get(), std::max(1.f, h * 0.018f), RoundStroke(d2d, &roundStroke_));
+
+    // The charge cells: a battery reads as a battery (a real outline with its level, coloured by the
+    // design system's red, orange and green), with a restrained percentage after it. They fade in once
+    // the pill has opened enough to hold them.
     const float pad = h * 0.34f;
     const float batW = h * 0.46f, batH = h * 0.46f;
-    const float tagSize = h * 0.24f;
-    const float textSize = h * 0.30f;
-    const float gap = h * 0.36f;
+    const float textSize = h * 0.28f;
+    const float gap = h * 0.30f;
     const float cellFade = motion::EaseOut(std::clamp((open - 0.5f) / 0.5f, 0.f, 1.f)); // cells appear once the pill has room
-    auto cell = [&](const CapsuleCell& c, const wchar_t* tag, float x) {
+    auto cell = [&](const CapsuleCell& c, float x) {
         const bool known = c.known && c.percent >= 0;
         const int pct = std::clamp(c.percent, 0, 100);
         const float cy = (pill.top + pill.bottom) / 2;
-        const D2D1_COLOR_F li = levelInk(c);
-        D2D1_COLOR_F cellInk = li;
-        cellInk.a *= cellFade;
+        D2D1_COLOR_F cellInk = levelInk(c);
+        cellInk.a *= open * cellFade;
         brush->SetColor(cellInk);
         DrawBatteryGlyph(d2d, brush.get(), D2D1::RectF(x, cy - batH / 2, x + batW, cy + batH / 2), cellInk, known ? pct : 0, c.charging);
-        // The side tag (L / R) rides just above the battery so the pair is distinguishable.
-        if (IDWriteTextFormat* tf = Format(tagSize, DWRITE_FONT_WEIGHT_NORMAL)) {
-            brush->SetColor(FadeColor(ink, 0.62f * open * cellFade));
-            DrawUiText(d2d, dwrite_.get(), tag, tf, D2D1::RectF(x, cy - h * 0.60f, x + batW, cy - h * 0.10f), brush.get());
-        }
         const std::wstring text = known ? std::to_wstring(pct) + L"%" : std::wstring(L"\u2014");
-        if (IDWriteTextFormat* f = Format(textSize, DWRITE_FONT_WEIGHT_NORMAL)) {
-            brush->SetColor(FadeColor(ink, open * cellFade));
+        if (IDWriteTextFormat* f = Format(textSize, DWRITE_FONT_WEIGHT_MEDIUM)) {
+            brush->SetColor(kit::Alpha(content, open * cellFade));
             DrawUiText(d2d, dwrite_.get(), text, f, D2D1::RectF(x + batW + h * 0.12f, cy - h * 0.30f, x + batW + h * 0.12f + h * 0.78f, cy + h * 0.30f),
                        brush.get());
         }
         return x + batW + h * 0.12f + h * 0.78f;
     };
     float x = pill.left + pad;
-    x = cell(scene.earbudsLeft, L"L", x);
-    // The divider between the pair, fading in with the cells.
-    brush->SetColor(FadeColor(ink, 0.35f * open * cellFade));
-    const float cy = (pill.top + pill.bottom) / 2;
-    d2d->FillRectangle(D2D1::RectF(x + gap / 2, cy - h * 0.22f, x + gap / 2 + std::max(1.f, h * 0.02f), cy + h * 0.22f), brush.get());
+    x = cell(scene.earbudsLeft, x);
     x += gap;
-    cell(scene.earbudsRight, L"R", x);
+    cell(scene.earbudsRight, x);
 }
 
 void BarPainter::DrawStatus(ID2D1DeviceContext2* d2d, const SystemStatus& st, D2D1_RECT_F r, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink, bool darkInk)

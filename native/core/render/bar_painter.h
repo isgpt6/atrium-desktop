@@ -172,9 +172,9 @@ private:
     void DrawStatusIcons(ID2D1DeviceContext2* d2d, const SystemStatus& st, D2D1_RECT_F r, float pitch, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink);
     void DrawStatusSpeakerIcon(ID2D1DeviceContext2* d2d, ID2D1Factory* factory, ID2D1StrokeStyle* round, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink, float l,
                                float mid, float h, float stroke, const SystemStatus& st);
-    // The in-ear capsule (the #earbuds entry grown wide): its glass pill, the two buds' charge and
-    // their icons, drawn in the bar's ink over `plate` (window px). It blooms out of the entry's
-    // middle as the capsule spring `earbudsCapsuleOpen_` rises.
+    // The in-ear capsule (the #earbuds entry grown wide): a region of the bar's own glass over `plate`
+    // (window px), marked by a faint ink wash and border so the refraction shows through untouched.
+    // It blooms out of the entry's middle as the capsule spring `earbudsCapsuleOpen_` rises.
     void DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, D2D1_COLOR_F ink);
     float MapX(float u) const; // base x -> displayed x under the magnification
 
