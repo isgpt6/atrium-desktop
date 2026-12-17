@@ -18,6 +18,11 @@
 | `highlight` | number | 0–1 | 0.80 | 边缘高光与玻璃下内容的鲜艳度 |
 | `shadow` | number | 0–1 | 0.30 | 投影浓度 |
 | `tint` | string | `#RRGGBB` | `#FFFFFF` | 染色 |
+| `materialTaskbar` | object / null | 见说明 | null | 任务栏自己的材质。对象含 `preset`、`transparency`、`blur`、`refraction`、`edge`、`dispersion`、`highlight`、`shadow`、`tint` 九项，键名、范围与上面的全局材质相同，缺少的项取全局材质的值；`null` 表示跟随全局材质（设置中心“材质”页选“全局”时调节的就是上面那组）。其他类型的值忽略。保存时总是写出这一键。没有单独列出的弹窗（通知、控制中心、托盘、日历、菜单等）始终使用全局材质 |
+| `materialStart` | object / null | 同 `materialTaskbar` | null | 开始菜单自己的材质，格式同 `materialTaskbar` |
+| `materialLaunchpad` | object / null | 同 `materialTaskbar` | null | 启动台自己的材质，格式同 `materialTaskbar` |
+| `materialSpotlight` | object / null | 同 `materialTaskbar` | null | 聚焦搜索自己的材质，格式同 `materialTaskbar` |
+| `materialWidgets` | object / null | 同 `materialTaskbar` | null | 桌面小组件自己的材质，格式同 `materialTaskbar` |
 | `cornerRadius` | number | 0–200 DIP | 30 | 绘制时不超过高度的一半 |
 | `width` | number | 200–8000 DIP | 1200 | `autoWidth` 关闭时的固定宽度，不超过工作区 |
 | `height` | number | 32–160 DIP | 60 | |
@@ -42,14 +47,17 @@
 | `barDodge` | bool | | false | 常驻（`never`）或全屏时隐藏（`fullscreen`）下开启：有普通窗口与任务栏区域重叠时自动滑出让开，指针移到屏幕边缘即可唤出；旧配置里的 `"autoHide": "dodge"` 会按此项迁移 |
 | `barReserve` | bool | | true | 仅常驻（`autoHide` 为 `never`）时：为窗口留出位置，栏占住屏幕边缘的一条（应用栏），最大化的窗口停在它前面；关闭时最大化窗口铺满全屏，栏浮在窗口上方 |
 | `barFullscreenHide` | bool | | true | 仅常驻时：全屏应用（全屏视频、F11）在前时栏让开，退出全屏后回来；最大化的窗口不算全屏。全屏游戏无论如何都会让开 |
+| `desktopIconsAvoid` | bool | | false | 桌面图标避让任务栏：位于任务栏可能占到的范围（离屏幕边缘 `margin` + `height` + `margin`；`autoWidth` 开着时为整条边，关着时为居中的固定宽度）里的桌面图标，连同桌面顺序（逐列、从上到下）在它之后的图标，依次移到之后最近的空格子，仍对齐桌面网格；之前的图标和后面不受影响的图标不动。没有图标在这个范围里就什么也不做。桌面新增文件时和每隔几秒检查一次；栏所在的显示器按 `dockDisplayMode` 定（`all` 与 `follow` 为全部显示器）。桌面开着“自动排列图标”时，Atrium 关掉桌面的自动排列、代为排列：按桌面的排序逐列紧排，跳过这个范围（桌面新增或删除文件、设置变化时先让桌面排序一次再排）；关闭此项或 Atrium 退出时把自动排列还给桌面（数据目录里的 `desktop-icons-arranging` 标记保证异常退出后下次启动也会还回）。没开自动排列时关闭此项后图标留在原处 |
 | `autoHide` | string | `never` / `fullscreen` / `always` | `fullscreen` | 栏的显示方式：常驻、全屏时隐藏（有最大化、全屏或分屏铺满屏幕的窗口时滑出屏幕，前面再开小窗口也不出来）、一直隐藏。隐藏时，指针移到栏下方的屏幕底边栏就出现，离开后收回 |
 | `barEdge` | string | `bottom` / `top` / `left` / `right` | `bottom` | 栏停靠的屏幕边缘：底部、顶部、左侧或右侧；其他值视为 `bottom` |
 | `statusStyle` | string | `ring` / `icons` | `ring` | 状态栏的样子：Wi-Fi 外面一圈电量或音量的圆环；或者像 Windows 任务栏那样并排的网络、音量、电池三个图标（自绘，跟随字色）。点按都打开控制中心 |
 | `menuBar` | bool | | false | 主显示器顶部的菜单栏（仿 macOS）：左侧是 Atrium，点击打开设置中心（对应 macOS 的苹果菜单位置）；右侧是 `menuBarItems` 选中的项目，图标统一用菜单栏的单色。占住屏幕顶部一条，最大化的窗口停在它下面；全屏应用在前时让开 |
 | `menuBarApps` | object[] | 与 `pins` 的项相同 | `[]` | 固定在菜单栏上的应用，排在右侧项目的左边，点击打开（已在运行就切到它的窗口）；在设置中心用启动台挑选；最多 16 个，没有 `path` 和 `aumid` 的项丢弃 |
-| `menuBarStyle` | string | `light` / `dark` / `transparent` / `system` | `light` | 菜单栏的样子：浅色、深色（系统亚克力模糊加对应底色）、透明（无底色，白字带光晕）、跟随系统（按 Windows 的深浅色模式在浅色和深色之间切换，系统切换时随之变化）；文字和图标都用该样式的单色。其他值视为 `light` |
-| `menuBarItems` | string[] | `atrium` / `settings` / `files` / `ime` / `weather` / `bluetooth` / `battery` / `network` / `control` / `clock` | 全部 | 菜单栏显示的项目：左侧的 Atrium（点击打开设置中心）、设置（Windows 设置）、文件（文件资源管理器），右侧的输入法、天气（图标和气温，点击打开 Windows 天气）、蓝牙、电池（只显示，不响应点击）、网络、控制中心、日期时间；按这里列出的固定顺序排列，未知项和重复项丢弃。电池只在有电池时显示（菜单栏在图标左边带百分比），蓝牙只在有蓝牙适配器时显示 |
-| `controlModules` | string[] | `stage` / `energysaver` / `darkmode` / `hotspot` / `dnd` / `airplane` | `["stage"]` | 控制中心的可选模块，按顺序排在投屏下面、亮度上面：台前调度、节电模式、深色模式（切换 Windows 和应用的深色/浅色主题）、移动热点、勿扰模式、飞行模式，每个是一块带开关的玻璃（两块一行，单出来的一块占整行）；未知项和重复项丢弃；旧的 `nightlight`（夜间模式）读作 `darkmode`。Wi-Fi、蓝牙、电池、投屏、亮度和声音固定显示，不在此列 |
+| `menuBarStyle` | string | `light` / `dark` / `transparent` / `system` | `light` | 菜单栏的样子：浅色、深色（系统亚克力模糊加对应底色）、透明（无底色，白字带光晕）、跟随系统（按 Windows 的深浅色模式在浅色和深色之间切换，系统切换时随之变化）；文字和系统控件随样式调整。其他值视为 `light` |
+| `menuBarMonochrome` | bool | true / false | `true` | 菜单栏右侧的固定应用和托盘图标使用单色。关闭后保留原色，纯黑或纯白的图标仍随背景调整明暗。 |
+| `menuBarItems` | string[] | `atrium` / `settings` / `files` / `sysmon` / `netspeed` / `tray` / `ime` / `weather` / `bluetooth` / `battery` / `network` / `spotlight` / `control` / `nowplaying` / `clock` | 除 `sysmon` / `netspeed` 外全部 | 菜单栏显示的项目：左侧的 Atrium（点击打开设置中心）、设置（Windows 设置）、文件（文件资源管理器），右侧的系统监控（可选，默认关闭：`sysmon` 显示 CPU/GPU/内存占用，`netspeed` 复用桌面小组件 `NetworkMonitor` 接口显示实时上传/下载网速）、托盘（点击打开与任务栏相同的托盘面板）、输入法、天气（图标和气温，点击打开 Windows 天气）、蓝牙、电池（只显示，不响应点击）、网络、聚焦搜索（放大镜，点击打开聚焦搜索）、控制中心、正在播放（与任务栏相同的五条律动条，只在有播放会话时出现，遵循 `nowPlayingShowPaused` 等筛选；点击打开正在播放卡片）、日期时间；按这里列出的固定顺序排列（与任务栏上对应入口的先后一致），未知项和重复项丢弃。天气、蓝牙、电池、网络始终在列（读入时补上），设置中心不再提供它们的开关；其余右侧项目的开关在各自功能页的“在菜单栏显示”（`sysmon` 与 `netspeed` 在菜单栏页右侧栏的“系统监控”分组）。电池只在有电池时显示（菜单栏在图标左边带百分比），蓝牙只在有蓝牙适配器时显示 |
+| `controlRows` | string[] | 每行 `格局:模块,模块,…`；格局 `wide`（一块整行宽磁贴）/ `pair`（两块磁贴）/ `left`（磁贴在左、两个圆形按钮）/ `right`（两个圆形按钮、磁贴在右）/ `four`（四个圆形按钮）；模块 `stage` / `energysaver` / `darkmode` / `hotspot` / `dnd` / `airplane` / `hideicons` / `screenshot` / `record` / `calculator` / `settings`，空着的格子写空 | `["wide:stage"]` | 控制中心的可选模块，排在投屏下面、亮度上面，一行四格，最多 8 行。放在圆形格子里的模块显示为只有图标的圆形按钮，放在磁贴格子里的显示为磁贴（图标、名称和状态）。台前调度、节电模式、深色模式、移动热点、勿扰模式、飞行模式、隐藏桌面图标是开关；截屏、录屏（截图工具）、计算器、设置（Windows 设置）是按下即打开的动作。格子没填满的行绘制时收拢：剩一个是整行宽磁贴，两个是两块磁贴，三个是一块磁贴加两个圆形按钮，全空的行不画。未知格局的行丢弃，多出的格子截掉、缺的补空；未知模块和已出现过的模块（每个模块只能出现一次）置空；旧的 `nightlight` 读作 `darkmode`。没有此键但有旧的 `controlModules`（模块列表）时，按两个一行读成 `pair`，单出来的一个读成 `wide`。Wi-Fi、蓝牙、电池、投屏、亮度和声音固定显示，不在此列 |
+| `controlButtonSize` | number | 56–70 | 60 | 控制中心圆形按钮的直径（DIP，整数，超出范围截断）；所在的行高 70，圆形按钮在格子里水平、垂直都居中 |
 | `iconSize` | number | 16–64 DIP | 30 | 任务栏图标边长 |
 | `iconSpacing` | number | 2–40 DIP | 5 | 相邻图标底板之间的间距，应用图标与右侧的托盘、状态、时钟、通知等入口一同排布；图标太多、栏放不下时仍会先收紧这个间距，再收窄底板，最后才收进溢出入口 |
 | `magnify` | number | 1–2 | 1.7 | 悬停放大：指针下图标的缩放倍数，相邻图标按波形放大；1 为关闭 |
@@ -60,10 +68,15 @@
 | `nearLeave` | number | 2–200 | 48 | 触发区：已响应后指针退到多远（DIP）才收回；与 `nearEnter` 各自独立，可以小于它 |
 | `autoWidth` | bool | | true | 宽度随内容伸缩，最大不超过所在屏幕的工作区宽度；关闭时固定为 `width` |
 | `showRunning` | bool | | true | 显示未固定但正在运行的应用 |
-| `showLaunchpad` | bool | | true | 开始徽标旁的启动台入口 |
-| `launchpadMaterial` | string | `bar` / `tint` | `bar` | 启动台的材质：跟随任务栏的玻璃，或玻璃上加一层黑色蒙版（原色） |
+| `launchpad` | bool | | true | 启动台（仿 macOS Launchpad）：分屏展示所有应用与分组；关闭时任务栏入口与快捷键均停用，保留各自偏好 |
+| `showLaunchpad` | bool | | true | 在任务栏显示启动台入口（开始徽标旁）。`launchpad` 总开关关闭时，任务栏入口和快捷键均停用，保留各自偏好 |
+| `launchpadMaterial` | string | `bar` / `tint` | `bar` | 启动台的样子：玻璃（`materialLaunchpad`，没有时为全局材质），或同一块玻璃上加一层黑色蒙版（原色） |
 | `launchpadLayout` | string | `window` / `fullscreen` | `window` | 启动台的样子：屏幕中间的一个窗口；或像 macOS 那样铺满整个屏幕（跟随任务栏时是一层模糊桌面的玻璃，原色时再加黑色蒙版），图标更大 |
+| `launchpadShortcut` | string | `alt+backquote`（Alt+`，Esc 下面那个键）/ `alt+l` / `off` | `alt+backquote` | 开启启动台后，打开（再按一次关闭）启动台的快捷键可独立于任务栏图标使用，在指针所在的显示器上打开；两个都是两键组合，不和 Windows、中文输入法和聚焦搜索（Alt+Space / Ctrl+Space）的快捷键重叠（日文输入法在美式键盘上用 Alt+` 切换全半角，这时可改用 Alt+L）；`off` 仅关闭快捷键 |
 | `launchpadHideLabels` | bool | | false | 隐藏启动台图标下方的应用和文件夹名称（悬停时在浮标中显示） |
+| `spotlight` | bool | | true | 聚焦搜索（仿 macOS Spotlight）：屏幕上方一条玻璃搜索框，输入即可找到应用、Windows 设置与工具，以及文件和文件夹（个人文件夹；装有增强搜索服务 AtriumIndexer 时为所有本地磁盘，该服务不属于设置项） |
+| `showSpotlight` | bool | | true | 在任务栏显示聚焦搜索。`spotlight` 总开关关闭时，任务栏、菜单栏和快捷键均停用，保留各自偏好。 |
+| `spotlightShortcut` | string | `alt+space` / `ctrl+space` / `off` | `alt+space` | 开启聚焦搜索后，快捷键可独立于两个图标使用。`off` 仅关闭快捷键。 |
 | `showNowPlaying` | bool | | true | 任务栏正在播放媒体入口（仅在存在媒体会话时出现） |
 | `nowPlayingShowPaused` | bool | | true | 媒体会话暂停时是否在任务栏保留正在播放入口 |
 | `nowPlayingMotion` | string | `off` / `subtle` / `normal` / `vivid` | `normal` | 正在播放入口五根竖杠的波形动效幅度 |
@@ -78,17 +91,19 @@
 | `dockDisplayMode` | string | `primary` / `follow` / `fixed` / `all` | `follow` | 单个 Dock 在其他屏幕底边停留后唤出（默认，只有接了两块以上屏幕时才查看指针）；仅主屏；固定屏幕；或每个扩展显示器常驻一条任务栏 |
 | `dockDisplayDelay` | number | 100–2000 ms | 450 | 跨屏唤出的连续停留时间；拖动图标、文件或使用弹出面板时不切屏 |
 | `dockDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | `fixed` 模式的目标；空值跟随系统主屏；断开后临时使用主屏，保留 ID 供重连恢复 |
-| `desktopDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | 小组件以及 `stageDisplayMode` 为 `desktop` 时台前调度使用的屏幕，独立于 Dock；空值跟随系统主屏；切换前恢复原屏幕中台前调度收起的窗口 |
+| `desktopDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | `widgetDisplayMode` 为 `desktop` 时小组件以及 `stageDisplayMode` 为 `desktop` 时台前调度使用的屏幕，独立于 Dock；空值跟随系统主屏；切换前恢复原屏幕中台前调度收起的窗口 |
 | `taskbarApps` | string | `all` / `primaryAndWindow` / `window` | `all` | 运行中的应用分别显示在所有任务栏、系统主屏和窗口所在屏、或仅窗口所在屏；固定应用保留，运行标记和预览只使用符合规则的窗口 |
 | `taskbarRightPrimaryOnly` | bool | | false | 仅在系统主屏显示任务栏右侧元素；副屏隐藏托盘、状态圆环、时钟日期、通知入口及分隔线，不保留占位；各元素原有的显示开关保持不变，也适用于跨屏唤出和固定显示器模式 |
 | `windowsContextMenu` | bool | | true | 图标右键菜单显示 Windows 风格的内容：程序自己的跳转列表（已固定、常用、最近使用的文件夹和工作区、任务），以及“以管理员身份运行”“属性”；关闭后恢复 Atrium 原来的菜单。旧配置没有这一项时为开启 |
 | `taskbarAppVolumeStep` | number | 1–20，四舍五入为整数 | 2 | 任务栏应用音量每格滚轮的变化幅度（百分点）；仅在 taskbarAppVolume 开启时生效。旧配置缺省为 2，非法类型保留原值，越界值限制在范围内。 |
 | `taskbarAppVolume` | bool | | false | 在应用图标上滚轮调节音量（默认每格 2 个百分点，步长由 taskbarAppVolumeStep 控制），Ctrl + 左键切换静音；中键和 Shift + 左键仍新开实例。匹配所有活动输出设备上的应用会话并显示反馈；共用浏览器音频身份的网页应用不单独控制，不支持独占模式音频。 |
 | `clickWindowPicker` | bool | | false | 点击多窗口图标直接展开窗口预览（需要打开时生效，默认关闭以保留依次切换窗口）；不拦截 `Shift + 左键` 新开实例，且开始拖动排序时自动收起预览 |
+| `touchGestures` | bool | | true | 触屏输入与手势：任务栏响应 `WM_POINTER*`（以及 `WM_TOUCH` 回退），触摸时短暂扩大命中区、抑制兼容鼠标误触发并可唤出自动隐藏的任务栏；轻点等效左键点击，向内滑动打开开始菜单、向外滑动打开通知中心；弹出面板（开始菜单、通知中心、控制中心、日历等）纵向拖动转为滚轮滚动，启动台触摸横向拖动翻页而不误拎起图标重排。关闭后沿用系统兼容鼠标事件 |
 | `notifyTimeout` | number | 3–30 s | 6 | 通知弹出后停留的时间（指针停在卡片上时不计时；`notifyAlways` 开启时忽略） |
 | `notifyAlways` | bool | | false | 通知弹出后一直显示，直到手动关闭或全部清除（开启后忽略 `notifyTimeout`） |
 | `notifyPlacement` | string | `dock` / `topLeft` / `topRight` / `bottomLeft` / `bottomRight` | `dock` | 默认在任务栏上方堆叠；角落模式下，弹窗和铃铛打开的通知中心均固定在系统主屏工作区的该角，最新的一条贴着角落，新通知从所在一侧的屏幕边缘淡入，已有通知平滑让位（上方的角向下、下方的角向上）；通知中心的操作区在靠角的一端（上方的角在列表上方，下方的角在列表下方），超出屏幕高度可滚动 |
 | `notifyHideBody` | bool | | false | 隐藏通知正文；同时把通知窗口排除在截图和屏幕共享之外 |
+| `notifyShowIcon` | bool | | true | 在通知卡片左侧显示来源应用图标并采用紧凑横幅排版（取不到图标时显示柔和铃铛徽章；关闭后恢复纯文字三行卡片） |
 | `notifyFullscreen` | bool | | false | 全屏应用在前（例如全屏视频、浏览器 F11）时也弹出通知卡片；游戏在前时不弹出 |
 | `notifyListener` | bool | | true | 通过 UserNotificationListener 把其他应用的 Windows 通知显示为 Atrium 卡片（系统横幅仍会出现，除非用户在 Windows 里关闭该应用的横幅）；微信、QQ、飞书、企业微信、钉钉的通知由各自的开关决定 |
 | `notifyWeChat` | bool | | true | 读取微信的会话列表（UI 自动化，只读），非免打扰会话有新的未读消息时显示卡片；窗口打开过一次后，关到托盘也能读到会话名与摘要；读不到时，微信为消息闪烁即显示“微信 · 新消息” |
@@ -100,12 +115,19 @@
 | `notifyDingTalk` | bool | | true | 钉钉的消息：同上，“钉钉 · 新消息” |
 | `attentionLight` | bool | | true | 应用请求注意（窗口或托盘图标闪烁，例如新消息）时，任务栏图标底板亮白色、运行圆点变白，直到切到该应用；指针停在该图标上或放大波及它时暂时隐藏 |
 | `attentionBounce` | bool | | false | 应用开始请求注意时，任务栏图标跳动三下（与启动时的跳动相同）；指针停在该图标上时不跳 |
+| `moonrise` | bool | | true | 浮标通知：栏收起期间应用请求注意时，沿 Dock 所在的屏幕边缘显现薄海面；应用图标从海面之下浮起、界面/振荡/稳定漂浮后回落沉入海面。游戏时由 `moonriseGameHide` 控制。关闭时已在屏幕上的浮标立即收起 |
+| `moonriseGameHide` | bool | | true | 游戏时隐藏浮标；前台全屏游戏时安静 |
+| `moonNoAutoFall` | bool | | false | 不自动回落：稳定期结束后进入低浮期，图标半没入水中并降低不透明度，海面同时变淡；只有点击该图标打开应用才回落。关闭时沿用原有稳定期结束自动回落 |
+| `moonClickThrough` | bool | | false | 浮标点击穿透。关闭时仅在稳定期点击浮标召出对应应用；开启时不接收点击 |
+| `moonQuality` | string | balanced / best / none | balanced | 浮标画质：平衡、最佳、无效果（30 fps、关闭粒子/波光/彩虹） |
+| `moonEdge` | string | dock / bottom | dock | 海面边缘：跟随 Dock 所在边或固定到屏幕底边 |
 | `barBadges` | bool | | true | 在任务栏图标右上角显示未读消息角标（微信、网页应用及在标题中给出未读数的邮件和聊天软件） |
 | `bar` | bool | | true | 玻璃任务栏模块：关闭时栏的窗口隐藏，开始菜单、托盘、控制中心、日历与通知中心随之关闭，通知来源停止接收（Windows 自己的横幅照常出现），`hideTaskbar` 与 `hideBanners` 不再生效；渲染线程继续为小组件与菜单绘制玻璃。与 `widgets`、`stageManager` 互不依赖 |
 | `widgets` | bool | | true | 桌面小组件；布局由 Core 存于 `widgets.json`（D35）。中号时钟和中号数字时钟的世界时钟城市可在小组件右键菜单“更改城市…”里逐个换，存为该小组件的 `cities`（城市名数组，按显示顺序；没有这一项时用北京、东京、伦敦、纽约，数字时钟用后三个） |
+| `widgetDisplayMode` | string | `all` / `desktop` | `all` | 桌面小组件的多显示器模式：`all`（默认，每个已连接显示器各自独立显示小组件，首次接入的显示器从桌面显示器复制初始布局与内容，之后独立维护，拔出隐藏保留、重连恢复）；`desktop`（仅在 `desktopDisplay` 指定的桌面显示器上显示，其余显示器的小组件隐藏保留） |
 | `widgetsOnRight` | bool | | false | 小组件逻辑网格从右侧排布；切换时镜像现有列，不改写 `widgets.json` |
 | `widgetBackdrop` | string | `desktop` / `wallpaper` | `desktop` | 小组件玻璃的背景：实时抓取桌面窗口，或直接读取壁纸图片（省电）；都不含上层窗口（D38） |
-| `widgetMaterial` | string | `glass` / `dusk` / `color` | `glass` | 小组件的材质：任务栏的玻璃（墨色随玻璃变化）；暮色（同一块玻璃压上 22% 的黑，文字与图标全白，单色）；原色（不渲染玻璃，不透明的白底与浅色模式强调色，天气小组件为随天气变化的天空渐变） |
+| `widgetMaterial` | string | `glass` / `dusk` / `color` | `glass` | 小组件的样子：玻璃（`materialWidgets`，没有时为全局材质；墨色随玻璃变化）；暮色（同一块玻璃压上 22% 的黑，文字与图标全白，单色）；原色（不渲染玻璃，不透明的白底与浅色模式强调色，天气小组件为随天气变化的天空渐变） |
 | `widgetLocationMode` | string | `auto` / `manual` | `auto` | 小组件位置模式：`auto`（默认读取 Windows 位置信息，失败回退网络定位）；`manual`（使用手动选择或输入的位置，小组件的时钟与天气均以该位置为准） |
 | `widgetLocationCountry` | string | | `""` | 手动选择的国家/地区名 |
 | `widgetLocationRegion` | string | | `""` | 手动选择的省级行政区/州名 |
@@ -127,13 +149,14 @@
 | `imeBubble` | bool | | true | 输入法泡泡：`imeStatus` 开启时，任务栏收起期间切换输入语言，屏幕底部升起一个液态玻璃泡泡显示新状态后破裂；连续切换合并为一个；全屏窗口在前时不弹；关闭时已在屏幕上的泡泡立即收起 |
 | `imeStatus` | bool | | true | 任务栏在托盘与状态之间显示前台窗口的输入：中/あ/가（拉丁输入为 a/A，A 表示 CapsLock）。点击时，开着的输入法在中文和英文之间切换，否则切到下一种输入语言。探测由事件驱动（前台切换、输入法窗口的显示/隐藏、Shift/CapsLock/Win+Space/Ctrl+Space 按键），只在事件后读取一次，不轮询 |
 | `hideTaskbar` | bool | | true | Atrium 运行时隐藏系统任务栏（并设为自动隐藏）；新安装默认开启，没有这一项的旧设置文件按关闭读取，关闭或退出时恢复（D37）。隐藏期间另有一个看护进程（`Atrium.exe --guard <pid>`）：Atrium 无论怎样结束（崩溃、被结束进程），它都立刻还原任务栏、自动隐藏设置和请勿打扰；Atrium 约 15 秒无响应时先显示任务栏 |
-| `hideTaskbarKeepWindow` | bool | | false | `hideTaskbar` 的隐藏方式：开启时不隐藏系统任务栏的窗口，而是给它设一个空的窗口区域（看不见、点不到，`IsWindowVisible` 仍为真），输入法状态栏、加速球等按系统任务栏是否可见判断全屏的悬浮小工具就不会跟着消失（#153）；关闭、恢复或看护进程还原时清掉这个区域 |
+| `hideTaskbarKeepWindow` | bool | | false | 开启后用空窗口区域隐藏系统任务栏并阻止点击，保留 `IsWindowVisible` 状态供输入法状态栏、加速球等悬浮工具使用（#153）。对尚未使用分层样式的任务栏，Atrium 同时设置全透明，避免系统滑动时重建区域导致闪现（#473）。关闭、退出或看护进程恢复时一并撤销 Atrium 设置的区域和样式 |
 | `windowPeek` | bool | | true | 速览窗口：指针停在任务栏窗口预览的某张画面上片刻，该窗口在原位置显示，同一显示器上的其他窗口被淡化；任务栏和预览留在上面，指针离开或点击后结束；最小化的窗口不速览 |
 | `genieMinimize` | bool | | false | 最小化的神奇效果：窗口最小化时像 macOS 一样“倒进”它在任务栏上的图标（两侧向图标弯曲、画面滑入）；开启时最前面的窗口不播放系统自己的最小化动画，恢复窗口仍是系统动画；台前调度接管的窗口不受影响 |
 | `genieSpeed` | string | `fastest` / `fast` / `normal` / `slow` | `normal` | 最小化神奇效果速度档位：`fastest`（280 ms）、`fast`（400 ms）、`normal`（560 ms，默认）、`slow`（760 ms）；在“任务栏”设置页开启 `genieMinimize` 后可调节 |
-| `hideBanners` | bool | | false | 打开“请勿打扰”（仅闹钟）去掉系统横幅，通知仍显示为 Atrium 卡片；Windows 已是“仅优先”等更宽松的勿扰模式时也改为“仅闹钟”；自动播放（AutoPlay）的 U 盘通知能穿透勿扰，另关掉它自己的横幅开关（通知仍在通知中心并成为 Atrium 卡片）；而“弹出成功”（可安全移除硬件）的系统提示在勿扰下被整体拦截（连通知中心都不进），Atrium 监听卷设备事件自己弹出拔出卡片（能确认弹出时与直接拔出的文案不同，不受本设置影响，`bar` 开着就有）。设备扫描与卷标读取在后台进行，也识别报告为固定介质的 USB 移动硬盘；失败的扫描不视作所有设备已拔出。关闭或退出时恢复原来的模式和开关（D37） |
+| `hideBanners` | bool | | false | 打开系统勿扰，通知仍显示为 Atrium 卡片。Windows 11 22H2 起使用“仅优先”，允许系统优先列表内的横幅；早期版本使用“仅闹钟”。保留已有的更严格模式。自动播放（AutoPlay）的 U 盘通知能穿透勿扰，另关掉它自己的横幅开关（通知仍在通知中心并成为 Atrium 卡片）；而“弹出成功”（可安全移除硬件）的系统提示在勿扰下被整体拦截（连通知中心都不进），Atrium 监听卷设备事件自己弹出拔出卡片（能确认弹出时与直接拔出的文案不同，不受本设置影响，`bar` 开着就有）。设备扫描与卷标读取在后台进行，也识别报告为固定介质的 USB 移动硬盘；失败的扫描不视作所有设备已拔出。关闭或退出时恢复原来的模式和开关（D37） |
 | `winKeyStart` | bool | | false | 单独按下 Win 键时打开 Atrium 的开始菜单，Windows 的开始菜单不出现。低级键盘钩子在单独的线程上先扣下 Win 键：后面跟了别的键（Win + E 等）就把两个键一起交给 Windows，单独松开则 Windows 始终没有收到它。前台是管理员权限的窗口时（补发的按键送不进去）不拦截。Win + L 由系统在钩子之前处理，不受影响。需要打开 `bar` |
-| `remoteVisible` | bool | | false | “远程控制兼容”：Atrium 的窗口不再从屏幕采集（含 DXGI 桌面复制）中排除，UU 远程、ToDesk、向日葵等远控和录屏软件能看到任务栏、开始菜单和小组件；此时玻璃映出桌面壁纸，而不是实时的屏幕内容。切换后立即生效 |
+| `remoteVisible` | bool | | false | 始终开启远控兼容，优先于自动模式。两项均关闭时保留原生采集。 |
+| `remoteAuto` | bool | | true | 自动识别 RustDesk（需接管托盘且图标可见）与 UU 远程（窗口特征）。任一匹配即开启兼容，全部断开约 5 秒后恢复。读取旧版时合并 rustDeskAuto 和 uuAuto。运行状态不回写。 |
 | `pauseDuringGames` | bool | | false | “游戏期间暂停 Atrium”：检测到正在运行的已识别游戏（全屏 Direct3D 或已识别的游戏窗口）时自动挂起 Atrium 的任务栏、顶部菜单栏、Stage、小组件、正在播放监听、系统托盘接管（`trayHost`）、Windows 键接管与通知拦截并恢复 Windows 原生任务栏与横幅；在游戏进程退出（或从托盘菜单手动恢复）后自动重新启用 |
 | `winNumbers` | bool | | false | Win + 1…9、0 打开栏上第 1…10 个应用，和点按它一样（没开就启动，开着就切换过去）。与 `winKeyStart` 共用同一个键盘钩子；只开这一项时，单独按 Win 仍交给 Windows。带 Shift、Ctrl、Alt 的组合照常交给 Windows。需要打开 `bar` |
 | `startOnLogin` | bool | | true | 当前用户开机自启。正式安装每次启动时，若此值为开且未在任务管理器“启动应用”里被关闭，会按 `startupMode` 同步开机项并移除本安装的另一种模式旧项；关闭此项或卸载时同时移除本安装的登录任务与 Run 项，不触碰其他安装位置的开机项；开发构建不修改开机项 |

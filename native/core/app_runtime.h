@@ -4,11 +4,16 @@
 #include "app_menus.h"
 #include "host_messages.h"
 #include "notice_actions.h"
+#include "open_settings_queue.h"
 #include "settings.h"
+#include "shell/badge_apps.h"
+#include "shell/displays.h"
 #include "shell/earbuds/earbuds_host.h"
 #include "shell/earbuds/earbuds_view.h"
 #include "shell/game_pause.h"
 #include "shell/ime_status.h"
+#include "shell/rustdesk_session.h"
+#include "shell/uu_session.h"
 #include "shell/messengers.h"
 #include "shell/system_status.h"
 
@@ -32,6 +37,7 @@ class BluetoothBatteries;
 class CalendarPanel;
 class ControlCenter;
 class DesktopAgentClient;
+class DesktopIconAvoider;
 class DesktopWidgets;
 class EarbudsCard;
 class EarbudsPanel;
@@ -39,10 +45,13 @@ class EarbudsPopup;
 class ExtrasHost;
 class FeishuSource;
 class GenieMinimize;
+struct GlassPanel;
 class ImeBubble;
+class Moonrise;
 class ImeWatcher;
 class LifecycleServer;
 class MenuBar;
+struct MusicFeed;
 class NotificationListener;
 class Notifications;
 class SettingsServer;
@@ -62,6 +71,8 @@ inline constexpr UINT_PTR kStatusTimer = 0x52;        // the bar's status icon
 inline constexpr UINT_PTR kTrayFocusTimer = 0x53;     // after a forwarded tray click
 inline constexpr UINT_PTR kReadyTimer = 0x54;         // only during an update startup handshake
 inline constexpr UINT_PTR kDisplaySettleTimer = 0x56; // once more after a display change, the topology settled
+inline constexpr UINT_PTR kUuTimer = 0x5a;
+inline constexpr UINT_PTR kCaptureResumeTimer = 0x59;
 inline constexpr UINT_PTR kMessengerTimer = 0x57;     // a chat app's flash: did a card with its text follow?
 inline constexpr UINT_PTR kShellReadyTimer = 0x58;    // signing in: is Explorer's taskbar up yet (WaitForShell)
 inline constexpr ULONGLONG kShellSettledMs = 15000, kShellWaitMs = 60000; // Explorer's taskbar up that long: settled; at most
@@ -110,6 +121,7 @@ struct AppState {
     std::unique_ptr<FeishuSource> feishu;
     MessengerAlerts alerts;
     MessengerBadgeTracker messengerBadges;
+    AppBadgeTracker appBadges;
     std::map<std::pair<Messenger, DWORD>, MessengerSourceMeta> messengerSources;
     std::unique_ptr<TrayModel> tray;
     std::unique_ptr<TrayPanel> trayPanel;
@@ -118,7 +130,6 @@ struct AppState {
     struct RemoteDragOverState {
         std::mutex mutex;
         uint32_t seq = 0;
-        uint64_t epoch = 0;
         POINT pt{};
         bool done = false;
         bool allow = false;
@@ -132,9 +143,15 @@ struct AppState {
     std::unique_ptr<EarbudsPopup> earbudsPopup; // the capsule above the bar that opening for a pair worn in the ear
     std::unique_ptr<earbuds::Host> earbuds;     // the session with the earphones, on a thread of its own
     std::unique_ptr<DesktopWidgets> widgets;
+    std::unique_ptr<DesktopIconAvoider> desktopIcons; // desktopIconsAvoid; made when first turned on
     std::unique_ptr<SystemChrome> chrome;
     std::unique_ptr<GlassMenu> menu;
-    std::unique_ptr<MenuBar> menuBar; // the menu bar at the top of the main display (menuBar)
+    std::unique_ptr<MenuBar> menuBar; // the primary (or fixed) display's menu bar, owning shared weather/radio sources
+    std::vector<std::unique_ptr<MenuBar>> secondaryMenuBars;
+    MenuBar* activeMenuBar = nullptr; // the last menu bar that opened a popup
+    std::shared_ptr<MusicFeed> menuMusicFeed;
+    bool menuMusicShown = false;
+    std::wstring menuMusicTip;
     std::unique_ptr<WindowPreview> preview;
     std::unique_ptr<StageHost> stage;
     std::unique_ptr<GenieMinimize> genie;
@@ -142,20 +159,25 @@ struct AppState {
     std::unique_ptr<ImeWatcher> imeWatcher; // the events that may change the input method (issue #56)
     ImeWatch imeWatch;                      // what announces (a foreground change only reseeds it)
     std::unique_ptr<ImeBubble> ime;         // the bubble that announces while the bar is hidden
+    std::unique_ptr<Moonrise> moonrise;     // the thin sea and buoy while the bar is hidden
     bool imeOn = true;                      // the "show the input language" setting, as last applied
     bool imeBubble = true;                  // imeBubble, as last applied
+    bool moonriseOn = true;                 // moonrise, as last applied
     HANDLE guard = nullptr;                 // the guard process (EnsureGuard)
     bool winKeyStart = false, winNumbers = false; // what it watches
     bool widgetsOn = false;
     std::wstring desktopDisplay; // effective setting, also available during display broadcasts
+    std::vector<DisplayInfo> cachedDisplays;
     Settings userSettings;
     Settings displaySettings;
+    RustDeskSession rustDesk;
+    UuSession uu;
+    bool pollUu = false;
     GamePauseState gamePause;
     bool gamePauseUpdating = false;
     bool displayChangedWhilePaused = false;
     std::uint32_t gameWatchPid = 0;
     GameWatchPollState gameWatchPoll;
-    TrayStopHandoffState trayStopHandoff;
     HANDLE gameProcess = nullptr;
     HANDLE gameWait = nullptr;
     std::optional<bool> barOn; // the bar module, as last applied
@@ -168,6 +190,7 @@ struct AppState {
     HPOWERNOTIFY brightnessNotify = nullptr;
     HDEVNOTIFY usbNotify = nullptr; // volume interface events, for the USB card
     std::wstring readyEvent;
+    OpenSettingsQueue openSettingsQueue;
 };
 
 extern AppState g_app;
@@ -179,6 +202,14 @@ template<class Action> void ForBars(const Action& action)
 {
     action(*g_app.bar);
     for (const auto& bar : g_app.secondaryBars)
+        action(*bar);
+}
+
+template<class Action> void ForMenuBars(const Action& action)
+{
+    if (g_app.menuBar)
+        action(*g_app.menuBar);
+    for (const auto& bar : g_app.secondaryMenuBars)
         action(*bar);
 }
 
@@ -217,7 +248,8 @@ void ShowOverflow(const std::vector<std::wstring>& keys, RECT anchor);
 void Reorder(const std::wstring& key, int to);
 
 void ApplySettings(const Settings& s);
-void SyncGamePause(bool manualResume = false, bool fromTimer = false);
+void SyncRemoteCompatibility();
+void SyncGamePause(bool manualResume = false, bool fromTimer = false, const std::vector<TaskItem>* allTasks = nullptr);
 void ResumeFromGamePause();
 void ClearGamePauseWatch();
 // The tray host and the system taskbar's chrome, which wait for Explorer (g_app.shellReady).
@@ -230,17 +262,25 @@ void ShellIsReady(const wchar_t* why);
 bool BarPopupOpen();
 void CloseBarPopups();
 void ConfigureBar(Bar& bar);
-std::vector<TaskItem> BarItems();
+void PublishGlassPanel(const GlassPanel& panel);
+const std::vector<DisplayInfo>& CachedDisplays(bool refresh = false);
+void InvalidateCachedDisplays();
+std::wstring_view StripTaskKeyPid(std::wstring_view key);
+DWORD ParseTaskKeyPid(std::wstring_view key);
+void ToggleIme();
+std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks = nullptr);
 void SyncDisplayBars(const Settings& settings, bool refresh = false, bool workAreaOnly = false);
 void SyncDesktopDropBars();
 void UpdateDesktopMonitor(bool notify);
 
 void HandleAgentDragOverMessage(WPARAM w);
-void HandleAgentDragLeaveMessage(WPARAM w);
+void HandleAgentDragLeaveMessage();
 void HandleAgentDropFilesMessage(LPARAM l);
 
 void InitializeSubsystems(HINSTANCE instance, Settings& settings);
-void InitializeMenuBar(HINSTANCE instance); // app_bars.cpp
+void InitializeMenuBar(HINSTANCE instance); // app_menubar.cpp
+void ConfigureMenuBar(MenuBar& bar);
+void SyncMenuBars(const Settings& settings, bool refresh = false);
 // The settings app asked Launchpad to choose apps (WM_ATRIUM_PICK_APPS); the answer goes to the server.
 void PickAppsForSettings(uint64_t id, PickPurpose purpose);
 void ShutdownApp(HANDLE mutex, std::thread& startupThread);

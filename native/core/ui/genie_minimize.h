@@ -14,118 +14,80 @@
 
 #include "render/genie_mesh.h"
 #include "render/genie_renderer.h"
+#include "shell/task_rules.h"
 #include "ui/surface.h"
 #include "ui/window_snapshot.h"
 
 #include <windows.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string_view>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace atrium {
 
-// Ref-counted DWM transition-disable lease so nested holds/flights preserve the prior DWM state.
-class GenieTransitionLeases {
-public:
-    template<class QueryFn, class SetFn> void Acquire(HWND window, QueryFn&& queryDisabled, SetFn&& setDisabled)
-    {
-        if (!window)
-            return;
-        Lease& lease = leases_[window];
-        if (lease.count++ == 0) {
-            BOOL prior = FALSE;
-            if (!std::forward<QueryFn>(queryDisabled)(window, prior))
-                prior = FALSE;
-            lease.priorDisabled = prior;
-            std::forward<SetFn>(setDisabled)(window, true);
-        }
-    }
-
-    template<class IsValidFn, class SetFn> void Release(HWND window, bool restoreAttribute, IsValidFn&& isValid, SetFn&& setDisabled)
-    {
-        if (!window)
-            return;
-        const auto it = leases_.find(window);
-        if (it == leases_.end())
-            return;
-        if (--it->second.count > 0)
-            return;
-        const BOOL priorDisabled = it->second.priorDisabled;
-        leases_.erase(it);
-        if (restoreAttribute && std::forward<IsValidFn>(isValid)(window))
-            std::forward<SetFn>(setDisabled)(window, priorDisabled != FALSE);
-    }
-
-    template<class SkipFn, class IsValidFn, class SetFn> void Clear(SkipFn&& skip, IsValidFn&& isValid, SetFn&& setDisabled)
-    {
-        for (const auto& [window, lease] : leases_)
-            if (!skip(window) && isValid(window))
-                setDisabled(window, lease.priorDisabled != FALSE);
-        leases_.clear();
-    }
-
-    bool Contains(HWND window) const { return leases_.contains(window); }
-    int Count(HWND window) const
-    {
-        const auto it = leases_.find(window);
-        return it == leases_.end() ? 0 : it->second.count;
-    }
-    bool Empty() const { return leases_.empty(); }
-
-private:
-    struct Lease {
-        int count = 0;
-        BOOL priorDisabled = FALSE;
-    };
-    std::unordered_map<HWND, Lease> leases_;
+struct GenieBarCandidate {
+    HMONITOR monitor = nullptr;
+    bool visible = false, seen = false, hasWindow = false;
+    RECT entryRect{}, barRect{};
 };
 
-// Drains pending restore callbacks and flight transition leases once before clearing flights.
-template<class FlightRange, class IsValidFn, class ForgetFn, class ReleaseLeaseFn>
-std::vector<std::function<void()>> DrainGenieShutdownRestores(FlightRange& flights, IsValidFn&& isValid, ForgetFn&& forgetImage, ReleaseLeaseFn&& releaseLease)
+// First visible bar on `windowMonitor` listing the window, else first visible bar listing it; hidden bars use their centre.
+inline std::optional<RECT> SelectGenieTarget(std::span<const GenieBarCandidate> bars, HMONITOR windowMonitor)
 {
-    std::vector<std::function<void()>> restores;
-    for (auto& f : flights) {
-        forgetImage(f.key);
-        if (f.restore) {
-            std::function<void()> restore = std::exchange(f.restore, nullptr);
-            if (f.window && isValid(f.window))
-                restores.push_back(std::move(restore));
-        }
-        if (f.restoreTransitions) {
-            f.restoreTransitions = false;
-            releaseLease(f.window);
-        }
-    }
-    flights.clear();
-    return restores;
+    auto ok = [](const GenieBarCandidate& b) { return b.visible && b.hasWindow; };
+    auto it = windowMonitor ? std::ranges::find_if(bars, [&](const GenieBarCandidate& b) { return ok(b) && b.monitor == windowMonitor; }) : bars.end();
+    if (it == bars.end())
+        it = std::ranges::find_if(bars, ok);
+    if (it == bars.end())
+        return std::nullopt;
+    if (it->seen)
+        return it->entryRect;
+    const LONG cx = (it->barRect.left + it->barRect.right) / 2, cy = (it->barRect.top + it->barRect.bottom) / 2;
+    return RECT{cx - 1, cy - 1, cx + 1, cy + 1};
 }
 
-// Prepares overlay and timer resources before queuing a hardware flight; on failure, releases the window and runs `cb` once.
-template<class EnsureOverlayFn, class StartTimerFn, class ReleaseFn, class LogFn> inline bool
-PrepareHardwareFlightLaunch(std::function<void()>& cb, EnsureOverlayFn&& ensureOverlay, StartTimerFn&& startTimer, ReleaseFn&& release, LogFn&& logFailure)
+// Rejects shell Chrome, tooltip, and helper window classes that must never be genie-minimized.
+inline bool IsProtectedGenieWindowClass(std::wstring_view className)
 {
-    if (!std::forward<EnsureOverlayFn>(ensureOverlay)()) {
-        std::forward<LogFn>(logFailure)(L"genie: overlay creation failed; completing flight callback immediately");
-        std::forward<ReleaseFn>(release)();
-        if (cb)
-            std::exchange(cb, nullptr)();
-        return false;
-    }
-    if (!std::forward<StartTimerFn>(startTimer)()) {
-        std::forward<LogFn>(logFailure)(L"genie: state timer setup failed; completing flight callback immediately");
-        std::forward<ReleaseFn>(release)();
-        if (cb)
-            std::exchange(cb, nullptr)();
-        return false;
-    }
-    return true;
+    if (className.empty() || IsSystemHelperWindowClass(className))
+        return true;
+    constexpr std::array<const wchar_t*, 8> kProtected = {
+        L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd", L"Progman", L"WorkerW", L"Windows.UI.Core.CoreWindow", L"tooltips_class32", L"SysShadow", L"#32768",
+    };
+    return std::ranges::any_of(kProtected, [className](const wchar_t* name) { return className == name; });
 }
+
+// Style/taskbar eligibility for Genie minimize: accepts standard captioned windows, frameless
+// minimizable/resizable app windows (e.g. Qt/WPS), and owned WS_EX_APPWINDOW windows (e.g. WeCom),
+// while rejecting tool windows, child windows, click-through overlays, and popups without taskbar identity.
+inline bool IsMinimizableWindowCandidate(LONG_PTR style, LONG_PTR exStyle, bool hasOwner, LONG width, LONG height)
+{
+    if ((style & WS_CHILD) != 0 || (exStyle & WS_EX_TOOLWINDOW) != 0)
+        return false;
+    if (!IsTaskbarWindowCandidate(style, exStyle, hasOwner, false, width, height))
+        return false;
+    const bool hasCaption = (style & WS_CAPTION) == WS_CAPTION;
+    const bool hasMinBox = (style & WS_MINIMIZEBOX) != 0;
+    const bool isAppWindow = (exStyle & WS_EX_APPWINDOW) != 0;
+    const bool isResizableApp = (style & WS_THICKFRAME) != 0 && (exStyle & WS_EX_TOPMOST) == 0;
+    return hasCaption || hasMinBox || isAppWindow || isResizableApp;
+}
+
+// Triggers the pending minimize fallback immediately when a capture fails or cannot be cached for the active pending request.
+inline bool ShouldRunPendingOnSnapshotFailure(HWND completedWindow, HWND pendingWindow, uint64_t completedRequestId, uint64_t pendingRequestId, bool ok)
+{
+    return !ok && completedWindow != nullptr && completedWindow == pendingWindow && pendingRequestId != 0 && completedRequestId == pendingRequestId;
+}
+
+bool IsGenieMinimizableWindow(HWND hwnd);
 
 class GenieMinimize {
 public:
@@ -140,9 +102,11 @@ public:
     void SetEnabled(bool on);
     void SetTiming(double flightMs, double dissolveMs);
     void Minimizing(HWND window); // EVENT_SYSTEM_MINIMIZESTART
-    void Foreground() // EVENT_SYSTEM_FOREGROUND: the new front window held at once, not on the next watch
+    void Foreground(HWND window)
     {
-        if (enabled_)
+        // An owned form can briefly activate its owner just before MINIMIZESTART.
+        // Rechecking the same task here would discard its picture mid-minimize.
+        if (enabled_ && window != front_)
             Watch();
     }
     // The bar's click (TaskModel::SetWindowSteps): `minimize` runs once a fresh picture of the window is at
@@ -153,12 +117,15 @@ public:
     bool WaitSnapshotStop(DWORD timeoutMs) const { return snapshots_.WaitStop(timeoutMs); }
 
 private:
+    friend struct GenieMinimizeTestAccess;
     struct PictureMeta {
         WindowSnapshotKey key;
         ULONGLONG taken = 0; // asked for or taken
         RECT frame{};        // where the window was, screen px
         uint64_t pictureId = 0;
         bool poured = false; // went down in front (into its icon or not; else a picture of it minimized is dropped)
+        bool higherIntegrity = false;
+        bool integrityChecked = false;
     };
     struct CachedPictureHit {
         std::shared_ptr<const WindowPicture> picture;
@@ -196,8 +163,11 @@ private:
     void EnsureOverlayWindow();
     void DestroyOverlayWindow();
     void Watch();                                              // kWatchTimer: the window in front, its picture, its animations
+    HWND ResolveWatchTarget() const;
+    void PruneWatchMeta(HWND root);
+    bool CachePicture(WindowSnapshots::Result& result);
     void Release(HWND window, bool restoreTransitions = true); // its own animations back (unless another owner took it)
-    void Hold(HWND window);                                    // its own animations off
+    void Hold(HWND window, RECT target);                       // its own animations off
     void AcquireTransitions(HWND window);
     void ReleaseTransitions(HWND window, bool restoreAttribute);
     std::optional<CachedPictureHit> LookupCachedPicture(HWND window);
@@ -215,6 +185,8 @@ private:
     std::vector<std::function<void()>> DrainHardwareFlights();
     void PublishHardwareFlights();
     void TickHardwareFlights(double nowMs);
+    void ObserveRestoredHardwareWindows(const std::vector<GenieFlightFrame>& before, double nowMs);
+    bool ReconcileHardwareFlights(const std::vector<GenieFlightFrame>& before, const std::vector<GenieFlightFrame>& after, double nowMs);
     void OnHardwareFramePresented(uint64_t flightId, uint64_t epoch, bool pourFinished);
     void OnHardwareDeviceLost(uint64_t epoch);
     void CancelHardwareFlights();
@@ -235,6 +207,7 @@ private:
     bool enabled_ = false;
     HWINEVENTHOOK hook_ = nullptr, fgHook_ = nullptr;
     HWND front_ = nullptr, held_ = nullptr; // the window in front; the one whose animations are off
+    RECT heldTarget_{}; // last taskbar position before an app hides its form to minimize
     ULONGLONG frontSince_ = 0;
     WindowPictureCache pictureCache_;
     std::unordered_map<HWND, PictureMeta> pictureMeta_;
@@ -245,12 +218,14 @@ private:
     GenieFlightStateMachine stateMachine_;
     unsigned flightGen_ = 0;
     HWND pending_ = nullptr; // the bar's minimize, waiting for its picture
+    uint64_t nextSnapshotRequestId_ = 0;
+    uint64_t pendingRequestId_ = 0;
     HWND primed_ = nullptr;  // Prime()d, until primedUntil_ (GetTickCount64)
     uint64_t primedPicture_ = 0;
     RECT primedBounds_{};
     ULONGLONG primedUntil_ = 0;
     std::function<void()> pendingMinimize_;
-    GenieTransitionLeases transitionLeases_;
+    std::unordered_map<HWND, int> transitionHolds_;
     double flightMs_ = kGenieFlightMs;
     double dissolveMs_ = kGenieDissolveMs;
     double eventMs_ = 0; // when the last minimize came, for the log

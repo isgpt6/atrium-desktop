@@ -96,7 +96,7 @@ private:
     VARIANT var_{};
 };
 
-bool VerifyExplorerComTarget(HWND hwnd, bool requireMediumShell, bool verifyCallerMatchesPreference = false)
+bool VerifyExplorerComTarget(HWND hwnd, bool requireMediumShell)
 {
     if (!hwnd)
         return false;
@@ -112,16 +112,6 @@ bool VerifyExplorerComTarget(HWND hwnd, bool requireMediumShell, bool verifyCall
     if (!selfSec.valid || !targetSec.valid || targetSec.sessionId != selfSec.sessionId || targetSec.hasUiAccess ||
         _wcsicmp(targetSec.userSid.c_str(), selfSec.userSid.c_str()) != 0)
         return false;
-    if (verifyCallerMatchesPreference) {
-        const PrivilegeMode expectedMode = requireMediumShell ? PrivilegeMode::Standard : PrivilegeMode::ElevatedUnified;
-        if (!CallerAllowsExplorerShellPreference(expectedMode, selfSec) || (selfSec.isUacLimitedFiltered && !targetSec.isUacLimitedFiltered) ||
-            targetSec.logonId.LowPart != selfSec.logonId.LowPart || targetSec.logonId.HighPart != selfSec.logonId.HighPart)
-            return false;
-        winrt::handle selfToken, targetToken;
-        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, selfToken.put()) || !OpenProcessToken(proc.get(), TOKEN_QUERY, targetToken.put()) ||
-            !CallerTokenSubsumesTarget(selfToken.get(), targetToken.get()))
-            return false;
-    }
     if (requireMediumShell)
         return !targetSec.isElevated && targetSec.integrityRid == SECURITY_MANDATORY_MEDIUM_RID;
     return targetSec.isElevated == selfSec.isElevated && targetSec.integrityRid == selfSec.integrityRid;
@@ -134,8 +124,15 @@ std::wstring NormalizeAppsFolderTarget(const LaunchRequest& request)
     return request.target;
 }
 
+void GrantLaunchForegroundPermission(const LaunchRequest& request)
+{
+    if (ShouldGrantLaunchForeground(request.show))
+        AllowSetForegroundWindow(ASFW_ANY);
+}
+
 LaunchResult ExecuteDirect(const LaunchRequest& request, bool forceRunAs)
 {
+    GrantLaunchForegroundPermission(request);
     std::wstring effectiveTarget = request.target;
     if (request.kind == LaunchTargetKind::AppUserModelId && !StartsWithCaseInsensitive(request.target, L"shell:")) {
         const bool defaultVerb = request.verb.empty() || _wcsicmp(request.verb.c_str(), L"open") == 0;
@@ -176,7 +173,7 @@ LaunchResult LaunchViaExplorerToken(const LaunchRequest& request)
     DWORD shellPid = 0;
     if (shellWindow)
         GetWindowThreadProcessId(shellWindow, &shellPid);
-    if (!shellWindow || !shellPid || !VerifyExplorerComTarget(shellWindow, true))
+    if (!shellWindow || !shellPid)
         return LaunchResult{LaunchOutcome::Failed, ERROR_ACCESS_DENIED, nullptr};
 
     const winrt::handle shellProc{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shellPid)};
@@ -185,7 +182,7 @@ LaunchResult LaunchViaExplorerToken(const LaunchRequest& request)
 
     const ProcessSecurityContext& selfSec = SelfSecurityContext();
     const ProcessSecurityContext shellSec = QueryProcessSecurityContext(shellProc.get());
-    if (!selfSec.valid || !shellSec.valid || shellSec.isElevated || shellSec.integrityRid != SECURITY_MANDATORY_MEDIUM_RID ||
+    if (!selfSec.valid || !shellSec.valid || shellSec.isElevated || shellSec.integrityRid != SECURITY_MANDATORY_MEDIUM_RID || shellSec.hasUiAccess ||
         shellSec.sessionId != selfSec.sessionId || _wcsicmp(shellSec.userSid.c_str(), selfSec.userSid.c_str()) != 0) {
         return LaunchResult{LaunchOutcome::Failed, ERROR_ACCESS_DENIED, nullptr};
     }
@@ -206,6 +203,7 @@ LaunchResult LaunchViaExplorerToken(const LaunchRequest& request)
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = static_cast<WORD>(request.show);
     PROCESS_INFORMATION pi{};
+    GrantLaunchForegroundPermission(request);
     if (!CreateProcessWithTokenW(primaryToken.get(), 0, request.target.c_str(), cmdLine.data(), 0, nullptr,
                                  request.workingDirectory.empty() ? nullptr : request.workingDirectory.c_str(), &si, &pi)) {
         const DWORD err = GetLastError();
@@ -222,8 +220,7 @@ LaunchResult LaunchViaExplorerToken(const LaunchRequest& request)
     return LaunchResult{LaunchOutcome::Succeeded, 0, processOut};
 }
 
-LaunchResult ExecuteExplorerComDispatch(const LaunchRequest& request, bool requireMediumShell = true, bool* shellExecuteInvoked = nullptr,
-                                        bool verifyCallerMatchesPreference = false)
+LaunchResult ExecuteExplorerComDispatch(const LaunchRequest& request, bool requireMediumShell = true, bool* shellExecuteInvoked = nullptr)
 {
     if (shellExecuteInvoked)
         *shellExecuteInvoked = false;
@@ -232,7 +229,7 @@ LaunchResult ExecuteExplorerComDispatch(const LaunchRequest& request, bool requi
         return LaunchResult{LaunchOutcome::Failed, ERROR_SERVICE_NOT_ACTIVE, nullptr};
     if (IsHungAppWindow(shellWindow) || !ShellResponsive(shellWindow, 300, true))
         return LaunchResult{LaunchOutcome::TimedOutOrUnknown, ERROR_TIMEOUT, nullptr};
-    if (!VerifyExplorerComTarget(shellWindow, requireMediumShell, verifyCallerMatchesPreference))
+    if (!VerifyExplorerComTarget(shellWindow, requireMediumShell))
         return LaunchResult{LaunchOutcome::Failed, ERROR_ACCESS_DENIED, nullptr};
 
     winrt::com_ptr<IShellWindows> shellWindows;
@@ -248,7 +245,7 @@ LaunchResult ExecuteExplorerComDispatch(const LaunchRequest& request, bool requi
     if (hr != S_OK || !desktopDisp || desktopHwnd == 0)
         return LaunchResult{LaunchOutcome::Failed, FAILED(hr) ? static_cast<DWORD>(hr) : ERROR_NOT_FOUND, nullptr};
     const HWND desktop = reinterpret_cast<HWND>(static_cast<LONG_PTR>(desktopHwnd));
-    if (!VerifyExplorerComTarget(desktop, requireMediumShell, verifyCallerMatchesPreference))
+    if (!VerifyExplorerComTarget(desktop, requireMediumShell))
         return LaunchResult{LaunchOutcome::Failed, ERROR_ACCESS_DENIED, nullptr};
 
     auto serviceProvider = desktopDisp.try_as<IServiceProvider>();
@@ -288,6 +285,7 @@ LaunchResult ExecuteExplorerComDispatch(const LaunchRequest& request, bool requi
 
     if (shellExecuteInvoked)
         *shellExecuteInvoked = true;
+    GrantLaunchForegroundPermission(request);
     hr = shellDispatch->ShellExecute(fileBstr.Get(), argsVar.Get(), dirVar.Get(), verbVar.Get(), showVar.Get());
     if (hr == S_OK)
         return LaunchResult{LaunchOutcome::Succeeded, 0, nullptr};
@@ -311,7 +309,7 @@ LaunchResult ExecutePreferredDirectOrExplorer(const LaunchRequest& request, Expl
 {
     if (mode != ExplorerShellMode::DirectOnly) {
         bool invoked = false;
-        const LaunchResult comRes = ExecuteExplorerComDispatch(request, mode == ExplorerShellMode::PreferMediumShellWithFallback, &invoked, true);
+        const LaunchResult comRes = ExecuteExplorerComDispatch(request, mode == ExplorerShellMode::PreferMediumShellWithFallback, &invoked);
         if (invoked && comRes.outcome != LaunchOutcome::Failed)
             return comRes;
     }
@@ -635,6 +633,20 @@ ExplorerShellMode ResolveExplorerShellPreference(PrivilegeMode mode, const Launc
     return ExplorerShellMode::DirectOnly;
 }
 
+bool ShouldGrantLaunchForeground(int show)
+{
+    switch (show) {
+    case SW_HIDE:
+    case SW_SHOWNOACTIVATE:
+    case SW_SHOWNA:
+    case SW_SHOWMINNOACTIVE:
+    case SW_MINIMIZE:
+    case SW_SHOWMINIMIZED:
+    case SW_FORCEMINIMIZE: return false;
+    default: return true;
+    }
+}
+
 void StartShellLaunch() { LauncherInstance().Start(); }
 
 void StopShellLaunch() { LauncherInstance().Stop(); }
@@ -651,6 +663,7 @@ LaunchResult ShellLaunch(const LaunchRequest& request, DWORD timeoutMs)
         Log(L"launch: blocked medium-only launch of '%s' under privilege mode %s (err=%lu)", request.target.c_str(), PrivilegeModeWireName(mode), err);
         return LaunchResult{LaunchOutcome::Failed, err, nullptr};
     }
+    GrantLaunchForegroundPermission(request);
 
     auto state = std::make_shared<LaunchWaitState>();
     if (route == LaunchRoute::DirectRunAs) {
@@ -680,6 +693,7 @@ void ShellLaunchAsync(LaunchRequest request)
         Log(L"launch: blocked medium-only async launch of '%s' under privilege mode %s", request.target.c_str(), PrivilegeModeWireName(mode));
         return;
     }
+    GrantLaunchForegroundPermission(request);
 
     if (route == LaunchRoute::DirectRunAs) {
         auto job = std::make_unique<QueuedLaunch>(QueuedLaunch{std::move(request), route, ExplorerShellMode::DirectOnly, nullptr});

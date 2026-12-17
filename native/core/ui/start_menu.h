@@ -24,6 +24,7 @@
 #include "shell/system_status.h"
 #include "shell/task_model.h"
 #include "ui/glass_menu.h"
+#include "ui/kit.h"
 #include "ui/surface.h"
 
 #include <functional>
@@ -92,7 +93,7 @@ public:
 
 private:
     static constexpr UINT_PTR kStatusTimer = 1, kDragTimer = 2, kCaretTimer = 3;
-    static constexpr UINT WM_START_MOUSE_DOWN = WM_APP + 0x60;
+    static constexpr UINT WM_START_MOUSE_DOWN = WM_APP + 0x60, WM_START_ACCOUNT = WM_APP + 0x61;
     static constexpr float kPowerRowH = 44, kPowerPad = 12;
     static constexpr motion::Spring kFolderClose{0.30f, 1.f};
     struct Hit {
@@ -114,7 +115,7 @@ private:
         CatalogApp app;
     };
     struct PowerRow {
-        const wchar_t* glyph;
+        Icon icon;
         std::wstring name;
         std::optional<PowerAction> action; // empty: lock
     };
@@ -158,8 +159,7 @@ private:
     void PaintFolder(Canvas& c, const Theme& t, D2D1_RECT_F card, float shown);
     void PaintDragged(Canvas& c, const Theme& t);
     void PaintGrip(Canvas& c, const Theme& t);
-    void PaintShelfButton(Canvas& c, const Theme& t, float& x, float cy, float bh, const std::wstring& id, const std::wstring& glyph, const std::wstring& label,
-                          bool dim);
+    void PaintShelfButton(Canvas& c, const Theme& t, float& x, float cy, const std::wstring& id, std::optional<Icon> icon, const std::wstring& label, bool dim);
     void PaintShelfAccount(Canvas& c, const Theme& t, float left, float maxRight, float cy, float bh, const D2D1_RECT_F& shelf);
     void PaintShelf(Canvas& c, const Theme& t);
     void PaintPower(Canvas& c, const Theme& t);
@@ -283,7 +283,8 @@ private:
     void Restage(); // the content changed: tiles slide in again
     void ApplyPendingSyncIfReady();
     void LoadAccount();
-    float Hover(Canvas& c, const std::wstring& id, bool on); // eased 0..1, per element
+    void TakeAccountResult(LPARAM l);
+    void QueueLocation(const CatalogApp& app);
 
     Surface surface_;
     TaskModel& tasks_;
@@ -348,7 +349,7 @@ private:
     wchar_t scrubLetter_ = 0;
     float scrubY_ = 0, hintY_ = 0;
     // Animation.
-    std::map<std::wstring, motion::Follow> hoverAnim_;
+    kit::States states_;
     double stageMs_ = 0;    // content (re)appeared: tiles slide in staggered
     double lastPaint_ = 0;
     float dt_ = 16;         // this frame's step (ms)
@@ -365,6 +366,7 @@ private:
     std::wstring userName_;
     IconImage avatar_;
     bool private_ = false; // ATRIUM_PRIVACY: no account or network names
+    bool accountLoading_ = false, accountLoaded_ = false;
 };
 
 } // namespace atrium

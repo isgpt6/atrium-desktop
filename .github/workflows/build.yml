@@ -210,7 +210,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      SCCACHE_GHA_ENABLED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      SCCACHE_GHA_ENABLED: ${{ github.ref_type != 'tag' && inputs.force_full != true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
       CMAKE_CXX_COMPILER_LAUNCHER: sccache
       FULL_PACKAGE: ${{ inputs.force_full || github.event_name != 'pull_request' || needs.changes.outputs.packaging == 'true' || needs.changes.outputs.full == 'true' }}
     steps:
@@ -267,6 +267,18 @@ jobs:
             throw "Expected CTest JUnit XML at $junitPath"
           }
           if ($ctestExit) { exit $ctestExit }
+      - name: Measure native coverage and catalog search time
+        shell: pwsh
+        run: ./tools/ci/native-quality.ps1
+      - name: Upload native quality results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-quality
+          path: |
+            test-results/native-coverage.xml
+            test-results/native-quality.md
+          if-no-files-found: warn
       - name: Run settings and localization checks
         shell: pwsh
         run: |
@@ -315,7 +327,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Atrium-symbols-win-x64
-          path: native/build/win-x64/Atrium.pdb
+          path: |
+            native/build/win-x64/Atrium.pdb
+            native/build/win-x64/AtriumIndexer.pdb
           if-no-files-found: error
 
   asan:
@@ -324,7 +338,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 20
     env:
-      SCCACHE_GHA_ENABLED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      SCCACHE_GHA_ENABLED: ${{ github.ref_type != 'tag' && inputs.force_full != true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
       CMAKE_CXX_COMPILER_LAUNCHER: sccache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -417,7 +431,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 25
     env:
-      SCCACHE_GHA_ENABLED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      SCCACHE_GHA_ENABLED: ${{ github.ref_type != 'tag' && inputs.force_full != true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
       CMAKE_CXX_COMPILER_LAUNCHER: sccache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

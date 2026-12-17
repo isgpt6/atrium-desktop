@@ -46,7 +46,8 @@ bool CopySecondaryRegion(const Gpu& gpu, ID3D11Texture2D* src, ID3D11Texture2D* 
     return true;
 }
 
-void UpdatePanelInkGrid(const Readback& rb, const Settings& settings, float panelScale, int w, int h, InkGrid& current, bool& dark, bool& inkOwed)
+void UpdatePanelInkGrid(const Readback& rb, const Settings& settings, MaterialSurface surface, float panelScale, int w, int h, InkGrid& current, bool& dark,
+                        bool& inkOwed)
 {
     const float padX = float(rb.origin.x), padY = float(rb.origin.y);
     const float cell = std::max(8.f, 20.f * panelScale);
@@ -68,7 +69,7 @@ void UpdatePanelInkGrid(const Readback& rb, const Settings& settings, float pane
                 d = tc == L"dark";
             } else {
                 const float x0 = float(x) * grid.cellX, y0 = float(y) * grid.cellY;
-                const float lum = GlassLuma(settings, rb.RegionLuma(x0 + padX, y0 + padY, x0 + grid.cellX + padX, y0 + grid.cellY + padY));
+                const float lum = GlassLuma(settings, rb.RegionLuma(x0 + padX, y0 + padY, x0 + grid.cellX + padX, y0 + grid.cellY + padY), surface);
                 if (!was && lum > kDarkInkAbove)
                     d = true;
                 else if (was && lum < kLightInkBelow)
@@ -87,10 +88,11 @@ void UpdatePanelInkGrid(const Readback& rb, const Settings& settings, float pane
 
 } // namespace
 
-GlassParams ParamsFor(const Settings& s, float scale, float insetDip)
+GlassParams ParamsFor(const Settings& settings, float scale, float insetDip, MaterialSurface surface)
 {
+    const Material s = settings.MaterialFor(surface);
     GlassParams p{};
-    p.radius = float(s.cornerRadius * scale);
+    p.radius = float(settings.cornerRadius * scale);
     p.edge = float(s.edge * scale);
     p.refract = float(s.refraction * scale);
     p.dispersion = float(s.dispersion);
@@ -113,8 +115,9 @@ GlassParams ParamsFor(const Settings& s, float scale, float insetDip)
 
 // Luminance of what the glass shows (backdrop mixed with the tint), the
 // bar's rule for its ink.
-float GlassLuma(const Settings& s, float backdrop)
+float GlassLuma(const Settings& settings, float backdrop, MaterialSurface surface)
 {
+    const Material s = settings.MaterialFor(surface);
     const float tm = float(1.0 - s.transparency);
     const float tintLuma = (0.2126f * float((s.tint >> 16) & 0xFF) + 0.7152f * float((s.tint >> 8) & 0xFF) + 0.0722f * float(s.tint & 0xFF)) / 255.f;
     return backdrop * (1 - tm) + tintLuma * tm;
@@ -125,9 +128,11 @@ float GlassLuma(const Settings& s, float backdrop)
 void PanelParams(const Settings& s, float scale, const GlassPanel& p, std::vector<GlassParams>& out)
 {
     out.clear();
-    GlassParams g = ParamsFor(s, scale);
-    g.inset = p.inset;
+    GlassParams baseParams = ParamsFor(s, scale, 14.f, p.material);
+    baseParams.inset = p.inset;
+    const GlassParams& base = baseParams;
     if (p.shapes.empty()) {
+        GlassParams g = base;
         g.shapeL = g.shapeT = p.inset;
         g.shapeR = float(p.window.right - p.window.left) - p.inset;
         g.shapeB = float(p.window.bottom - p.window.top) - p.inset;
@@ -136,6 +141,7 @@ void PanelParams(const Settings& s, float scale, const GlassPanel& p, std::vecto
         return;
     }
     for (const GlassShape& sh : p.shapes) {
+        GlassParams g = base;
         g.shapeL = sh.left;
         g.shapeT = sh.top;
         g.shapeR = sh.right;
@@ -195,15 +201,17 @@ bool PanelGlassHost::HasAnyVisibleScreenPanel(const std::vector<GlassPanel>& pan
     return std::ranges::any_of(panels, [](const GlassPanel& p) { return p.visible && !p.desktop; });
 }
 
-bool PanelGlassHost::KeepFrame(ID3D11Texture2D* frame, bool hasScreenPanel)
+bool PanelGlassHost::KeepFrame(ID3D11Texture2D* frame, bool hasScreenPanel, float sdrWhiteScale)
 {
     if (!frame)
         return false;
     const double now = ClockMs();
     const double minInterval = BackupKeepIntervalMs(hasScreenPanel, now - panelMovedMs_);
-    if (now - keptMs_ < minInterval)
+    const bool whiteScaleChanged = std::fabs(sdrWhiteScale - lastFrameSdrWhiteScale_) > 0.01f;
+    if (!whiteScaleChanged && now - keptMs_ < minInterval)
         return false;
     keptMs_ = now;
+    lastFrameSdrWhiteScale_ = sdrWhiteScale;
     D3D11_TEXTURE2D_DESC d{};
     frame->GetDesc(&d);
     D3D11_TEXTURE2D_DESC have{};
@@ -240,6 +248,21 @@ bool PanelGlassHost::AnyReadbackPending() const
     return std::ranges::any_of(panels_, [](const auto& e) { return e.second.renderer && e.second.renderer->ReadbackPending(); });
 }
 
+void PanelGlassHost::SetDesktopPaused(bool paused)
+{
+    if (desktopPaused_ == paused)
+        return;
+    desktopPaused_ = paused;
+    desktop_.SetPaused(paused);
+    if (remote_) {
+        for (auto& [monitor, entry] : panelCaptures_)
+            if (entry.source)
+                entry.source->SetPaused(paused);
+    }
+}
+
+bool PanelGlassHost::DesktopBackdropPending() const { return hasActiveDesktopPanel_ && !desktopPaused_ && desktop_.Pending(); }
+
 PanelGlassHost::StepResult PanelGlassHost::SyncPanelCaptures(const std::vector<GlassPanel>& panels, bool barKeepsOwnWindowsOut,
                                                              const std::wstring& widgetBackdrop)
 {
@@ -261,9 +284,10 @@ PanelGlassHost::StepResult PanelGlassHost::SyncPanelCaptures(const std::vector<G
         extra.bounds = info.rcMonitor;
         HRESULT why = S_OK;
         bool elsewhere = false;
-        if (remote_)
+        if (remote_) {
             extra.source = std::make_unique<WallpaperCapture>(gpu_, monitor, frameEvent_, remoteMode);
-        else
+            extra.source->SetPaused(desktopPaused_);
+        } else
             extra.source = DuplicationCapture::Create(gpu_, monitor, why, elsewhere);
         if (!extra.source) {
             if (!showOwnWindows_(false))
@@ -328,6 +352,7 @@ PanelGlassHost::StepResult PanelGlassHost::AcquirePanelCaptures(const std::vecto
         extra.fresh = frame && !(debugCapturable_ && extra.texture);
         if (extra.fresh) {
             extra.emptySinceMs = 0.0;
+            extra.sdrWhiteScale = extra.source->SdrWhiteScale();
             D3D11_TEXTURE2D_DESC desc{}, previous{};
             frame->GetDesc(&desc);
             if (extra.texture)
@@ -394,8 +419,8 @@ void PanelGlassHost::FlushIdleBursts(double now)
     }
 }
 
-void PanelGlassHost::UpdatePanelBackdrop(PanelState& ps, const GlassPanel& p, ID3D11Texture2D* source, RECT monitorRect, double now, bool moved, bool changed,
-                                         bool& newDesktop, bool& moving, bool& gpuSubmitted)
+void PanelGlassHost::UpdatePanelBackdrop(PanelState& ps, const GlassPanel& p, ID3D11Texture2D* source, float primarySdrWhiteScale, RECT monitorRect, double now,
+                                         bool moved, bool changed, bool& newDesktop, bool& moving, bool& gpuSubmitted)
 {
     GlassRenderer& r = *ps.renderer;
     if (p.desktop) {
@@ -438,7 +463,7 @@ void PanelGlassHost::UpdatePanelBackdrop(PanelState& ps, const GlassPanel& p, ID
             ps.uncoveredSinceMs = 0.0;
         }
         if (decision.updateBackdrop) {
-            r.UpdateBackdrop(picture.texture.get(), p.window.left - picture.bounds.left, p.window.top - picture.bounds.top);
+            r.UpdateBackdrop(picture.texture.get(), p.window.left - picture.bounds.left, p.window.top - picture.bounds.top, picture.sdrWhiteScale);
             gpuSubmitted = true;
         }
         return;
@@ -446,14 +471,21 @@ void PanelGlassHost::UpdatePanelBackdrop(PanelState& ps, const GlassPanel& p, ID
     const bool inkOnly = !PanelHasVisibleGlass(p);
     if (inkOnly && r.HasBackdrop() && !moved && (now - ps.inkBackdropMs) < 250.0)
         return;
-    if (ID3D11Texture2D* below = source ? source : (moved || !r.HasBackdrop()) ? lastFrame_.get() : nullptr) {
-        r.UpdateBackdrop(below, p.window.left - monitorRect.left, p.window.top - monitorRect.top);
+    ID3D11Texture2D* below = source;
+    float sdrWhiteScale = primarySdrWhiteScale;
+    if (!below && (moved || !r.HasBackdrop())) {
+        below = lastFrame_.get();
+        sdrWhiteScale = lastFrameSdrWhiteScale_;
+    }
+    if (below) {
+        r.UpdateBackdrop(below, p.window.left - monitorRect.left, p.window.top - monitorRect.top, sdrWhiteScale);
         ps.inkBackdropMs = now;
         gpuSubmitted = true;
     }
 }
 
-void PanelGlassHost::UpdatePanelInk(PanelState& ps, HWND hwnd, const Settings& settings, float panelScale, int w, int h, double now, bool& changed, bool& under)
+void PanelGlassHost::UpdatePanelInk(PanelState& ps, HWND hwnd, const Settings& settings, MaterialSurface surface, float panelScale, int w, int h, double now,
+                                    bool& changed, bool& under)
 {
     if (auto rb = ps.renderer->Poll()) {
         changed |= rb->changed;
@@ -463,7 +495,7 @@ void PanelGlassHost::UpdatePanelInk(PanelState& ps, HWND hwnd, const Settings& s
         // The ink region by region (cells of about 20 DIP), from what
         // the glass shows there, each cell with the bar's hysteresis;
         // the popup's own ink is what most of it needs.
-        UpdatePanelInkGrid(*rb, settings, panelScale, w, h, ps.grid, ps.dark, ps.inkOwed);
+        UpdatePanelInkGrid(*rb, settings, surface, panelScale, w, h, ps.grid, ps.dark, ps.inkOwed);
     }
     if (ShouldDeferPanelInk(ps.inkOwed, ps.ink, now, ps.inkSettleMs, kDesktopSettleMs)) {
         inkDue_ = true;
@@ -513,13 +545,23 @@ void PanelGlassHost::RecordPanelPresent(PanelState& ps, const GlassPanel& p, int
 }
 
 PanelGlassHost::StepResult PanelGlassHost::RenderSinglePanel(const GlassPanel& p, const Settings& settings, RECT monitorRect, float barScale,
-                                                             ID3D11Texture2D* source, uint64_t tick, double now, bool& moving, bool& gpuSubmitted)
+                                                             ID3D11Texture2D* source, float primarySdrWhiteScale, uint64_t tick, double now, bool& moving,
+                                                             bool& gpuSubmitted)
 {
     const int w = p.window.right - p.window.left, h = p.window.bottom - p.window.top;
     if (w <= 0 || h <= 0 || !IsWindow(p.hwnd) || !IsWindowVisible(p.hwnd))
         return StepResult::Ok;
     const float panelScale = float(GetDpiForWindow(p.hwnd)) / 96.f;
     PanelState& ps = panels_.try_emplace(p.hwnd, p.hwnd).first->second;
+    if (ps.renderer && !ps.popOpen && p.popOpen && p.pop == ps.pop) {
+        // Reopened without pop while a hide animation was running: recreate the visual to clear opacity=0.
+        ps.renderer = nullptr;
+        ps.popOpen = true;
+        ps.ready = false;
+        ps.ink = -1;
+        ps.inkOwed = false;
+        ps.inkSettleMs = -1e9;
+    }
     const int bufferW = std::max(w, p.bufferW), bufferH = std::max(h, p.bufferH);
     const double t0 = ClockMs();
     double created = 0;
@@ -547,12 +589,13 @@ PanelGlassHost::StepResult PanelGlassHost::RenderSinglePanel(const GlassPanel& p
     if (moved && !p.desktop && MonitorFromRect(&p.window, MONITOR_DEFAULTTONEAREST) == captureMonitor_)
         panelMovedMs_ = now;
     r.Resize(bufferW, bufferH);
-    UpdatePanelBackdrop(ps, p, source, monitorRect, now, moved, changed, newDesktop, moving, gpuSubmitted);
+    UpdatePanelBackdrop(ps, p, source, primarySdrWhiteScale, monitorRect, now, moved, changed, newDesktop, moving, gpuSubmitted);
     PanelParams(settings, panelScale, p, gp_);
-    UpdatePanelInk(ps, p.hwnd, settings, panelScale, w, h, now, changed, under);
+    UpdatePanelInk(ps, p.hwnd, settings, p.material, panelScale, w, h, now, changed, under);
     if (p.pop != ps.pop) {
         r.Pop(p.popOpen, p.popX, p.popY);
         ps.pop = p.pop;
+        ps.popOpen = p.popOpen;
     }
     if (p.rippleMs > 0 && now - p.rippleMs < 720) {
         const float u = float((now - p.rippleMs) / 720);
@@ -620,7 +663,7 @@ PanelGlassHost::StepResult PanelGlassHost::RenderSinglePanel(const GlassPanel& p
 }
 
 PanelGlassHost::RenderResult PanelGlassHost::Render(const std::vector<GlassPanel>& panels, const Settings& settings, RECT monitorRect, float barScale,
-                                                    ID3D11Texture2D* source, uint64_t tick, bool barKeepsOwnWindowsOut)
+                                                    ID3D11Texture2D* source, uint64_t tick, bool barKeepsOwnWindowsOut, float primarySdrWhiteScale)
 {
     inkDue_ = false;
     if (const StepResult cap = SyncPanelCaptures(panels, barKeepsOwnWindowsOut, settings.widgetBackdrop); cap != StepResult::Ok)
@@ -633,13 +676,15 @@ PanelGlassHost::RenderResult PanelGlassHost::Render(const std::vector<GlassPanel
     // Widgets sample the desktop, never the windows above them; only a
     // new picture of it (or a move) draws their glass again.
     const bool widgets = std::ranges::any_of(panels, [](const GlassPanel& p) { return p.desktop && p.visible; });
+    hasActiveDesktopPanel_ = widgets;
+    desktop_.SetPaused(desktopPaused_);
     const unsigned desktopBefore = desktop_.Version();
     desktop_.Update(widgets ? settings.widgetBackdrop : std::wstring(L"off"));
     bool gpuSubmitted = desktop_.Version() != desktopBefore;
     FlushIdleBursts(now);
     bool moving = false;
     for (const GlassPanel& p : panels) {
-        const StepResult res = RenderSinglePanel(p, settings, monitorRect, barScale, source, tick, now, moving, gpuSubmitted);
+        const StepResult res = RenderSinglePanel(p, settings, monitorRect, barScale, source, primarySdrWhiteScale, tick, now, moving, gpuSubmitted);
         if (res != StepResult::Ok)
             return {res, moving, gpuSubmitted};
     }

@@ -17,10 +17,21 @@ internal sealed record PinnedApp(string Name, string Path, string Args, string A
     }
 }
 
+// What a piece of glass belongs to; MaterialSurface in native/core/settings.h. Each but Global may
+// have a material of its own; without one it takes the global material, as the other popups do.
+internal enum MaterialSurface { Global, Taskbar, Start, Launchpad, Spotlight, Widgets }
+
+// One glass material: what a preset sets (Material in native/core/settings.h).
+internal sealed record GlassMaterial(string Preset, double Transparency, double Blur, double Refraction, double Edge, double Dispersion,
+                                     double Highlight, double Shadow, uint Tint);
+
 // Mirrors native/core/settings.h (same keys, ranges and presets). Lengths in DIP.
 internal sealed partial class BarSettings
 {
     public const int CurrentVersion = 2;
+
+    // The surfaces' own materials in settings.json, by MaterialSurface (kMaterialKeys).
+    public static readonly string?[] MaterialKeys = [null, "materialTaskbar", "materialStart", "materialLaunchpad", "materialSpotlight", "materialWidgets"];
 
     public string Preset { get; set; } = "liquid";
     public double Transparency { get; set; } = 0.95;
@@ -32,11 +43,13 @@ internal sealed partial class BarSettings
     public double Highlight { get; set; } = 0.80;
     public double Shadow { get; set; } = 0.30;
     public uint Tint { get; set; } = 0xFFFFFF;
+    // Their own materials, by MaterialSurface; null: the global one above (Global's is always null).
+    public GlassMaterial?[] Materials { get; set; } = new GlassMaterial?[MaterialKeys.Length];
     public double Width { get; set; } = 1200;
     public double Height { get; set; } = 60;
-    public double Margin { get; set; } = 10;
+    public double Margin { get; set; } = 12;
     public double IconSize { get; set; } = 30;
-    public double IconSpacing { get; set; } = 5;       // DIP between neighbouring icon plates (apps and right-hand entries)
+    public double IconSpacing { get; set; } = 4;       // DIP between neighbouring icon plates (apps and right-hand entries)
     public double Magnify { get; set; } = 1.7;         // icon scale under the pointer, 1 = off
     public bool HoverRise { get; set; }               // glass follows the magnification wave (off unless chosen)
     public bool RiseNear { get; set; } = true;         // and for a pointer resting just above the bar
@@ -62,10 +75,17 @@ internal sealed partial class BarSettings
     public bool ShowNotifications { get; set; } = true;
     public bool ShowDesktop { get; set; }              // the Show Desktop slot at the bar's right end
     public bool ShowRunning { get; set; } = true;
+    public bool Launchpad { get; set; } = true;
     public bool ShowLaunchpad { get; set; } = true;
+    public bool LaunchpadOnTaskbar => Launchpad && ShowLaunchpad;
     public string LaunchpadMaterial { get; set; } = "bar"; // bar | tint
     public string LaunchpadLayout { get; set; } = "window"; // window | fullscreen
+    public string LaunchpadShortcut { get; set; } = "alt+backquote"; // alt+backquote (Alt+`) | alt+l | off
     public bool LaunchpadHideLabels { get; set; }      // hide app/folder names under Launchpad tiles
+    public bool Spotlight { get; set; } = true;            // Spotlight: apps, settings, files and folders
+    public bool ShowSpotlight { get; set; } = true;
+    public bool SpotlightOnTaskbar => Spotlight && ShowSpotlight;
+    public string SpotlightShortcut { get; set; } = "alt+space"; // alt+space | ctrl+space | off
     public bool ShowNowPlaying { get; set; } = true;
     public bool NowPlayingShowPaused { get; set; } = true;
     public string NowPlayingMotion { get; set; } = "normal"; // off | subtle | normal | vivid
@@ -83,19 +103,31 @@ internal sealed partial class BarSettings
     public bool BarDodge { get; set; }                  // Visible / Full screen: also hide whenever a window overlaps the bar
     public bool BarReserve { get; set; } = true;        // always shown: the bar keeps its strip, maximized windows end before it
     public bool BarFullscreenHide { get; set; } = true; // always shown: a full-screen app in front (a video, F11) has the screen
+    public bool DesktopIconsAvoid { get; set; }         // desktop icons where the bar may be move to the next free places
     public string BarEdge { get; set; } = "bottom"; // bottom | top | left | right
     public string StatusStyle { get; set; } = "ring"; // ring | icons (network, volume, battery as on the Windows taskbar)
     public bool MenuBar { get; set; }                        // the menu bar at the top of the main display
+    public bool MenuBarMonochrome { get; set; } = true;
     public string MenuBarStyle { get; set; } = "light";      // light | dark | transparent | system (Windows' light or dark)
-    // The menu bar's entries on its right, in this order; kMenuBarItems in native/core/settings.h.
+    // The menu bar's entries, in this order; kMenuBarItems in native/core/settings.h. The fixed ones are always on it; optional monitors default off.
     public static readonly string[] MenuBarItemIds =
-        ["atrium", "settings", "files", "ime", "weather", "bluetooth", "battery", "network", "control", "clock"];
-    public List<string> MenuBarItems { get; set; } = [.. MenuBarItemIds];
+    [
+        "atrium", "settings", "files", "sysmon", "netspeed", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control", "nowplaying",
+        "clock",
+    ];
+    public static readonly string[] MenuBarDefaultItemIds =
+        ["atrium", "settings", "files", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control", "nowplaying", "clock"];
+    public static readonly string[] MenuBarFixedItemIds = ["weather", "bluetooth", "battery", "network"];
+    public List<string> MenuBarItems { get; set; } = [.. MenuBarDefaultItemIds];
     public const int MaxMenuBarApps = 16;
     public List<PinnedApp> MenuBarApps { get; set; } = []; // apps kept on the menu bar, left of its entries
-    // The control centre's optional modules, in order; kControlModules in native/core/settings.h.
-    public static readonly string[] ControlModuleIds = ["stage", "energysaver", "darkmode", "hotspot", "dnd", "airplane"];
-    public List<string> ControlModules { get; set; } = ["stage"];
+    // The control centre's optional modules; kControlModules in native/core/control_rows.h. The switches, then the actions.
+    public static readonly string[] ControlModuleIds =
+        ["stage", "energysaver", "darkmode", "hotspot", "dnd", "airplane", "hideicons", "screenshot", "record", "calculator", "settings"];
+    public static readonly string[] ControlActionIds = ["screenshot", "record", "calculator", "settings"];
+    // The modules in rows (ControlRows.cs): "layout:id,id,…".
+    public List<string> ControlRows { get; set; } = ["wide:stage"];
+    public int ControlButtonSize { get; set; } = 56; // a round button's diameter, DIP (56, 64 or 72)
     public string DockDisplayMode { get; set; } = "follow"; // primary | follow | fixed | all
     public double DockDisplayDelay { get; set; } = 450; // milliseconds at another display's bottom edge
     public string DockDisplay { get; set; } = "";
@@ -108,11 +140,13 @@ internal sealed partial class BarSettings
     public bool ClickWindowPicker { get; set; }
     public bool TaskbarAppVolume { get; set; }
     public double TaskbarAppVolumeStep { get; set; } = 2;
+    public bool TouchGestures { get; set; } = true;
     public double NotifyTimeout { get; set; } = 6;    // seconds a popup stays
     public bool NotifyAlways { get; set; }            // popups stay until dismissed
     public string NotifyPlacement { get; set; } = "dock"; // dock (default) | topLeft | topRight | bottomLeft | bottomRight
     public static readonly string[] NotifyCorners = ["topLeft", "topRight", "bottomLeft", "bottomRight"];
     public bool NotifyHideBody { get; set; }           // privacy: no message text, excluded from capture
+    public bool NotifyShowIcon { get; set; } = true;   // show the sender's app icon on notification cards
     public bool NotifyFullscreen { get; set; }         // popups also over full-screen apps (never games)
     public bool ImeStatus { get; set; } = true;        // the status icon shows the foreground window's input language
     public bool ImeBubble { get; set; } = true;        // with ImeStatus: a bubble from the bottom announces a change while the bar is hidden
@@ -126,9 +160,16 @@ internal sealed partial class BarSettings
     public bool NotifyDingTalk { get; set; } = true;   // DingTalk's messages (likewise)
     public bool AttentionLight { get; set; } = true;   // an app asking for attention: its icon lit white on the bar
     public bool AttentionBounce { get; set; }          // its icon hops a few times
+    public bool Moonrise { get; set; } = true;         // hidden bar: a buoy rises from the sea
+    public bool MoonriseGameHide { get; set; } = true; // hide over a fullscreen game
+    public bool MoonClickThrough { get; set; }         // the buoy takes no clicks
+    public bool MoonNoAutoFall { get; set; }           // keep a low-floating buoy until clicked
+    public string MoonQuality { get; set; } = "balanced"; // balanced | best | none
+    public string MoonEdge { get; set; } = "dock";     // dock (follow the bar) | bottom (fixed)
     public bool BarBadges { get; set; } = true;        // unread count badges on taskbar icons
     public bool Bar { get; set; } = true;              // the glass bar module (off: Windows' taskbar and banners)
     public bool Widgets { get; set; } = true;          // desktop widgets (their layout is the core's widgets.json)
+    public string WidgetDisplayMode { get; set; } = "all"; // all | desktop
     public bool WidgetsOnRight { get; set; }
     public string WidgetBackdrop { get; set; } = "desktop"; // desktop (captured live) | wallpaper (the files, least work)
     public bool StageManager { get; set; }             // the app in front on the stage, the others in a strip at the side
@@ -161,6 +202,7 @@ internal sealed partial class BarSettings
     public bool WindowPeek { get; set; } = true;       // resting on a window's picture in the bar's preview shows that window, the others veiled
     public bool HideBanners { get; set; }              // Do Not Disturb: no system banners, notifications still become cards
     public bool RemoteVisible { get; set; }            // remote-control apps see Atrium; the glass shows the wallpaper
+    public bool RemoteAuto { get; set; } = true;
     public bool PauseDuringGames { get; set; }         // suspend Atrium while a game runs; resume when it exits
     public bool WinKeyStart { get; set; }              // the Windows key alone opens Atrium's start menu
     public bool WinNumbers { get; set; }               // Win + 1..9, 0 open the bar's apps
@@ -185,6 +227,32 @@ internal sealed partial class BarSettings
         Tint = 0xF5F5FA,
     };
 
+    public GlassMaterial GlobalMaterial => new(Preset, Transparency, Blur, Refraction, Edge, Dispersion, Highlight, Shadow, Tint);
+
+    // The material `surface` is drawn with: its own, else the global one.
+    public GlassMaterial MaterialFor(MaterialSurface surface) => Materials[(int)surface] ?? GlobalMaterial;
+
+    // These settings with `surface`'s material in the material's fields: what its glass is drawn with.
+    public BarSettings ForSurface(MaterialSurface surface)
+    {
+        var copy = Clone();
+        if (Materials[(int)surface] is { } own) copy.SetGlobalMaterial(own);
+        return copy;
+    }
+
+    public void SetGlobalMaterial(GlassMaterial m)
+    {
+        Preset = m.Preset;
+        Transparency = m.Transparency;
+        Blur = m.Blur;
+        Refraction = m.Refraction;
+        Edge = m.Edge;
+        Dispersion = m.Dispersion;
+        Highlight = m.Highlight;
+        Shadow = m.Shadow;
+        Tint = m.Tint;
+    }
+
     // Copies the material of `preset`, keeping layout and content options.
     public void ApplyMaterial(BarSettings preset)
     {
@@ -202,12 +270,13 @@ internal sealed partial class BarSettings
     public BarSettings Clone()
     {
         var copy = (BarSettings)MemberwiseClone();
+        copy.Materials = [.. Materials];
         copy.Pins = Pins == null ? null : [.. Pins];
         copy.StageExcluded = [.. StageExcluded];
         copy.NowPlayingApps = [.. NowPlayingApps];
         copy.FolderStacks = [.. FolderStacks];
         copy.FolderStackFiles = [.. FolderStackFiles];
-        copy.ControlModules = [.. ControlModules];
+        copy.ControlRows = [.. ControlRows];
         copy.MenuBarItems = [.. MenuBarItems];
         copy.MenuBarApps = [.. MenuBarApps];
         return copy;
@@ -219,7 +288,8 @@ internal sealed partial class BarSettings
     public void Clamp() => GenieSpeed = NormalizeGenieSpeed(GenieSpeed);
 
     public bool SameAs(BarSettings o) =>
-        SameMaterial(o) && Preset == o.Preset && CornerRadius == o.CornerRadius && Width == o.Width && Height == o.Height &&
+        SameMaterial(o) && Preset == o.Preset && Materials.SequenceEqual(o.Materials) &&
+        CornerRadius == o.CornerRadius && Width == o.Width && Height == o.Height &&
         Margin == o.Margin && IconSize == o.IconSize && IconSpacing == o.IconSpacing && Magnify == o.Magnify &&
         HoverRise == o.HoverRise && RiseNear == o.RiseNear && MagnifyNear == o.MagnifyNear && NearEnter == o.NearEnter &&
         NearLeave == o.NearLeave && AutoWidth == o.AutoWidth && ShowClock == o.ShowClock &&
@@ -228,8 +298,10 @@ internal sealed partial class BarSettings
         StartStatus == o.StartStatus && StartCentered == o.StartCentered && StartWithBar == o.StartWithBar &&
         StartHideLabels == o.StartHideLabels && StartSize == o.StartSize && StartIcon == o.StartIcon &&
         ShowStatus == o.ShowStatus && ShowNotifications == o.ShowNotifications && ShowDesktop == o.ShowDesktop &&
-        ShowRunning == o.ShowRunning && ShowLaunchpad == o.ShowLaunchpad &&
-        LaunchpadMaterial == o.LaunchpadMaterial && LaunchpadLayout == o.LaunchpadLayout && LaunchpadHideLabels == o.LaunchpadHideLabels &&
+        ShowRunning == o.ShowRunning && Launchpad == o.Launchpad && ShowLaunchpad == o.ShowLaunchpad &&
+        LaunchpadMaterial == o.LaunchpadMaterial && LaunchpadLayout == o.LaunchpadLayout &&
+        LaunchpadShortcut == o.LaunchpadShortcut && LaunchpadHideLabels == o.LaunchpadHideLabels &&
+        Spotlight == o.Spotlight && ShowSpotlight == o.ShowSpotlight && SpotlightShortcut == o.SpotlightShortcut &&
         ShowNowPlaying == o.ShowNowPlaying &&
         NowPlayingShowPaused == o.NowPlayingShowPaused && NowPlayingMotion == o.NowPlayingMotion && NowPlayingRhythm == o.NowPlayingRhythm &&
         NowPlayingAppMode == o.NowPlayingAppMode && NowPlayingApps.SequenceEqual(o.NowPlayingApps, StringComparer.OrdinalIgnoreCase) &&
@@ -239,17 +311,22 @@ internal sealed partial class BarSettings
         FolderStackFiles.SequenceEqual(o.FolderStackFiles, StringComparer.OrdinalIgnoreCase) &&
         TextColor == o.TextColor && Language == o.Language && AutoHide == o.AutoHide &&
         BarDodge == o.BarDodge && BarReserve == o.BarReserve && BarFullscreenHide == o.BarFullscreenHide &&
+        DesktopIconsAvoid == o.DesktopIconsAvoid &&
         BarEdge == o.BarEdge && StatusStyle == o.StatusStyle && MenuBar == o.MenuBar && MenuBarStyle == o.MenuBarStyle &&
-        MenuBarItems.SequenceEqual(o.MenuBarItems) && MenuBarApps.SequenceEqual(o.MenuBarApps) &&
-        ControlModules.SequenceEqual(o.ControlModules) && NotifyTimeout == o.NotifyTimeout &&
+        MenuBarMonochrome == o.MenuBarMonochrome && MenuBarItems.SequenceEqual(o.MenuBarItems) && MenuBarApps.SequenceEqual(o.MenuBarApps) &&
+        ControlRows.SequenceEqual(o.ControlRows) && ControlButtonSize == o.ControlButtonSize && NotifyTimeout == o.NotifyTimeout &&
         NotifyAlways == o.NotifyAlways &&
-        NotifyHideBody == o.NotifyHideBody && NotifyFullscreen == o.NotifyFullscreen &&
+        NotifyHideBody == o.NotifyHideBody && NotifyShowIcon == o.NotifyShowIcon && NotifyFullscreen == o.NotifyFullscreen &&
         ImeStatus == o.ImeStatus && ImeBubble == o.ImeBubble &&
         NotifyListener == o.NotifyListener && NotifyWeChat == o.NotifyWeChat &&
         WeChatBlockOfficial == o.WeChatBlockOfficial && WeChatReadDb == o.WeChatReadDb && NotifyFeishu == o.NotifyFeishu &&
         NotifyQQ == o.NotifyQQ && NotifyWeCom == o.NotifyWeCom && NotifyDingTalk == o.NotifyDingTalk &&
-        AttentionLight == o.AttentionLight && AttentionBounce == o.AttentionBounce && BarBadges == o.BarBadges && Bar == o.Bar && Widgets == o.Widgets &&
-        WidgetsOnRight == o.WidgetsOnRight && WidgetBackdrop == o.WidgetBackdrop &&
+        AttentionLight == o.AttentionLight && AttentionBounce == o.AttentionBounce &&
+        Moonrise == o.Moonrise && MoonriseGameHide == o.MoonriseGameHide &&
+        MoonClickThrough == o.MoonClickThrough && MoonNoAutoFall == o.MoonNoAutoFall &&
+        MoonQuality == o.MoonQuality && MoonEdge == o.MoonEdge &&
+        BarBadges == o.BarBadges && Bar == o.Bar && Widgets == o.Widgets &&
+        WidgetDisplayMode == o.WidgetDisplayMode && WidgetsOnRight == o.WidgetsOnRight && WidgetBackdrop == o.WidgetBackdrop &&
         StageManager == o.StageManager && StageDisplayMode == o.StageDisplayMode && StageOnRight == o.StageOnRight && StageOuterEdge == o.StageOuterEdge &&
         StageAutoHide == o.StageAutoHide && StageMinimize == o.StageMinimize &&
         StageDragMerge == o.StageDragMerge && StageCloseButton == o.StageCloseButton &&
@@ -261,13 +338,13 @@ internal sealed partial class BarSettings
         WidgetLocationCoords == o.WidgetLocationCoords && WidgetLocationTimezone == o.WidgetLocationTimezone &&
         HideTaskbar == o.HideTaskbar && HideTaskbarKeepWindow == o.HideTaskbarKeepWindow && GenieMinimize == o.GenieMinimize && GenieSpeed == o.GenieSpeed &&
         WindowPeek == o.WindowPeek && HideBanners == o.HideBanners &&
-        RemoteVisible == o.RemoteVisible && PauseDuringGames == o.PauseDuringGames &&
+        RemoteVisible == o.RemoteVisible && RemoteAuto == o.RemoteAuto && PauseDuringGames == o.PauseDuringGames &&
         WinKeyStart == o.WinKeyStart && WinNumbers == o.WinNumbers &&
         StartOnLogin == o.StartOnLogin && StartupMode == o.StartupMode && AutoUpdate == o.AutoUpdate &&
         DockDisplayMode == o.DockDisplayMode && DockDisplayDelay == o.DockDisplayDelay && DockDisplay == o.DockDisplay && DesktopDisplay == o.DesktopDisplay &&
         TaskbarApps == o.TaskbarApps && TaskbarRightPrimaryOnly == o.TaskbarRightPrimaryOnly &&
         WindowsContextMenu == o.WindowsContextMenu && ClickWindowPicker == o.ClickWindowPicker && TaskbarAppVolume == o.TaskbarAppVolume &&
-        TaskbarAppVolumeStep == o.TaskbarAppVolumeStep && NotifyPlacement == o.NotifyPlacement &&
+        TaskbarAppVolumeStep == o.TaskbarAppVolumeStep && TouchGestures == o.TouchGestures && NotifyPlacement == o.NotifyPlacement &&
         (Pins == o.Pins || (Pins != null && o.Pins != null && Pins.SequenceEqual(o.Pins)));
 
     public bool SameMaterial(BarSettings o) =>

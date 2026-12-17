@@ -1,6 +1,8 @@
 #include "bar.h"
 #include "bar_edge.h"
 #include "bar_stacking.h"
+#include "shell/displays.h"
+#include "ui/menu_bar.h"
 
 #include <gtest/gtest.h>
 
@@ -122,16 +124,20 @@ TEST(BarEdgeTest, BarWindowPlacementCoexistingWithTaskbar)
 
 TEST(BarEdgeTest, BarWindowPlacementMargins)
 {
-    const int winW = 600, barH = 60, insetTop = 18, inset = 14, winH = barH + insetTop + inset;
+    const int winW = 600, barH = 60, insetTop = 18, inset = 14;
 
-    // All four edges with hidden taskbar and margin 0 and 10.
-    for (int margin : {0, 10}) {
+    for (int margin : {0, 10, 14, 45}) {
+        const int winH = BarWindowHeight(barH, insetTop, inset, margin);
         for (BarEdge edge : {BarEdge::Bottom, BarEdge::Top, BarEdge::Left, BarEdge::Right}) {
             const RECT work = ShortenEdge(kScreen, edge, 48);
             const RECT win = PlaceBarWindow({edge, kScreen, work, winW, winH, barH, margin, insetTop, true, 0});
             const RECT glass = GlassBand(edge, win, winW, insetTop, barH);
             const LONG sign = (edge == BarEdge::Top || edge == BarEdge::Left) ? 1 : -1;
             EXPECT_EQ(OuterEdge(glass, edge), OuterEdge(kScreen, edge) + sign * margin) << "four edges: glass sits margin px from monitor edge";
+            EXPECT_EQ(OuterEdge(win, edge), OuterEdge(kScreen, edge) - sign * std::max(0, inset - margin))
+                << "#416: the slide must reach the screen edge while preserving shadow space";
+            const RECT besideTaskbar = PlaceBarWindow({edge, kScreen, work, winW, winH, barH, margin, insetTop, false, 0});
+            EXPECT_EQ(OuterEdge(besideTaskbar, edge), OuterEdge(work, edge) - sign * std::max(0, inset - margin));
         }
     }
 }
@@ -149,13 +155,22 @@ TEST(BarEdgeTest, TopmostCoverPolicyIgnoresMenusAndOverlays)
         << "noactivate popup with dlgframe is ignored";
     EXPECT_TRUE(ShouldIgnoreTopmostCover(L"Chrome_WidgetWin_1", WS_POPUP, 0, true, false)) << "foreground popup menu is ignored";
     EXPECT_TRUE(ShouldIgnoreTopmostCover(L"CustomTrayMenu", WS_POPUP, 0, false, true)) << "popup whose owner is foreground is ignored";
+
+    // #359: tray menus that are not WS_POPUP (styles as read off WeChat 4.x and QQ NT).
+    EXPECT_TRUE(ShouldIgnoreTopmostCover(L"Qt51514QWindowPopupSaveBits", WS_CLIPSIBLINGS | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW | WS_EX_LAYERED, false, false))
+        << "bare overlapped tool window (Qt) is ignored";
+    EXPECT_TRUE(ShouldIgnoreTopmostCover(L"Chrome_WidgetWin_1", WS_CLIPSIBLINGS | WS_CAPTION | WS_MINIMIZEBOX, WS_EX_WINDOWEDGE, true, false))
+        << "foreground caption-bit window without a system menu (Electron) is ignored";
 }
 
 TEST(BarEdgeTest, TopmostCoverPolicyPreservesNonMenuWindows)
 {
     // Non-menu windows must not be ignored.
     EXPECT_FALSE(ShouldIgnoreTopmostCover(L"CustomPopup", WS_POPUP, 0, false, false)) << "background popup without tool/noactivate is not ignored";
-    EXPECT_FALSE(ShouldIgnoreTopmostCover(L"CustomDialog", WS_POPUP | WS_CAPTION, WS_EX_TOOLWINDOW, true, true)) << "popup with full WS_CAPTION is not ignored";
+    EXPECT_FALSE(ShouldIgnoreTopmostCover(L"CustomDialog", WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_TOOLWINDOW, true, true))
+        << "popup with a title bar is not ignored";
+    EXPECT_FALSE(ShouldIgnoreTopmostCover(L"FixedApp", WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, 0, true, false)) << "fixed-size app window is not ignored";
+    EXPECT_FALSE(ShouldIgnoreTopmostCover(L"BareWindow", WS_CLIPSIBLINGS, 0, false, false)) << "background bare window that may activate is not ignored";
     EXPECT_FALSE(ShouldIgnoreTopmostCover(L"CustomApp", WS_POPUP, WS_EX_APPWINDOW | WS_EX_TOOLWINDOW, true, true)) << "WS_EX_APPWINDOW is not ignored";
     EXPECT_FALSE(ShouldIgnoreTopmostCover(L"OverlappedApp", WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW, true, true)) << "non-popup window is not ignored";
 }
@@ -339,5 +354,189 @@ TEST(BarEdgeTest, ChooseAutoBarRoomWidthHysteresis)
     EXPECT_EQ(ChooseAutoBarRoomWidth(0, 700, 500, 320), 700);
     EXPECT_EQ(ChooseAutoBarRoomWidth(1500, 800, 1000, 320), 1000);
     EXPECT_EQ(ChooseAutoBarRoomWidth(0, 400, 1000, 0), 401);
+}
+
+TEST(BarEdgeTest, MouseEdgeSummonLayers012)
+{
+    // Layer 0: hidden cursor, confined cursor, or held mouse button/capture blocks edge summon.
+    EdgeSummonInput desktop{};
+    EXPECT_EQ(EvaluateMouseEdgeSummon(desktop), EdgeSummonVerdict::Immediate);
+
+    EdgeSummonInput hiddenCursor = desktop;
+    hiddenCursor.cursorShowing = false;
+    EXPECT_EQ(EvaluateMouseEdgeSummon(hiddenCursor), EdgeSummonVerdict::Blocked);
+
+    EdgeSummonInput confinedCursor = desktop;
+    confinedCursor.cursorConfined = true;
+    EXPECT_EQ(EvaluateMouseEdgeSummon(confinedCursor), EdgeSummonVerdict::Blocked);
+
+    EdgeSummonInput buttonDown = desktop;
+    buttonDown.buttonDownOrCaptured = true;
+    EXPECT_EQ(EvaluateMouseEdgeSummon(buttonDown), EdgeSummonVerdict::Blocked);
+
+    const RECT vscreen{0, 0, 3840, 1080};
+    const RECT monitor{0, 0, 1920, 1080};
+    EXPECT_FALSE(IsCursorRectConfined(vscreen, vscreen, monitor));
+    EXPECT_TRUE(IsCursorRectConfined(RECT{10, 10, 1910, 1070}, vscreen, monitor));
+    EXPECT_TRUE(IsCursorRectConfined(RECT{0, 0, 0, 0}, vscreen, monitor));
+
+    // Layer 1: allowlisted browsers + ChatGPT get Dwell over fullscreen; games/unrecognized fullscreen blocked.
+    EXPECT_TRUE(IsEdgeSummonAllowlistedExe(L"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"));
+    EXPECT_TRUE(IsEdgeSummonAllowlistedExe(L"msedge.exe"));
+    EXPECT_TRUE(IsEdgeSummonAllowlistedExe(L"C:\\Users\\demo\\AppData\\Local\\Programs\\ChatGPT\\ChatGPT.exe"));
+    EXPECT_FALSE(IsEdgeSummonAllowlistedExe(L"C:\\Games\\Cyberpunk2077.exe"));
+    EXPECT_FALSE(IsEdgeSummonAllowlistedExe(L"retroarch.exe"));
+
+    EdgeSummonInput browserFs{};
+    browserFs.hasFullscreenWindow = true;
+    browserFs.fullscreenAllowlisted = true;
+    EXPECT_EQ(EvaluateMouseEdgeSummon(browserFs), EdgeSummonVerdict::Dwell);
+
+    EdgeSummonInput gameFs = browserFs;
+    gameFs.fullscreenIsGame = true;
+    EXPECT_EQ(EvaluateMouseEdgeSummon(gameFs), EdgeSummonVerdict::Blocked);
+
+    EdgeSummonInput otherFs{};
+    otherFs.hasFullscreenWindow = true;
+    otherFs.fullscreenAllowlisted = false;
+    EXPECT_EQ(EvaluateMouseEdgeSummon(otherFs), EdgeSummonVerdict::Blocked);
+
+    EdgeSummonInput unfocusedMultiMonCover = desktop;
+    unfocusedMultiMonCover.topmostNonAllowlistedCover = true;
+    EXPECT_EQ(EvaluateMouseEdgeSummon(unfocusedMultiMonCover), EdgeSummonVerdict::Blocked);
+
+    EdgeSummonInput exclusive = browserFs;
+    exclusive.exclusiveD3d = true;
+    EXPECT_EQ(EvaluateMouseEdgeSummon(exclusive), EdgeSummonVerdict::Blocked);
+
+    // Layer 2: 200 ms fullscreen dwell; normal desktop is immediate; interruption resets dwell.
+    EdgeDwellState dwell;
+    EXPECT_TRUE(EdgeDwellSatisfied(EdgeSummonVerdict::Immediate, dwell, 1000));
+    EXPECT_FALSE(dwell.active);
+
+    EXPECT_FALSE(EdgeDwellSatisfied(EdgeSummonVerdict::Dwell, dwell, 2000));
+    EXPECT_TRUE(dwell.active);
+    EXPECT_FALSE(EdgeDwellSatisfied(EdgeSummonVerdict::Dwell, dwell, 2199));
+    EXPECT_TRUE(EdgeDwellSatisfied(EdgeSummonVerdict::Dwell, dwell, 2200));
+
+    EXPECT_FALSE(EdgeDwellSatisfied(EdgeSummonVerdict::Blocked, dwell, 2250));
+    EXPECT_FALSE(dwell.active);
+    EXPECT_FALSE(EdgeDwellSatisfied(EdgeSummonVerdict::Dwell, dwell, 2300));
+    EXPECT_FALSE(EdgeDwellSatisfied(EdgeSummonVerdict::Dwell, dwell, 2450));
+    EXPECT_TRUE(EdgeDwellSatisfied(EdgeSummonVerdict::Dwell, dwell, 2500));
+
+    // #342: 6 px remote-control edge strip preserved.
+    EXPECT_EQ(EdgeSummonThicknessPx(false, 1.0f), 2);
+    EXPECT_EQ(EdgeSummonThicknessPx(true, 1.0f), 6);
+    EXPECT_EQ(EdgeSummonThicknessPx(true, 2.0f), 12);
+}
+
+TEST(BarEdgeTest, PlanTaskbarReorderNeverPinsUnpinned)
+{
+    const TaskReorderPlan unpinned = PlanTaskbarReorder(false, 2, 0, 1);
+    EXPECT_FALSE(unpinned.pinModify) << "#375: dragging unpinned running app never triggers implicit pin";
+    EXPECT_EQ(unpinned.toIndex, 1);
+
+    const TaskReorderPlan pinned = PlanTaskbarReorder(true, 3, 5, 0);
+    EXPECT_TRUE(pinned.pinModify);
+    EXPECT_EQ(pinned.toIndex, 3);
+
+    const TaskReorderPlan pinnedNeg = PlanTaskbarReorder(true, 3, -2, 0);
+    EXPECT_TRUE(pinnedNeg.pinModify);
+    EXPECT_EQ(pinnedNeg.toIndex, 0);
+}
+
+TEST(BarEdgeTest, ConfirmAppBarRemovalCases)
+{
+    const HWND trayA = reinterpret_cast<HWND>(static_cast<uintptr_t>(0x1001));
+    const HWND trayB = reinterpret_cast<HWND>(static_cast<uintptr_t>(0x2002));
+
+    // Delivered and non-zero SHAppBarMessage return confirms removal, even if shell HWND is absent or unchanged.
+    EXPECT_TRUE(ConfirmAppBarRemoval(true, 1, trayA, 100, trayA, 100));
+    EXPECT_TRUE(ConfirmAppBarRemoval(true, 1, nullptr, 0, trayA, 100));
+
+    // Transient Explorer absence (!currentTray) must keep retry pending.
+    EXPECT_FALSE(ConfirmAppBarRemoval(false, 0, nullptr, 0, trayA, 100)) << "#384: transient missing Shell_TrayWnd must not clear appBarRemovePending_";
+    EXPECT_FALSE(ConfirmAppBarRemoval(true, 0, nullptr, 0, trayA, 100));
+
+    // Delivered with out == 0 on same shell keeps retry pending.
+    EXPECT_FALSE(ConfirmAppBarRemoval(true, 0, trayA, 100, trayA, 100)) << "#384: ABM_REMOVE returning 0 on the same shell must keep retry pending";
+    EXPECT_FALSE(ConfirmAppBarRemoval(false, 1, trayA, 100, trayA, 100));
+    EXPECT_FALSE(ConfirmAppBarRemoval(false, 0, trayB, 0, trayA, 100)) << "#384: replacement shell without a live PID does not confirm removal";
+
+    // Confirmed live replacement shell (new HWND or new PID) clears retry.
+    EXPECT_TRUE(ConfirmAppBarRemoval(false, 0, trayB, 100, trayA, 100)) << "#384: live replacement shell HWND confirms old registration is gone";
+    EXPECT_TRUE(ConfirmAppBarRemoval(true, 0, trayA, 200, trayA, 100)) << "#384: live replacement shell PID confirms old registration is gone";
+    EXPECT_TRUE(ConfirmAppBarRemoval(false, 0, trayB, 200, nullptr, 100));
+}
+
+TEST(BarEdgeTest, RemoteDesktopFullscreenPolicy)
+{
+    EXPECT_TRUE(IsRemoteDesktopConnectionBarClass(L"BBarWindowClass"));
+    EXPECT_TRUE(IsRemoteDesktopConnectionBarClass(L"bbarwindowclass"));
+    EXPECT_FALSE(IsRemoteDesktopConnectionBarClass(L"TscShellContainerClass"));
+
+    EXPECT_TRUE(IsRemoteDesktopClass(L"TscShellContainerClass"));
+    EXPECT_TRUE(IsRemoteDesktopClass(L"BBarWindowClass"));
+    EXPECT_FALSE(IsRemoteDesktopClass(L"CabinetWClass"));
+
+    EXPECT_TRUE(IsRemoteDesktopExe(L"C:\\Windows\\System32\\mstsc.exe"));
+    EXPECT_TRUE(IsRemoteDesktopExe(L"msrdc.exe"));
+    EXPECT_TRUE(IsRemoteDesktopExe(L"MSRDCW"));
+    EXPECT_FALSE(IsRemoteDesktopExe(L"chrome.exe"));
+    EXPECT_FALSE(IsRemoteDesktopExe(L"msedge.exe"));
+    EXPECT_FALSE(IsRemoteDesktopExe(L"vlc.exe"));
+
+    // Non-allowlisted fullscreen Remote Desktop must block mouse edge summon.
+    EdgeSummonInput rdpFs{};
+    rdpFs.hasFullscreenWindow = true;
+    rdpFs.fullscreenIsGame = false;
+    rdpFs.fullscreenAllowlisted = IsEdgeSummonAllowlistedExe(L"C:\\Windows\\System32\\mstsc.exe");
+    EXPECT_EQ(EvaluateMouseEdgeSummon(rdpFs), EdgeSummonVerdict::Blocked);
+
+    EdgeSummonInput browserFs{};
+    browserFs.hasFullscreenWindow = true;
+    browserFs.fullscreenAllowlisted = IsEdgeSummonAllowlistedExe(L"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe");
+    EXPECT_EQ(EvaluateMouseEdgeSummon(browserFs), EdgeSummonVerdict::Dwell);
+
+    // /multimon spanning RDP container fills both covered monitors, while a maximized captioned
+    // windowed mstsc inside workRect must not be misclassified as fullscreen.
+    const RECT monLeft{0, 0, 1920, 1080};
+    const RECT monRight{1920, 0, 3840, 1080};
+    const RECT workLeft{0, 28, 1920, 1080};
+    const RECT workRight{1920, 0, 3840, 1080};
+    const RECT spanningRdp{0, 0, 3840, 1080};
+    EXPECT_TRUE(IsFullscreenWindowBounds(spanningRdp, spanningRdp, monLeft, workLeft, WS_POPUP | WS_VISIBLE, false));
+    EXPECT_TRUE(IsFullscreenWindowBounds(spanningRdp, spanningRdp, monRight, workRight, WS_POPUP | WS_VISIBLE, false));
+
+    const RECT maxCaptionedRdp{0, 28, 1920, 1080};
+    EXPECT_FALSE(IsFullscreenWindowBounds(maxCaptionedRdp, maxCaptionedRdp, monLeft, workLeft, WS_OVERLAPPEDWINDOW, true));
+}
+
+TEST(BarEdgeTest, VisualItemEquality)
+{
+    TaskItem a;
+    a.key = L"chrome.exe";
+    a.name = L"Tab 1";
+    a.active = true;
+    a.badge = 2;
+    a.iconVersion = 3;
+    a.windows = {reinterpret_cast<HWND>(static_cast<uintptr_t>(0x100))};
+
+    TaskItem titleOnlyChange = a;
+    titleOnlyChange.name = L"Tab 2";
+    EXPECT_TRUE(AreBarItemListsVisuallyEqual({a}, {titleOnlyChange})) << "title-only changes do not require relayout";
+
+    TaskItem badgeChange = a;
+    badgeChange.badge = 3;
+    EXPECT_FALSE(AreBarItemListsVisuallyEqual({a}, {badgeChange}));
+
+    TaskItem iconChange = a;
+    iconChange.iconVersion = 4;
+    EXPECT_FALSE(AreBarItemListsVisuallyEqual({a}, {iconChange}));
+
+    TaskItem closedWindows = a;
+    closedWindows.windows.clear();
+    EXPECT_FALSE(AreBarItemListsVisuallyEqual({a}, {closedWindows}));
 }
 } // namespace

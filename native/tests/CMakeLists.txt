@@ -23,12 +23,16 @@ add_executable(atrium_unit_tests
     app_catalog_rules.cpp
     bar_edge.cpp
     bar_shutdown.cpp
+    buoy_model.cpp
     capture_policy.cpp
     desktop_backdrop_target.cpp
+    desktop_icons.cpp
+    desktop_shelf.cpp
     folder_stack_layout.cpp
     folder_stacks.cpp
     game_pause.cpp
     genie_mesh.cpp
+    genie_minimize.cpp
     genie_quad.cpp
     glass_present_retry.cpp
     hibernate_status.cpp
@@ -38,14 +42,16 @@ add_executable(atrium_unit_tests
     launchpad_model.cpp
     list_scroll.cpp
     media_model.cpp
+    menu_bar_interaction.cpp
     messengers.cpp
+    monitor_brightness.cpp
     music_bars.cpp
     near_hover.cpp
     network_monitor.cpp
+    open_settings_queue.cpp
     panel_capture_crop.cpp
     parsers.cpp
     peripheral_batteries.cpp
-    ddc_brightness.cpp
     earbuds_protocol.cpp
     persistence_recovery.cpp
     power_card_hit.cpp
@@ -54,6 +60,7 @@ add_executable(atrium_unit_tests
     search_query_tests.cpp
     shell_launch.cpp
     shell_taskbar.cpp
+    file_search_tests.cpp
     stage_displays.cpp
     stage_excluded.cpp
     stage_scroll.cpp
@@ -63,10 +70,14 @@ add_executable(atrium_unit_tests
     system_search_identity.cpp
     system_settings_parser.cpp
     taskbar_audio.cpp
+    text_selection.cpp
     tray_click.cpp
     tray_host_exit.cpp
     tray_interaction.cpp
     tray_match.cpp
+    touch_gestures.cpp
+    widget_layout.cpp
+    quick_answer.cpp
     tray_protocol.cpp
     weather.cpp
     widget_refresh.cpp
@@ -74,9 +85,19 @@ add_executable(atrium_unit_tests
     win32_path.cpp
     window_snapshot.cpp)
 target_link_libraries(atrium_unit_tests PRIVATE atrium_core_lib GTest::gtest_main)
+if(MSVC AND NOT ATRIUM_ASAN)
+    # Retain relocations for native coverage instrumentation of the test binary only.
+    target_link_options(atrium_unit_tests PRIVATE "$<$<CONFIG:Release>:/PROFILE>")
+endif()
+add_dependencies(atrium_unit_tests atrium_indexer)
 gtest_discover_tests(atrium_unit_tests
     DISCOVERY_MODE PRE_TEST
     PROPERTIES LABELS "unit" TIMEOUT 30)
+
+if(NOT ATRIUM_ASAN AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_executable(atrium_search_benchmark search_benchmark.cpp)
+    target_link_libraries(atrium_search_benchmark PRIVATE atrium_core_lib)
+endif()
 
 add_executable(atrium_render_tests
     render/render_test_env.cpp
@@ -115,7 +136,7 @@ add_executable(app_processes_tests app_processes.cpp)
 target_link_libraries(app_processes_tests PRIVATE atrium_core_lib GTest::gtest)
 gtest_discover_tests(app_processes_tests
     DISCOVERY_MODE PRE_TEST
-    PROPERTIES LABELS "unit" TIMEOUT 20)
+    PROPERTIES LABELS "unit" TIMEOUT 20 RESOURCE_LOCK app_processes)
 
 add_executable(usb_volume_tests usb_volume.cpp)
 target_link_libraries(usb_volume_tests PRIVATE atrium_core_lib GTest::gtest)
@@ -158,6 +179,13 @@ add_executable(panel_fixes_tests gtest_mta_env.cpp panel_fixes.cpp)
 target_link_libraries(panel_fixes_tests PRIVATE atrium_core_lib GTest::gtest_main)
 gtest_discover_tests(panel_fixes_tests
     DISCOVERY_MODE PRE_TEST
+    PROPERTIES LABELS "integration" TIMEOUT 30 RESOURCE_LOCK desktop_shell)
+
+add_executable(desktop_widgets_lifecycle_tests desktop_widgets_lifecycle.cpp)
+target_link_libraries(desktop_widgets_lifecycle_tests PRIVATE atrium_core_lib GTest::gtest_main)
+gtest_discover_tests(desktop_widgets_lifecycle_tests
+    DISCOVERY_MODE PRE_TEST
+    EXTRA_ARGS --development --data-dir "${CMAKE_CURRENT_BINARY_DIR}/test_data/desktop_widgets_lifecycle"
     PROPERTIES LABELS "integration" TIMEOUT 30 RESOURCE_LOCK desktop_shell)
 
 add_executable(core_exit_tests gtest_mta_env.cpp core_exit.cpp)
@@ -242,3 +270,18 @@ target_link_libraries(tray_live_probe PRIVATE atrium_core_lib)
 # Puts a tray host in front of Explorer's for a few seconds: run by hand, with Atrium's host off.
 add_executable(tray_host_probe tray_host_probe.cpp)
 target_link_libraries(tray_host_probe PRIVATE atrium_core_lib)
+
+add_executable(atrium_index_tests
+    index_store_query_tests.cpp
+    index_ntfs_tests.cpp
+    index_cache_walker_tests.cpp
+    index_protocol_pipe_tests.cpp)
+target_link_libraries(atrium_index_tests PRIVATE atrium_index GTest::gtest_main)
+add_dependencies(atrium_index_tests atrium_indexer)
+gtest_discover_tests(atrium_index_tests
+    DISCOVERY_MODE PRE_TEST
+    PROPERTIES LABELS "unit" TIMEOUT 120)
+
+# Read-only NTFS MFT indexing and query latency benchmark (not run by ctest).
+add_executable(atrium_index_bench index_bench.cpp)
+target_link_libraries(atrium_index_bench PRIVATE atrium_index psapi)

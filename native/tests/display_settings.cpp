@@ -1,9 +1,12 @@
 #include "motion.h"
 #include "settings.h"
 #include "shell/displays.h"
+#include "shell/rustdesk_session.h"
+#include "shell/uu_session.h"
 #include "shell/system_chrome.h"
 #include "shell/task_model.h"
 #include "ui/notification_layout.h"
+#include "ui/desktop_widgets.h"
 #include "ui/widget_stacking.h"
 
 #include <gtest/gtest.h>
@@ -19,6 +22,52 @@
 using namespace atrium;
 
 namespace {
+
+TEST(RustDesk, SessionIndicatorAndDisconnectGrace)
+{
+    EXPECT_FALSE(RustDeskSessionTip(L"rustdesk.exe", L"RustDesk Service is running"));
+    EXPECT_FALSE(RustDeskSessionTip(L"another.exe", L"RustDesk - Ready\n1 sessions"));
+    EXPECT_FALSE(RustDeskSessionTip(L"rustdesk.exe", L"RustDesk - Ready\n0 sessions"));
+    EXPECT_TRUE(RustDeskSessionTip(L"C:\\Apps\\RustDesk.exe", L"RustDesk - Ready\n1 sessions"));
+    EXPECT_TRUE(RustDeskSessionTip(L"rustdesk.exe", L"RustDesk - 就绪\r\n2 个会话"));
+    RustDeskSession s;
+    EXPECT_FALSE(s.Update(false, true, 0));
+    EXPECT_TRUE(s.Update(true, true, 100));
+    EXPECT_TRUE(s.Update(true, false, 200));
+    EXPECT_TRUE(s.Update(true, false, 5199));
+    EXPECT_TRUE(s.Update(true, true, 5200));
+    EXPECT_TRUE(s.Update(true, false, 6000));
+    EXPECT_FALSE(s.Update(true, false, 11000));
+    EXPECT_TRUE(s.Update(true, true, 11100));
+    EXPECT_FALSE(s.Update(false, true, 11200));
+}
+
+TEST(UuRemote, HiddenToolOnly)
+{
+    EXPECT_TRUE(UuWindows::HiddenTool(L"Qt51519QWindowToolSaveBits", false));
+    EXPECT_TRUE(UuWindows::HiddenTool(L"Qt682QWindowToolSaveBits", false));
+    EXPECT_FALSE(UuWindows::HiddenTool(L"Qt51519QWindowToolSaveBits", true));
+    EXPECT_FALSE(UuWindows::HiddenTool(L"Qt51519QWindowToolTipSaveBits", false));
+    EXPECT_FALSE(UuWindows::HiddenTool(L"Qt51519QWindowPopupSaveBits", false));
+    EXPECT_FALSE(UuWindows::HiddenTool(L"QtQWindowToolSaveBits", false));
+}
+
+TEST(UuRemote, TwoConnectionsAndInterruptions)
+{
+    UuSession uu;
+    for (uint64_t t = 0; t < 116; ++t) {
+        const bool present = (16 <= t && t < 49) || (64 <= t && t < 96);
+        const bool expected = (18 <= t && t < 54) || (66 <= t && t < 101);
+        EXPECT_EQ(uu.Update(present, t * 1000), expected) << t;
+    }
+    EXPECT_FALSE(uu.Update(true, 116000));
+    EXPECT_FALSE(uu.Update(false, 117000));
+    EXPECT_FALSE(uu.Update(true, 118000));
+    EXPECT_FALSE(uu.Update(true, 130000));
+    EXPECT_TRUE(uu.Update(true, 132000));
+    EXPECT_TRUE(uu.Update(false, 133000));
+    EXPECT_TRUE(uu.Update(true, 134000));
+}
 
 bool NormalizerRequire(bool condition, const char* message)
 {
@@ -49,7 +98,13 @@ void CheckClockAndBadgeSettings(Settings& settings, Settings& parsed)
     {
         Settings remote;
         remote.remoteVisible = true;
+        remote.remoteAuto = false;
         EXPECT_TRUE(Settings::FromJson(remote.ToJson(), Settings{}, parsed) && parsed.remoteVisible) << "remote-control mode survives saving";
+        EXPECT_FALSE(parsed.remoteAuto);
+        EXPECT_TRUE(Settings{}.remoteAuto);
+        EXPECT_TRUE(Settings::FromJson(LR"({"rustDeskAuto":false,"uuAuto":false})", Settings{}, parsed) && !parsed.remoteAuto);
+        EXPECT_TRUE(Settings::FromJson(LR"({"uuAuto":true})", remote, parsed) && parsed.remoteAuto);
+        EXPECT_TRUE(Settings::FromJson(LR"({"rustDeskAuto":true,"remoteAuto":false})", Settings{}, parsed) && !parsed.remoteAuto);
     }
     EXPECT_TRUE(Settings::FromJson(LR"({"showClockSeconds":true})", settings, parsed) && parsed.showClockSeconds && parsed.showClock)
         << "clock seconds toggle independently of the clock";
@@ -181,9 +236,15 @@ TEST(DisplaySettingsTest, SettingsRoundTripAndDefaults)
         EXPECT_TRUE(Settings::FromJson(settings.ToJson(), Settings{}, parsed) && parsed.taskbarApps == mode) << "every task distribution mode survives saving";
     }
     EXPECT_TRUE(Settings::FromJson(LR"({"height":64})", Settings{}, parsed) && parsed.dockDisplayMode == L"follow" && parsed.taskbarApps == L"all" &&
-                parsed.dockDisplayDelay == 450 && !parsed.taskbarRightPrimaryOnly && parsed.notifyPlacement == L"dock" &&
+                parsed.dockDisplayDelay == 450 && !parsed.taskbarRightPrimaryOnly && parsed.notifyPlacement == L"dock" && parsed.widgetDisplayMode == L"all" &&
                 parsed.stageDisplayMode == L"desktop" && !parsed.stageOuterEdge)
-        << "old settings retain right-side elements, stage display defaults, and default dock notifications";
+        << "old settings retain right-side elements, widget and stage display defaults, and default dock notifications";
+    settings.widgetDisplayMode = L"desktop";
+    EXPECT_TRUE(Settings::FromJson(settings.ToJson(), Settings{}, parsed) && parsed.widgetDisplayMode == L"desktop") << "widgetDisplayMode survives saving";
+    EXPECT_TRUE(Settings::FromJson(LR"({"widgetDisplayMode":"bad"})", settings, parsed) && parsed.widgetDisplayMode == L"all")
+        << "invalid widgetDisplayMode normalizes to all";
+    EXPECT_TRUE(Settings::FromJson(LR"({"widgetDisplayMode":123})", settings, parsed) && parsed.widgetDisplayMode == L"desktop")
+        << "malformed widgetDisplayMode retains current value";
     EXPECT_TRUE(Settings::FromJson(LR"({"notifyPlacement":"bad"})", Settings{}, parsed) && parsed.notifyPlacement == L"dock")
         << "invalid notification placement uses the default";
     EXPECT_TRUE(Settings::FromJson(LR"({"notifyPlacement":false})", settings, parsed) && parsed.notifyPlacement == L"topRight")
@@ -217,6 +278,66 @@ TEST(DisplaySettingsTest, SettingsRoundTripAndDefaults)
     EXPECT_TRUE(Settings::FromJson(LR"({})", settings, parsed) && parsed.clickWindowPicker) << "partial updates retain clickWindowPicker";
     EXPECT_TRUE(Settings::FromJson(LR"({"clickWindowPicker":"bad"})", settings, parsed) && parsed.clickWindowPicker)
         << "malformed clickWindowPicker retains the current value";
+}
+
+TEST(DisplaySettingsTest, SurfaceMaterials)
+{
+    Settings parsed;
+    ASSERT_TRUE(Settings::FromJson(LR"({})", Settings{}, parsed));
+    for (size_t i = 0; i < kMaterialSurfaces; ++i)
+        EXPECT_FALSE(parsed.materials[i]) << "every surface takes the global material by default";
+    EXPECT_EQ(parsed.MaterialFor(MaterialSurface::Start), parsed.MaterialFor(MaterialSurface::Global));
+
+    ASSERT_TRUE(Settings::FromJson(LR"({"blur":0.7,"materialStart":{"preset":"frosted","blur":1,"edge":0,"tint":"#2e3138"}})", Settings{}, parsed));
+    ASSERT_TRUE(parsed.materials[size_t(MaterialSurface::Start)]);
+    const Material start = parsed.MaterialFor(MaterialSurface::Start);
+    EXPECT_EQ(start.preset, L"frosted");
+    EXPECT_EQ(start.blur, 1.0);
+    EXPECT_EQ(start.edge, 1.0) << "a surface's values are clamped as the global ones";
+    EXPECT_EQ(start.tint, 0x2E3138u);
+    EXPECT_EQ(start.transparency, parsed.transparency) << "missing values come from the global material";
+    EXPECT_EQ(parsed.MaterialFor(MaterialSurface::Taskbar).blur, 0.7) << "the others keep the global material";
+
+    Settings saved;
+    ASSERT_TRUE(Settings::FromJson(parsed.ToJson(), Settings{}, saved));
+    EXPECT_EQ(saved.MaterialFor(MaterialSurface::Start), start) << "a surface's material survives saving";
+    EXPECT_FALSE(saved.materials[size_t(MaterialSurface::Widgets)]);
+
+    ASSERT_TRUE(Settings::FromJson(LR"({"blur":0.2})", saved, parsed));
+    EXPECT_TRUE(parsed.materials[size_t(MaterialSurface::Start)]) << "a patch without the key keeps it";
+    ASSERT_TRUE(Settings::FromJson(LR"({"materialStart":"bad"})", saved, parsed));
+    EXPECT_TRUE(parsed.materials[size_t(MaterialSurface::Start)]) << "a malformed value keeps it";
+    ASSERT_TRUE(Settings::FromJson(LR"({"materialStart":null})", saved, parsed));
+    EXPECT_FALSE(parsed.materials[size_t(MaterialSurface::Start)]) << "null returns it to the global material";
+}
+
+TEST(DisplaySettingsTest, MenuBarMonochromeRoundTrip)
+{
+    Settings chosen, parsed;
+    ASSERT_TRUE(Settings::FromJson(LR"({})", Settings{}, parsed));
+    EXPECT_TRUE(parsed.menuBarMonochrome);
+    chosen.menuBarMonochrome = false;
+    ASSERT_TRUE(Settings::FromJson(chosen.ToJson(), Settings{}, parsed));
+    EXPECT_FALSE(parsed.menuBarMonochrome);
+    ASSERT_TRUE(Settings::FromJson(LR"({"menuBarStyle":"dark"})", chosen, parsed));
+    EXPECT_FALSE(parsed.menuBarMonochrome);
+    ASSERT_TRUE(Settings::FromJson(LR"({"menuBarMonochrome":true})", chosen, parsed));
+    EXPECT_TRUE(parsed.menuBarMonochrome);
+}
+
+TEST(DisplaySettingsTest, MenuBarItemsKeepTheirOrderAndTheSystemsEntries)
+{
+    Settings parsed;
+    ASSERT_TRUE(Settings::FromJson(LR"({"menuBarItems":["clock","netspeed","nowplaying","atrium","sysmon","tray","bogus","tray"]})", Settings{}, parsed));
+    EXPECT_EQ(parsed.menuBarItems, (std::vector<std::wstring>{L"atrium", L"sysmon", L"netspeed", L"tray", L"weather", L"bluetooth", L"battery", L"network",
+                                                              L"nowplaying", L"clock"}))
+        << "known entries once, in the bar's order; weather, Bluetooth, battery and network always there";
+    ASSERT_TRUE(Settings::FromJson(LR"({"menuBarItems":[]})", Settings{}, parsed));
+    EXPECT_EQ(parsed.menuBarItems, (std::vector<std::wstring>{L"weather", L"bluetooth", L"battery", L"network"}));
+    const Settings defaults;
+    EXPECT_EQ(defaults.menuBarItems.size(), std::size(kMenuBarDefaultItems)) << "a new menu bar shows default entries (optional monitors off)";
+    EXPECT_EQ(std::ranges::find(defaults.menuBarItems, L"netspeed"), defaults.menuBarItems.end());
+    EXPECT_EQ(std::ranges::find(defaults.menuBarItems, L"sysmon"), defaults.menuBarItems.end());
 }
 
 TEST(DisplaySettingsTest, WeChatReadDbSetting)
@@ -378,18 +499,37 @@ TEST(DisplaySettingsTest, ExtrasSettings)
         << "folderStackFiles trims, drops empty, and caps at 32";
 
     Settings modules;
-    EXPECT_EQ(modules.controlModules, std::vector<std::wstring>{L"stage"}) << "controlModules defaults to Stage Manager";
-    modules.controlModules = {L" darkmode ", L"wifi", L"stage", L"dnd", L"darkmode", L"", L"airplane", L"hotspot"};
+    EXPECT_EQ(modules.controlRows, std::vector<std::wstring>{L"wide:stage"}) << "controlRows defaults to Stage Manager across a row";
+    modules.controlRows = {L" left : darkmode , wifi ,stage", L"bogus:dnd", L"four:dnd,darkmode,nightlight", L"pair", L"right:airplane,hotspot,x,extra"};
     modules.Clamp();
-    EXPECT_EQ(modules.controlModules, (std::vector<std::wstring>{L"darkmode", L"stage", L"dnd", L"airplane", L"hotspot"}))
-        << "controlModules keeps known modules once, in order";
-    modules.controlModules = {L"nightlight", L"stage", L"darkmode"};
-    modules.Clamp();
-    EXPECT_EQ(modules.controlModules, (std::vector<std::wstring>{L"darkmode", L"stage"})) << "controlModules: night light is dark mode now";
+    EXPECT_EQ(modules.controlRows, (std::vector<std::wstring>{L"left:darkmode,,stage", L"four:dnd,,,", L"pair:,", L"right:airplane,hotspot,"}))
+        << "controlRows keeps known layouts, their places, known modules once";
     Settings modulesParsed;
-    EXPECT_TRUE(Settings::FromJson(modules.ToJson(), Settings{}, modulesParsed) && modulesParsed.controlModules == modules.controlModules &&
-                Settings::FromJson(LR"({"controlModules":[]})", Settings{}, modulesParsed) && modulesParsed.controlModules.empty())
-        << "controlModules round-trips, empty included";
+    EXPECT_TRUE(Settings::FromJson(modules.ToJson(), Settings{}, modulesParsed) && modulesParsed.controlRows == modules.controlRows &&
+                Settings::FromJson(LR"({"controlRows":[]})", Settings{}, modulesParsed) && modulesParsed.controlRows.empty())
+        << "controlRows round-trips, empty included";
+    EXPECT_TRUE(Settings::FromJson(LR"({"controlModules":["nightlight","stage","dnd","wifi","airplane","stage"]})", Settings{}, modulesParsed) &&
+                modulesParsed.controlRows == (std::vector<std::wstring>{L"pair:darkmode,stage", L"pair:dnd,airplane"}))
+        << "the list of modules before rows: two tiles a row";
+    EXPECT_TRUE(Settings::FromJson(LR"({"controlModules":["stage","dnd","airplane"]})", Settings{}, modulesParsed) &&
+                modulesParsed.controlRows == (std::vector<std::wstring>{L"pair:stage,dnd", L"wide:airplane"}))
+        << "one left alone takes its row";
+
+    int rowsDrawn = 0;
+    const std::vector<ControlPlace> places =
+        PlaceControlRows({L"left:stage,darkmode,airplane", L"four:,,,", L"four:dnd,,hotspot,", L"pair:,settings"}, &rowsDrawn);
+    ASSERT_EQ(places.size(), 6u);
+    EXPECT_EQ(rowsDrawn, 3) << "an empty row is not drawn";
+    EXPECT_TRUE(places[0].form == ModuleForm::Tile && places[0].cell == 0 && places[0].span == 2 && places[2].form == ModuleForm::Circle &&
+                places[2].cell == 3 && places[2].row == 0)
+        << "a full row as laid out";
+    EXPECT_TRUE(places[3].id == L"dnd" && places[3].form == ModuleForm::Tile && places[4].id == L"hotspot" && places[4].form == ModuleForm::Tile &&
+                places[4].cell == 2 && places[4].row == 1)
+        << "two of four places filled close up into two tiles";
+    EXPECT_TRUE(places[5].id == L"settings" && places[5].form == ModuleForm::Wide && places[5].span == 4 && places[5].row == 2) << "one alone takes its row";
+    const std::vector<ControlPlace> three = PlaceControlRows({L"four:dnd,stage,,airplane"});
+    EXPECT_TRUE(three.size() == 3 && three[0].form == ModuleForm::Tile && three[1].form == ModuleForm::Circle && three[2].cell == 3)
+        << "three of four: a tile and two buttons";
 
     Settings deduped;
     deduped.folderStacks = {L"C:\\", L"c:\\\\", L" D:\\Work\\ ", L"d:/work", L"\\\\server\\share\\"};
@@ -525,6 +665,9 @@ TEST(DisplaySettingsTest, FullscreenCoverage)
         << "captioned maximized window bounded by work area is not fullscreen";
     EXPECT_TRUE(IsFullscreenWindowBounds(screen, screen, screen, work, WS_OVERLAPPEDWINDOW | WS_MAXIMIZE, true))
         << "window extending past reduced work area with full extended frame is fullscreen";
+    const RECT inset1{1, 1, 1919, 1079};
+    EXPECT_TRUE(IsFullscreenWindowBounds(screen, inset1, screen, work, WS_OVERLAPPEDWINDOW | WS_MAXIMIZE, true))
+        << "Win10 DWM 1px extended-frame inset on fullscreen Chromium/Electron app still counts as fullscreen";
     EXPECT_FALSE(IsFullscreenWindowBounds(screen, screen, screen, screen, WS_POPUP | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MAXIMIZE, true))
         << "maximized custom-chrome app (e.g. Word OpusApp without WS_CAPTION) with full work area is not fullscreen (#326)";
     EXPECT_FALSE(IsFullscreenWindowBounds(padded, work, screen, work, WS_POPUP | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MAXIMIZE, true))
@@ -655,6 +798,33 @@ TEST(DisplaySettingsTest, NotificationLayout)
         << "the bottom left corner supports negative coordinates and monitor DPI";
 }
 
+TEST(DisplaySettingsTest, ClearShortcutFollowsBellAndKeepsListScrollable)
+{
+    RECT work{0, 0, 3200, 2000};
+    const RECT bell{2380, 1840, 2490, 1975};
+    const RECT button = notification::AtBell({1492, 1741, 1708, 1813}, bell, work, BarEdge::Bottom, 27);
+    EXPECT_EQ(button.left + button.right, bell.left + bell.right);
+    EXPECT_EQ(button.bottom, 1813);
+    const RECT column{2309, 27, 3173, 1973};
+    EXPECT_TRUE(notification::ReserveQuickClear(work, column, button, false, 374, 27));
+    EXPECT_EQ(work.bottom, button.top);
+    const auto many = notification::TopRightLayout(work, 2.25f, 384, 112, 10, 12, 50, 54);
+    EXPECT_EQ(many.rect.bottom, button.top - 27);
+    EXPECT_GT(many.contentHeight, many.viewHeight);
+
+    work.bottom = 2000;
+    EXPECT_FALSE(notification::ReserveQuickClear(work, column, button, true, 374, 27));
+    EXPECT_EQ(work.top, 0);
+    const RECT secondary{-1920, -100, 0, 980};
+    const auto side = notification::AtBell({-1850, 420, -1706, 468}, {-1920, 935, -1860, 979}, secondary, BarEdge::Left, 18);
+    EXPECT_EQ(side.bottom, 962);
+    EXPECT_TRUE(notification::ReserveQuickClear(work, column, side, false, 374, 18));
+    EXPECT_EQ(work.bottom, 2000);
+    const auto top = notification::AtBell({400, 110, 496, 142}, {0, 0, 48, 48}, work, BarEdge::Top, 12);
+    EXPECT_EQ(top.left, 12);
+    EXPECT_EQ(top.top, 110);
+}
+
 TEST(DisplaySettingsTest, NotificationQuietState)
 {
     const QUERY_USER_NOTIFICATION_STATE states[] = {
@@ -776,6 +946,47 @@ TEST(DisplaySettingsTest, WidgetStacking251)
 }
 
 // Minimizing / restoring windows: the widgets stay right above the desktop host, never over any window.
+TEST(DisplaySettingsTest, ShowDesktopRestoresBothWidgets)
+{
+    // Real, off-screen tool windows. Simulate the shell hiding one widget and minimizing the other.
+    struct TestWidget {
+        HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, -30000, -30000, 16, 16, nullptr, nullptr,
+                                    GetModuleHandleW(nullptr), nullptr);
+        TestWidget() = default;
+        TestWidget(const TestWidget&) = delete;
+        TestWidget& operator=(const TestWidget&) = delete;
+        TestWidget(TestWidget&&) = delete;
+        TestWidget& operator=(TestWidget&&) = delete;
+        ~TestWidget() { DestroyWindow(hwnd); }
+    } hidden, minimized;
+    ASSERT_NE(hidden.hwnd, nullptr);
+    ASSERT_NE(minimized.hwnd, nullptr);
+    ShowWindow(minimized.hwnd, SW_SHOWMINNOACTIVE);
+    const std::vector<HWND> widgets{hidden.hwnd, minimized.hwnd};
+    const auto snapshot = CollectStackSnapshot(widgets);
+    EXPECT_TRUE(std::ranges::any_of(snapshot, [&](const StackWindow& w) { return w.hwnd == hidden.hwnd && w.widget && !w.visible; }));
+
+    WidgetStackPlan plan;
+    plan.showDesktop = plan.topmostFloor = true;
+    DWORD error = 0;
+    bool restored = false;
+    ApplyWidgetZOrder(widgets, plan, nullptr, error, &restored);
+    EXPECT_EQ(error, 0u);
+    EXPECT_TRUE(restored);
+    for (HWND hw : widgets) {
+        EXPECT_TRUE(IsWindowVisible(hw));
+        EXPECT_FALSE(IsIconic(hw));
+        EXPECT_NE(GetWindowLongPtrW(hw, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    }
+
+    plan.showDesktop = plan.topmostFloor = false;
+    plan.after = HWND_TOP;
+    ApplyWidgetZOrder(widgets, plan, nullptr, error);
+    EXPECT_EQ(error, 0u);
+    for (HWND hw : widgets)
+        EXPECT_EQ(GetWindowLongPtrW(hw, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+}
+
 TEST(DisplaySettingsTest, WidgetStackingMinimize)
 {
     const RECT mon1{0, 0, 2560, 1440};
@@ -966,9 +1177,52 @@ TEST(DisplaySettingsTest, IgnoreTopmostOverlayWindowPolicy)
     EXPECT_FALSE(ShouldIgnoreTopmostOverlayWindow(L"Chrome_WidgetWin_1", WS_POPUP, 0, true, false, true));
     EXPECT_FALSE(ShouldIgnoreTopmostOverlayWindow(L"ChatGptOverlay", WS_POPUP, WS_EX_TOOLWINDOW, true, false, true));
     EXPECT_FALSE(ShouldIgnoreTopmostOverlayWindow(L"Chrome_WidgetWin_1", WS_POPUP, 0, false, false));
-    EXPECT_FALSE(ShouldIgnoreTopmostOverlayWindow(L"CustomDialog", WS_POPUP | WS_CAPTION, WS_EX_TOOLWINDOW, true, true));
+    EXPECT_FALSE(ShouldIgnoreTopmostOverlayWindow(L"CustomDialog", WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_TOOLWINDOW, true, true));
     EXPECT_FALSE(ShouldIgnoreTopmostOverlayWindow(L"CustomApp", WS_POPUP, WS_EX_APPWINDOW | WS_EX_TOOLWINDOW, true, true));
     EXPECT_FALSE(ShouldIgnoreTopmostOverlayWindow(L"SnippingOverlay", WS_OVERLAPPEDWINDOW, WS_EX_TOPMOST, true, true));
+}
+
+TEST(DisplaySettingsTest, WidgetStackingShellSurfacesAndEditHost)
+{
+    const RECT mon1{0, 0, 2560, 1440};
+    const StackWindow bar = MakeStackWin(1, L"AtriumBar", mon1, false, true);
+    StackWindow widget = MakeStackWin(2, L"AtriumSurface", mon1, false);
+    widget.ours = widget.widget = true;
+    StackWindow editHost = MakeStackWin(3, L"AtriumWidgetEditHost", RECT{100, 100, 460, 270}, false);
+    editHost.ours = editHost.toolwindow = editHost.clickThrough = true;
+    StackWindow progman = MakeStackWin(4, L"Progman", mon1, false);
+    StackWindow sentinel{reinterpret_cast<HWND>(5), L"AtriumWidgetsLayerHelper", {}};
+    progman.hasDefView = sentinel.sentinel = true;
+
+    // AtriumWidgetEditHost must not count as an app, topmost anchor, or order breaker.
+    const auto normalOrdered = ComputeWidgetStackPlan({bar, sentinel, editHost, widget, progman}, mon1, editHost.hwnd, true, false);
+    EXPECT_TRUE(normalOrdered.alreadyOrdered && !normalOrdered.showDesktop && normalOrdered.lowestApp == nullptr)
+        << "AtriumWidgetEditHost is ignored in normal stacking and ordering";
+
+    for (const wchar_t* shellCls : {
+             L"Windows.UI.Core.CoreWindow",
+             L"ApplicationFrameWindow",
+             L"XamlExplorerHostIslandWindow",
+             L"TopLevelWindowForOverflowXamlIsland",
+             L"Xaml_WindowedPopupClass",
+             L"ForegroundStaging",
+             L"MultitaskingViewFrame",
+             L"Shell_InputSwitchTopLevelWindow",
+             L"NotifyIconOverflowWindow",
+         }) {
+        StackWindow shell = MakeStackWin(10, shellCls, mon1, false, true);
+        const auto plan = ComputeWidgetStackPlan({bar, shell, progman, sentinel}, mon1, shell.hwnd, false, false);
+        EXPECT_TRUE(plan.desktopRaised && plan.showDesktop && plan.topmostFloor) << "Win+D keeps widgets raised when shell surface is foreground";
+    }
+
+    const auto editDuringShowDesktop = ComputeWidgetStackPlan({bar, editHost, progman, sentinel}, mon1, editHost.hwnd, true, true);
+    EXPECT_TRUE(editDuringShowDesktop.desktopRaised && editDuringShowDesktop.showDesktop && editDuringShowDesktop.topmostFloor)
+        << "editing via AtriumWidgetEditHost during Show Desktop preserves raised widget band";
+
+    // A visible non-topmost ApplicationFrameWindow on the widget monitor is still an app window.
+    const StackWindow uwpApp = MakeStackWin(20, L"ApplicationFrameWindow", mon1, true, false);
+    const auto uwpPlan = ComputeWidgetStackPlan({bar, uwpApp, progman, sentinel}, mon1, uwpApp.hwnd, false, false);
+    EXPECT_TRUE(!uwpPlan.showDesktop && uwpPlan.after == uwpApp.hwnd) << "visible UWP app on monitor keeps widgets below it";
 }
 
 } // namespace

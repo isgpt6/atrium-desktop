@@ -10,6 +10,7 @@
 #include "bar_edge.h"
 #include "notice.h"
 #include "shell/messengers.h"
+#include "ui/kit.h"
 #include "ui/surface.h"
 
 #include <windows.h>
@@ -31,6 +32,9 @@ public:
     std::function<RECT()> barRect;
     std::function<void(int unread)> onUnread;
     std::function<bool(const Notice&)> onActivate; // runs the notice's action
+    std::function<bool(const Notice&)> tryToast; // true if the listener will report completion
+    void FinishActivation(uint64_t id, bool activated);
+    std::function<IconImage(const Notice&)> resolveIcon; // resolves the sender's app icon for the card
     // True while another of Atrium's panels is open: new cards wait for it to
     // close instead of overlapping it (checked again until then).
     std::function<bool()> held;
@@ -46,7 +50,8 @@ public:
     bool CenterVisible() const { return center_.surface && center_.surface->Visible(); }
     void DismissPopup();
     void Clear();
-    void SetOptions(double timeoutSeconds, bool hideBody, const std::wstring& placement, bool notifyFullscreen = false, bool notifyAlways = false);
+    void SetOptions(double timeoutSeconds, bool hideBody, const std::wstring& placement, bool notifyFullscreen = false, bool notifyAlways = false,
+                    bool showIcon = true);
     void SetDoNotDisturb(bool on);
     bool DoNotDisturb() const { return dnd_; }
     // Corner radius (DIP), the bar's; the cards are concentric with it.
@@ -77,7 +82,7 @@ private:
         float scroll = 0, scrollTarget = 0, contentH = 0, viewH = 0; // the wheel sets the target; the list glides there
         float contentTop = 0; // top-right centre: cards start below the control capsule
         std::map<uint64_t, CardAnim> cards;
-        std::map<std::wstring, float> glow; // eased hover per element
+        kit::States states;
         double lastPaint = 0;
         std::wstring rippleId;
         float rippleX = 0, rippleY = 0;
@@ -99,13 +104,15 @@ private:
     };
 
     struct PaintFrame;
+    void CloseCenter();
+    void ShowQuickClear(RECT rect, POINT origin);
+    void PaintQuickClear(Canvas& c);
     void Paint(Mode mode, Canvas& c);
     void StepCards(View& v, Canvas& c, const std::vector<const Notice*>& shown, PaintFrame& f);
     void StepSingleCard(View& v, Canvas& c, size_t i, const Notice& n, PaintFrame& f);
     void PaintCardLayer(View& v, Canvas& c, const std::vector<const Notice*>& shown, PaintFrame& f);
     void PaintControlsPill(Mode mode, View& v, Canvas& c, size_t shownCount, PaintFrame& f);
     void PaintCard(Canvas& c, const Notice& n, D2D1_RECT_F r, int index, View& v, bool full, float alpha, bool hideBody);
-    float Ease(View& v, Canvas& c, const std::wstring& id, bool on, float dt);
     void PushStack(View& v, size_t n, int wheelDelta); // the wheel over a stack
     bool StepStack(View& v, size_t n, float dtMs);     // true while the stack moves
     // A card at `index` of what `mode` shows was added (+1) or goes (-1):
@@ -129,6 +136,7 @@ private:
     void LayoutCorner(Mode mode, View& v, size_t shownCount);
     void LayoutAnchored(Mode mode, View& v, size_t shownCount);
     void CommitSurfaceRect(Mode mode, View& v, RECT r, float scale, POINT origin, bool animateShow, bool handoff);
+    float CardWidth() const;
     float CardHeight() const;
     float CardRadius() const; // the bar's, as far as the card's height allows
     std::vector<const Notice*> Shown(Mode mode) const;
@@ -147,7 +155,8 @@ private:
     View& ViewOf(Mode mode) { return mode == Mode::Popup ? popup_ : center_; }
     const View& ViewOf(Mode mode) const { return mode == Mode::Popup ? popup_ : center_; }
 
-    View popup_, center_;
+    View popup_, center_, quick_;
+    bool openedFromBell_ = false;
     std::vector<Notice> notices_;  // newest first
     std::vector<uint64_t> popupIds_; // shown by the popup, newest first
     bool expanded_ = false;
@@ -157,6 +166,7 @@ private:
     double timeout_ = 6;
     bool always_ = false;
     bool hideBody_ = false;
+    bool showIcon_ = true;
     bool notifyFullscreen_ = false;
     bool dnd_ = false;
     bool corner_ = false, left_ = false, bottom_ = false; // notifyPlacement: a corner of the main screen

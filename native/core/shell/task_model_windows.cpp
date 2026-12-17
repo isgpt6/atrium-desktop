@@ -3,6 +3,7 @@
 #include "shell/task_model.h"
 #include "shell/shell_icon.h"
 #include "shell/task_rules.h"
+#include "shell/task_window.h"
 
 #include "win32_path.h"
 
@@ -251,21 +252,25 @@ TaskWinInfo ComputeTaskWinInfo(HWND h, DWORD pid, const wchar_t* cls)
 }
 
 // The Windows taskbar's rules for what gets a button.
-bool IsTaskAppWindow(HWND h, DWORD& pid, wchar_t* cls, int clsCap, std::wstring& title)
+bool IsTaskAppWindow(HWND h, DWORD previousPid, IVirtualDesktopManager* desktops, DWORD& pid, wchar_t* cls, int clsCap, std::wstring& title)
 {
     RECT rc{};
-    if (!IsWindowVisible(h) || !GetWindowRect(h, &rc))
+    if (!IsWindowVisible(h) || !TaskWindowBounds(h, rc))
         return false;
     if (!IsTaskbarWindowCandidate(GetWindowLongPtrW(h, GWL_STYLE), GetWindowLongPtrW(h, GWL_EXSTYLE), GetWindow(h, GW_OWNER) != nullptr, IsIconic(h) != FALSE,
                                   rc.right - rc.left, rc.bottom - rc.top))
-        return false;
-    DWORD cloaked = 0;
-    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
         return false;
     pid = 0;
     GetWindowThreadProcessId(h, &pid);
     if (!pid || pid == GetCurrentProcessId())
         return false;
+    DWORD cloak = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloak, sizeof(cloak))) && cloak) {
+        BOOL current = FALSE;
+        if (cloak != DWM_CLOAKED_SHELL || !desktops || FAILED(desktops->IsWindowOnCurrentVirtualDesktop(h, &current)) ||
+            !KeepCloakedTask(cloak, previousPid == pid, IsIconic(h) != FALSE, current != FALSE))
+            return false;
+    }
     if (!GetClassNameW(h, cls, clsCap))
         return false;
     // Shell windows, plus top-level CoreWindows (Start, Search: shell UI, not apps;
@@ -392,9 +397,12 @@ TaskPin ResolveTaskPin(const PinnedApp& app)
     if (aumid.empty() && !target.empty() && IsPackagedPath(target))
         aumid = PackagedAumidForExe(target);
     p.webApp = IsWebApp(aumid, args);
+    p.installedWebApp = IsInstalledWebApp(aumid, args) || IsInstalledWebApp(aumid, app.args);
     p.specific = p.webApp || Lower(args).find(L"--profile-directory") != std::wstring::npos;
     p.exe = AppExecutable(target);
     p.aumid = aumid;
+    p.plainExplorer = Lower(aumid) == L"microsoft.windows.explorer" && args.empty() && app.args.empty() &&
+                      (target.empty() || Lower(PathFindFileNameW(target.c_str())) == L"explorer.exe");
     if (Lower(aumid) == L"microsoft.windows.explorer" && p.exe.empty()) {
         wchar_t winDir[MAX_PATH] = {};
         if (GetWindowsDirectoryW(winDir, ARRAYSIZE(winDir))) {

@@ -4,6 +4,7 @@
 
 #include "clock.h"
 #include "render/ui_font.h"
+#include "shell/shell_taskbar.h"
 
 #include <shellscalingapi.h>
 
@@ -188,7 +189,7 @@ void Bar::FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int 
     auto padFor = [&](int p) { return (m.barH - p) / 2 + Px(4, scale); }; // ends: plate gap plus a little air
     auto contentWidth = [&](int count, int p, int g, bool overflow) {
         int slots = count + (overflow ? 1 : 0);
-        const int leftCount = int(st.showStart) + int(st.showLaunchpad);
+        const int leftCount = int(st.showStart) + int(st.LaunchpadOnTaskbar()) + int(st.SpotlightOnTaskbar());
         const int prefix = leftCount > 0 ? leftCount * p + (leftCount + 1) * g : 0;
         int w = 2 * padFor(p) + prefix;                                    // logo / Launchpad and the air after
         w += slots ? slots * p + (slots - 1) * g : 0;                      // apps
@@ -311,11 +312,11 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     m.insetTop = std::max(m.inset + glassRise, m.rise);
 
     m.winW = roomW + 2 * side;
-    m.winH = m.barH + m.insetTop + m.inset;
     const int margin = Px(st.margin, s);
+    m.winH = BarWindowHeight(m.barH, m.insetTop, m.inset, margin);
     // "Always shown": the bar keeps its strip of the screen as an app bar.
     m.reserve = visible_ && st.bar && st.autoHide == L"never" && st.barReserve ? BarReservePx(m.barH, margin) : 0;
-    const int ownReserve = appBar_ && appBarMonitor_ == target.mon && appBarEdge_ == target.edge ? appBarReserved_ : 0;
+    const int ownReserve = appBar_.ReservedOn(target.mon, target.edge);
     m.win = PlaceBarWindow({target.edge, target.mi.rcMonitor, target.mi.rcWork, m.winW, m.winH, m.barH, margin, m.insetTop, st.hideTaskbar, ownReserve});
     return m;
 }
@@ -393,7 +394,7 @@ void Bar::PlaceRight(BarScene& scene, const std::array<RightEntry, 9>& right, co
         }
         SceneItem it;
         it.key = e.key;
-        it.glyph = e.glyph;
+        it.symbol = e.symbol;
         it.plate = plate;
         // The icon's square centred on the plate; a wider entry draws across its slot.
         const bool square = e.width == m.plate;
@@ -420,13 +421,13 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
     const int hitTop = 0, hitBottom = m.insetTop + m.barH;
     const float plateTop = float(m.insetTop + m.v);
     const float iconTop = float(m.insetTop) + float(m.barH - m.icon) / 2;
-    auto entry = [&](const wchar_t* key, int left, const wchar_t* glyph) {
+    auto entry = [&](const wchar_t* key, int left, std::optional<Icon> symbol) {
         SceneItem it;
         it.key = key;
         it.plate = D2D1::RectF(float(left), plateTop, float(left + m.plate), plateTop + float(m.plate));
         float il = float(left) + float(m.plate - m.icon) / 2;
         it.icon = D2D1::RectF(il, iconTop, il + float(m.icon), iconTop + float(m.icon));
-        it.glyph = glyph;
+        it.symbol = symbol;
         return it;
     };
     const int startLeft = m.insetX + m.pad;
@@ -439,32 +440,35 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         cursor -= m.gap;
         return left;
     };
-    std::array<RightEntry, 9> right{{{kDesktopKey, m.deskW, L"", m.showDesktop},
-                                     {kNotifyKey, m.plate, dnd_ ? L"\uE7ED" : L"\uEA8F", m.showNotifications},
-                                     {kClockKey, m.clockW, L"", m.clockW != 0},
-                                     {kMusicKey, m.plate, L"", m.showMusic},
-                                     {kStatusKey, m.statusW, L"", m.showStatus},
-                                     {kEarbudsKey, m.plate + m.earbudsExtraW, L"", m.showEarbuds},
-                                     {kImeKey, m.plate, L"", m.showIme},
-                                     {kTrayKey, m.plate, L"\uE70E", m.showTray},
-                                     {kStacksKey, m.plate, L"", m.showStacks}}};
+    std::array<RightEntry, 9> right{{{kDesktopKey, m.deskW, std::nullopt, m.showDesktop},
+                                     {kNotifyKey, m.plate, dnd_ ? Icon::BellOff : Icon::Bell, m.showNotifications},
+                                     {kClockKey, m.clockW, std::nullopt, m.clockW != 0},
+                                     {kMusicKey, m.plate, std::nullopt, m.showMusic},
+                                     {kStatusKey, m.statusW, std::nullopt, m.showStatus},
+                                     {kEarbudsKey, m.plate + m.earbudsExtraW, std::nullopt, m.showEarbuds},
+                                     {kImeKey, m.plate, std::nullopt, m.showIme},
+                                     {kTrayKey, m.plate, Icon::ChevronUp, m.showTray},
+                                     {kStacksKey, m.plate, std::nullopt, m.showStacks}}};
     for (auto& e : right)
         e.left = rightSlot(e.width, e.shown);
     const int rightLeft = m.rightCount ? cursor + m.gap : m.insetX + m.barW - m.pad;
-    const int launchLeft = settings_.showStart ? startLeft + m.plate + m.gap : startLeft;
-    const int leftCount = int(settings_.showStart) + int(settings_.showLaunchpad);
+    const int leftCount = int(settings_.showStart) + int(settings_.LaunchpadOnTaskbar()) + int(settings_.SpotlightOnTaskbar());
     const int appsMin = leftCount > 0 ? startLeft + leftCount * m.plate + (leftCount + 1) * m.gap : startLeft;
     const int slots = m.shownApps + (m.overflow ? 1 : 0);
     const int appsW = slots ? slots * m.plate + (slots - 1) * m.gap : 0;
     // Apps are centred in the space between the logo and the separator (matters when autoWidth is off).
     const int appsLeft = appsMin + std::max(0, (rightLeft - 2 * m.groupGap - appsMin - appsW) / 2);
-    if (settings_.showStart) {
-        scene.extras.push_back(entry(kStartKey, startLeft, L""));
-        hits_.push_back({kStartKey, RECT{m.insetX, hitTop, (settings_.showLaunchpad ? launchLeft : appsMin) - m.gap / 2, hitBottom}});
-    }
-    if (settings_.showLaunchpad) {
-        scene.extras.push_back(entry(kLaunchpadKey, launchLeft, L""));
-        hits_.push_back({kLaunchpadKey, RECT{settings_.showStart ? launchLeft - m.gap / 2 : m.insetX, hitTop, appsMin - m.gap / 2, hitBottom}});
+    int leftIdx = 0;
+    for (auto [key, enabled] : {std::pair{kStartKey, settings_.showStart}, std::pair{kLaunchpadKey, settings_.LaunchpadOnTaskbar()},
+                                std::pair{kSpotlightKey, settings_.SpotlightOnTaskbar()}}) {
+        if (!enabled)
+            continue;
+        const int left = startLeft + leftIdx * (m.plate + m.gap);
+        scene.extras.push_back(entry(key, left, std::nullopt));
+        const int hitL = leftIdx == 0 ? m.insetX : left - m.gap / 2;
+        const int hitR = (leftIdx + 1 == leftCount) ? appsMin - m.gap / 2 : left + m.plate + m.gap - m.gap / 2;
+        hits_.push_back({key, RECT{hitL, hitTop, hitR, hitBottom}});
+        ++leftIdx;
     }
     // Icons are rendered for their magnified size, so they stay sharp when they grow.
     const int iconPx = int(std::lround(float(m.icon) * m.mag));
@@ -494,7 +498,7 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
     }
     if (m.overflow) {
         int left = appsLeft + m.shownApps * m.pitch;
-        scene.extras.push_back(entry(kMoreKey, left, L"\uE712"));
+        scene.extras.push_back(entry(kMoreKey, left, Icon::Dots));
         hits_.push_back({kMoreKey, RECT{left - m.gap / 2, hitTop, left + m.plate + m.gap / 2, hitBottom}});
     }
     icons_ = std::move(keep);
@@ -541,6 +545,11 @@ void Bar::ApplyLayout(const RelayoutTarget& target, const LayoutMetrics& m)
     if ((shown || appliedVisible_) && (!dragging_ || !EqualRect(&m.win, &applied_) || shown != appliedVisible_))
         PlaceWindows(m.win, shown);
     UpdateAppBar(target.mon, target.mi.rcMonitor, m.reserve);
+    if (shown && !belowTray_ && (GetWindowLongPtrW(visual_, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0) {
+        const bool allowFs = revealed_ || (settings_.autoHide == L"never" && !settings_.barFullscreenHide);
+        if (!ScanAboveVisual(m.win, ShellTaskbar(), allowFs).ignoredCover)
+            Raise();
+    }
     SetRegion(regionExtended_);
     UpdateTooltips();
     Publish();

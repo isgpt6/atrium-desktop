@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -16,7 +15,7 @@ public sealed partial class MainWindow
     private sealed record WidgetChoice(string Kind, string Size, string Name, string Note, string Category);
 
     // The gallery's groups, in order; a segmented control above shows all of them or one.
-    private static readonly string[] WidgetCategoryNames = ["Clock", "Weather", "Calendar", "Productivity", "Photos", "System"];
+    private static readonly string[] WidgetCategoryNames = ["Clock", "Weather", "Calendar", "Productivity", "Photos", "Music", "Desktop", "System"];
 
     private static WidgetChoice[] WidgetChoices =>
     [
@@ -34,6 +33,13 @@ public sealed partial class MainWindow
         new("reminders", "medium", Loc.T("Reminders"), Loc.T("Check off completed items"), "Productivity"),
         new("photos", "small", Loc.T("Photos"), Loc.T("One from your Pictures folder"), "Photos"),
         new("photos", "medium", Loc.T("Photos"), Loc.T("Changes every 10 minutes"), "Photos"),
+        new("music", "small", Loc.T("Music"), Loc.T("The track and its controls"), "Music"),
+        new("music", "medium", Loc.T("Music"), Loc.T("Progress and controls added"), "Music"),
+        new("deskfiles", "medium", Loc.T("Desktop Files"), Loc.T("The desktop's files in one box"), "Desktop"),
+        new("deskfiles", "large", Loc.T("Desktop Files"), Loc.T("The desktop's files in one box, sorted by kind"), "Desktop"),
+        new("deskapps", "small", Loc.T("Desktop Apps"), Loc.T("Nine shortcuts"), "Desktop"),
+        new("deskapps", "medium", Loc.T("Desktop Apps"), Loc.T("The desktop's shortcuts in one box"), "Desktop"),
+        new("deskapps", "large", Loc.T("Desktop Apps"), Loc.T("Up to sixteen at a glance"), "Desktop"),
         new("battery", "small", Loc.T("Battery"), Loc.T("Battery ring"), "System"),
         new("system", "small", Loc.T("System monitor"), Loc.T("CPU, memory and disk"), "System"),
         new("system", "medium", Loc.T("System monitor"), Loc.T("Three rings"), "System"),
@@ -70,7 +76,7 @@ public sealed partial class MainWindow
 
     private void OnWidgetCategoryChecked(object sender, RoutedEventArgs e)
     {
-        if (_updatesClosed || _session.Closed || sender is not RadioButton { Tag: string category }) return;
+        if (sender is not RadioButton { Tag: string category }) return;
         foreach (var (name, section) in _widgetSections)
             section.Visibility = category == "All" || category == name ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -78,9 +84,8 @@ public sealed partial class MainWindow
     // The gallery only adds while the widgets are on.
     private void UpdateGallery()
     {
-        if (_updatesClosed || _session.Closed) return;
         bool on = SideWidgets.WidgetsOn;
-        WidgetGallery.Opacity = on ? 1 : 0.45;
+        WidgetGallery.Opacity = on ? 1 : Design.ControlDisabledContent;
         WidgetGallery.IsHitTestVisible = on;
         // Only why the gallery does not answer: the widgets are off.
         WidgetHint.Text = Loc.T("Turn on Desktop widgets first.");
@@ -104,7 +109,7 @@ public sealed partial class MainWindow
 
     private Button GalleryCard(WidgetChoice c)
     {
-        var stage = new Border { Height = 118, CornerRadius = new CornerRadius(14), Background = PhotoBrush() };
+        var stage = new Border { Height = 118, CornerRadius = new CornerRadius(16), Background = PhotoBrush() };
         var face = new Viewbox { Stretch = Stretch.Fill };
         // The bitmap and the face share the last completed viewport. While a
         // resize render is pending, XAML stretches both by the same amount.
@@ -120,22 +125,18 @@ public sealed partial class MainWindow
             Margin = new Thickness(4, 0, 4, 2),
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        var body = new StackPanel { Spacing = 10, Children = { stage, name } };
+        var body = new StackPanel { Spacing = 8, Children = { stage, name } };
         var button = new Button
         {
             Content = body,
-            Padding = new Thickness(10),
-            CornerRadius = new CornerRadius(24),
+            Padding = new Thickness(Design.ControlCardPadCorner),
+            CornerRadius = new CornerRadius(Design.ControlCardRadius),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Background = Tokens.Brush("CardBrush"),
             BorderBrush = Tokens.Brush("CardStrokeBrush"),
             BorderThickness = new Thickness(1),
-            // Pointer over: the card rises a little.
-            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(180) }
         };
-        button.PointerEntered += (_, _) => button.Translation = new Vector3(0, -2, 0);
-        button.PointerExited += (_, _) => button.Translation = Vector3.Zero;
         AutomationProperties.SetName(button, c.Size == "small" ? Loc.F("Add {0} (small)", c.Name)
             : c.Size == "medium" ? Loc.F("Add {0} (medium)", c.Name) : Loc.F("Add {0} (large)", c.Name));
         ToolTipService.SetToolTip(button, c.Note);
@@ -145,14 +146,13 @@ public sealed partial class MainWindow
 
     private async void OnWidgetCardClick(Button button, WidgetChoice choice)
     {
-        if (_addingWidget || _tilesStopped || _updatesClosed || _session.Closed) return;
-        if (string.IsNullOrEmpty(choice.Kind) || string.IsNullOrEmpty(choice.Size)) return;
+        if (_addingWidget || _tilesStopped) return;
         _addingWidget = true;
         button.IsEnabled = false;
         try
         {
             string? error = await _client.AddWidgetAsync(choice.Kind, choice.Size);
-            if (_tilesStopped || _updatesClosed || _session.Closed) return;
+            if (_tilesStopped || _session.Closed) return;
             WidgetHint.Text = error == null
                 ? Loc.F("Added “{0}” to the desktop.", choice.Name)
                 : error.Contains("room", StringComparison.OrdinalIgnoreCase)
@@ -160,45 +160,21 @@ public sealed partial class MainWindow
                     : Loc.F("Not added: {0}", error);
             WidgetHint.Visibility = Visibility.Visible;
         }
-        catch (Exception ex)
-        {
-            App.LogCrash(ex);
-            System.Diagnostics.Debug.WriteLine("widget add failed: " + ex);
-            if (!_tilesStopped && !_updatesClosed && !_session.Closed)
-            {
-                try
-                {
-                    WidgetHint.Text = Loc.F("Not added: {0}", ex.Message);
-                    WidgetHint.Visibility = Visibility.Visible;
-                }
-                catch (Exception uiEx)
-                {
-                    System.Diagnostics.Debug.WriteLine("widget hint update failed: " + uiEx);
-                }
-            }
-        }
         finally
         {
             _addingWidget = false;
-            if (!_tilesStopped && !_updatesClosed && !_session.Closed)
-            {
-                try { button.IsEnabled = true; }
-                catch (Exception uiEx)
-                {
-                    System.Diagnostics.Debug.WriteLine("widget button restore failed: " + uiEx);
-                }
-            }
+            if (!_tilesStopped && !_session.Closed) button.IsEnabled = true;
         }
     }
 
     // The gallery again when the picture or the material changed since it was drawn.
     private void RefreshGallery()
     {
-        if (_tilesStopped || _updatesClosed || _session.Closed) return;
+        if (_tilesStopped) return;
         foreach (var preview in _galleryStages)
         {
             if (preview.RenderedMaterial != null &&
-                preview.RenderedMaterial.SameMaterial(CurrentSettings) &&
+                preview.RenderedMaterial.SameMaterial(CurrentSettings.ForSurface(MaterialSurface.Widgets)) &&
                 preview.RenderedMaterial.WidgetMaterial == CurrentSettings.WidgetMaterial &&
                 preview.RenderedMaterial.WidgetLocationMode == CurrentSettings.WidgetLocationMode &&
                 preview.RenderedMaterial.WidgetLocationCountry == CurrentSettings.WidgetLocationCountry &&
@@ -217,7 +193,7 @@ public sealed partial class MainWindow
 
     private void RenderGalleryCard(GalleryPreview preview)
     {
-        if (_tilesStopped || _updatesClosed || _session.Closed) return;
+        if (_tilesStopped) return;
         var (c, stage, face, viewport) = preview;
         double sw = stage.ActualWidth, sh = stage.ActualHeight;
         if (!double.IsFinite(sw) || !double.IsFinite(sh) || sw <= 28 || sh <= 28) return;
@@ -226,17 +202,13 @@ public sealed partial class MainWindow
         if (w <= 0 || h <= 0) return;
         double k = Math.Min((sw - 28) / w, (sh - 28) / h);
         if (!double.IsFinite(k) || k <= 0) return;
-        preview.RenderedMaterial = CurrentSettings.Clone();
+        preview.RenderedMaterial = CurrentSettings.ForSurface(MaterialSurface.Widgets);
         preview.RenderedGen = Photo.Generation;
         var tile = new GlassTile((sw - w * k) / 2, (sh - h * k) / 2, w * k, h * k, 22 * k);
         int mine = 0;
         mine = PostTiles(stage, sw, sh, k, [tile], null, frame => EnqueueGalleryApply(() =>
         {
-            if (_tilesStopped || _updatesClosed || _session.Closed ||
-                !_tileRequests.TryGetValue(stage, out int current) || current != mine)
-            {
-                return;
-            }
+            if (_tilesStopped || !_tileRequests.TryGetValue(stage, out int current) || current != mine) return;
             if (frame.Lumas.Length == 0 || tile.W <= 0 || tile.H <= 0) return;
             frame.Apply(stage);
             viewport.Width = sw;
@@ -261,43 +233,34 @@ public sealed partial class MainWindow
             face.Height = tile.H;
             Canvas.SetLeft(face, tile.X);
             Canvas.SetTop(face, tile.Y);
-        }));
+        }), material: preview.RenderedMaterial);
     }
 
     private void EnqueueGalleryApply(Action apply)
     {
-        if (_tilesStopped || _updatesClosed || _session.Closed) return;
+        if (_tilesStopped) return;
         _galleryApplyQueue.Enqueue(apply);
         ScheduleGalleryDrain();
     }
 
     private void ScheduleGalleryDrain()
     {
-        if (_galleryApplyScheduled || _tilesStopped || _updatesClosed || _session.Closed || _galleryApplyQueue.Count == 0) return;
+        if (_galleryApplyScheduled || _tilesStopped || _galleryApplyQueue.Count == 0) return;
         _galleryApplyScheduled = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, DrainGalleryApplies);
     }
 
     private void DrainGalleryApplies()
     {
         _galleryApplyScheduled = false;
-        if (_tilesStopped || _updatesClosed || _session.Closed)
+        if (_tilesStopped)
         {
             _galleryApplyQueue.Clear();
             return;
         }
         int processed = 0;
-        while (processed < 4 && _galleryApplyQueue.Count > 0 && !_tilesStopped && !_updatesClosed && !_session.Closed)
+        while (processed < 4 && _galleryApplyQueue.Count > 0 && !_tilesStopped)
         {
-            var apply = _galleryApplyQueue.Dequeue();
-            try
-            {
-                apply();
-            }
-            catch (Exception ex)
-            {
-                App.LogCrash(ex);
-                System.Diagnostics.Debug.WriteLine("gallery apply failed: " + ex);
-            }
+            _galleryApplyQueue.Dequeue()();
             processed++;
         }
         ScheduleGalleryDrain();
@@ -308,8 +271,9 @@ public sealed partial class MainWindow
     // One drain for all tile previews, with at most two tiles rendering at once. Pending requests
     // replace only the same target; equal viewports share a backdrop. No full-size map or obsolete
     // photo is kept alive after the batch.
+    // LastMaterial: the last tile's, when it is another surface's glass (the bar under the widgets).
     private sealed record TileJob(object Target, int Id, double W, double H, double K, double Rs,
-                                  IReadOnlyList<GlassTile> Tiles, GlassTile? Bar, BarSettings Material,
+                                  IReadOnlyList<GlassTile> Tiles, GlassTile? Bar, BarSettings Material, BarSettings? LastMaterial,
                                   Lazy<Photo> Photo, Action<TileFrame> Done, bool Overlays, bool Scaled);
     private readonly Lock _tileLock = new();
     private readonly Dictionary<object, TileJob> _pendingTiles = [];
@@ -346,10 +310,13 @@ public sealed partial class MainWindow
         }
     }
 
+    // `material`: the settings the glass is drawn with (by default the global material's); `lastMaterial`,
+    // with overlays only: the last tile's.
     private int PostTiles(object target, double w, double h, double k, IReadOnlyList<GlassTile> tiles, GlassTile? bar,
-                          Action<TileFrame> done, bool overlays = false, bool scaled = false)
+                          Action<TileFrame> done, bool overlays = false, bool scaled = false, BarSettings? material = null,
+                          BarSettings? lastMaterial = null)
     {
-        if (_tilesStopped || _updatesClosed || _session.Closed ||
+        if (_tilesStopped || _session.Closed ||
             !double.IsFinite(w) || !double.IsFinite(h) || !double.IsFinite(k) ||
             w <= 0 || h <= 0 || k <= 0 || tiles.Count == 0)
         {
@@ -362,24 +329,15 @@ public sealed partial class MainWindow
         lock (_tileLock)
         {
             if (_tilesStopped) return mine;
-            _pendingTiles[target] = new TileJob(target, mine, w, h, k, rs, tiles, bar, CurrentSettings.Clone(), Photo.Capture(), done, overlays, scaled);
+            _pendingTiles[target] = new TileJob(target, mine, w, h, k, rs, tiles, bar, material ?? CurrentSettings.Clone(), lastMaterial,
+                                                    Photo.Capture(), done, overlays, scaled);
             if (!_tilesBusy)
             {
                 _tilesBusy = true;
                 startWorker = true;
             }
         }
-        if (startWorker)
-        {
-            _ = Task.Run(RenderTiles).ContinueWith(t =>
-            {
-                if (t.Exception != null)
-                {
-                    App.LogCrash(t.Exception);
-                    System.Diagnostics.Debug.WriteLine("tile render worker failed: " + t.Exception);
-                }
-            }, TaskScheduler.Default);
-        }
+        if (startWorker) _ = Task.Run(RenderTiles);
         return mine;
     }
 
@@ -442,7 +400,11 @@ public sealed partial class MainWindow
                             if (job.Overlays)
                             {
                                 // Scaled: the widget map, whose picture comes along (its cards move over it).
-                                var cards = GlassRenderer.CardOverlays(bg, job.Material, job.Rs, job.Tiles, job.Scaled ? job.K : 0);
+                                double cardScale = job.Scaled ? job.K : 0;
+                                var cards = GlassRenderer.CardOverlays(bg, job.Material, job.Rs,
+                                    job.LastMaterial == null ? job.Tiles : [.. job.Tiles.SkipLast(1)], cardScale);
+                                if (job.LastMaterial is { } last)
+                                    cards = [.. cards, .. GlassRenderer.CardOverlays(bg, last, job.Rs, [job.Tiles[^1]], cardScale)];
                                 frame = new TileFrame(job.Scaled ? bg.Base : [], pw, ph, job.Rs, [.. cards.Select(c => c.Luma)], cards);
                             }
                             else
@@ -453,17 +415,8 @@ public sealed partial class MainWindow
                             }
                             DispatcherQueue.TryEnqueue(() =>
                             {
-                                if (_tilesStopped || _updatesClosed || _session.Closed) return;
-                                if (!_tileRequests.TryGetValue(job.Target, out int current) || current != job.Id) return;
-                                try
-                                {
-                                    job.Done(frame);
-                                }
-                                catch (Exception ex)
-                                {
-                                    App.LogCrash(ex);
-                                    System.Diagnostics.Debug.WriteLine("tile preview apply failed: " + ex);
-                                }
+                                if (_tilesStopped || _session.Closed) return;
+                                if (_tileRequests.TryGetValue(job.Target, out int current) && current == job.Id) job.Done(frame);
                             });
                         });
                     }

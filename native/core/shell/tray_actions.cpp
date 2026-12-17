@@ -8,6 +8,7 @@
 #include "shell/shell_taskbar.h"
 #include "shell/system_chrome.h"
 #include "shell/task_model.h"
+#include "shell/task_rules.h"
 #include "shell/tray_click.h"
 #include "shell/tray_match.h"
 #include "shell/tray_pointer.h"
@@ -378,7 +379,7 @@ bool ResponseChanged(const ResponseState& before, const ResponseState& after, tr
     return action != tray::Action::Right && after.foreground && before.foreground != after.foreground;
 }
 
-bool ForegroundExisting(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent)
+bool ForegroundExistingForPid(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent)
 {
     const auto state = CaptureResponse(exe, targetPid, tray::Action::Left, targetPid != 0);
     bool anyAppWindow = false;
@@ -412,6 +413,15 @@ bool ForegroundExisting(const std::wstring& exe, DWORD targetPid, HANDLE stopEve
         if (!tray_detail::WaitStep(stopEvent, 20))
             return false;
     }
+    return false;
+}
+
+bool ForegroundExisting(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent)
+{
+    if (ForegroundExistingForPid(exe, targetPid, stopEvent))
+        return true;
+    if (targetPid != 0 && !IsMultiInstanceMessenger(exe))
+        return ForegroundExistingForPid(exe, 0, stopEvent);
     return false;
 }
 
@@ -537,11 +547,21 @@ HRESULT PointerRightClick(IUIAutomation* uia, const tray_detail::Found& target, 
 tray::ResolvedTarget ResolveClickTarget(const TrayIcon& icon, const tray::ShellSession& session, std::vector<tray_detail::Found>& buttons,
                                         const std::vector<int>& match, const std::vector<tray_detail::Record>& records)
 {
+    const DWORD wantPid = icon.pid ? icon.pid : tray::RecordPid(icon.recordId);
+    const bool strictMultiPid = !icon.explorerTarget && wantPid != 0 && IsMultiInstanceMessenger(icon.exe);
     std::vector<tray::TargetKey> candidates;
+    std::vector<size_t> buttonIndex;
     candidates.reserve(buttons.size());
-    for (size_t b = 0; b < buttons.size(); ++b)
+    buttonIndex.reserve(buttons.size());
+    for (size_t b = 0; b < buttons.size(); ++b) {
+        if (strictMultiPid && tray::RecordPid(buttons[b].recordId) != wantPid)
+            continue;
         candidates.push_back({session, buttons[b].runtimeId, buttons[b].recordId, match[b] >= 0 ? records[size_t(match[b])].exe : L"", buttons[b].tip});
-    const auto resolved = tray::ResolveTarget(icon.ActionTarget(), tray_detail::ReadShellSession(), candidates);
+        buttonIndex.push_back(b);
+    }
+    auto resolved = tray::ResolveTarget(icon.ActionTarget(), tray_detail::ReadShellSession(), candidates);
+    if (resolved.index != tray::kNone)
+        resolved.index = buttonIndex[resolved.index];
     Log(L"tray: click resolve=%s shellPid=%lu shellStarted=%llu shellWindow=%llu", tray::ResolutionName(resolved.reason), DWORD(session.pid), session.started,
         session.window);
     return resolved;
@@ -688,7 +708,6 @@ HostSendStatus TrayModel::SendHosted(const std::wstring& key, tray::HostAction a
     DesktopAgentClient* agent = desktopAgent_.load();
     if (!agent)
         return host_ ? (host_->Hover(L"", at), host_->Send(key, action, at, cell)) : HostSendStatus::NotSent;
-    agent->Hover(L"", at);
     bool higher = false;
     const HostSendStatus status = agent->Send(key, action, at, cell, &higher);
     if (status == HostSendStatus::NotSent && higher)
@@ -696,12 +715,7 @@ HostSendStatus TrayModel::SendHosted(const std::wstring& key, tray::HostAction a
     return status;
 }
 
-void TrayModel::MiddleClick(const TrayIcon& icon, RECT cell)
-{
-    POINT at{};
-    if (!icon.hostKey.empty() && GetCursorPos(&at))
-        SendHosted(icon.hostKey, tray::HostAction::Middle, at, cell);
-}
+void TrayModel::MiddleClick(const TrayIcon& icon, RECT cell) { ClickHosted(icon, tray::HostAction::Middle, cell); }
 
 void TrayModel::Hover(const TrayIcon* icon, RECT cell)
 {
@@ -709,16 +723,24 @@ void TrayModel::Hover(const TrayIcon* icon, RECT cell)
     if (!GetCursorPos(&at))
         return;
     const std::wstring key = icon ? icon->hostKey : L"";
-    if (DesktopAgentClient* agent = desktopAgent_.load())
-        agent->Hover(key, at, cell);
-    else if (host_)
+    if (desktopAgent_.load()) {
+        Job job;
+        job.remote = tray::HostAction::HoverIn;
+        job.icon.hostKey = key;
+        job.at = at;
+        job.cell = cell;
+        EnqueueUrgent(std::move(job));
+    } else if (host_)
         host_->Hover(key, at, cell);
 }
 
 void TrayModel::EnqueueUrgent(Job job)
 {
     std::lock_guard g(mutex_);
-    jobs_.insert(std::ranges::find_if(jobs_, [](const Job& j) { return j.refresh; }), std::move(job));
+    // Only the current hover matters. A click ends the hover at its destination.
+    if (job.remote)
+        std::erase_if(jobs_, [](const Job& j) { return j.remote == tray::HostAction::HoverIn; });
+    jobs_.insert(std::ranges::find_if(jobs_, [](const Job& j) { return j.refresh || j.resolveMeta; }), std::move(job));
     cv_.notify_all();
 }
 
@@ -726,27 +748,74 @@ bool TrayModel::ClickHosted(const TrayIcon& icon, tray::HostAction hostAction, R
 {
     if (icon.hostKey.empty())
         return false;
+    if (const DWORD pid = icon.pid ? icon.pid : tray::RecordPid(icon.recordId); pid != 0)
+        AllowSetForegroundWindow(pid);
     POINT at{};
     GetCursorPos(&at);
-    const HostSendStatus status = SendHosted(icon.hostKey, hostAction, at, cell);
+    Job job;
+    job.icon = icon;
+    job.allowProgramWake = allowProgramWake;
+    if (desktopAgent_.load()) {
+        job.remote = hostAction;
+        job.at = at;
+        job.cell = cell;
+        EnqueueUrgent(std::move(job));
+        return true;
+    }
+    if (SendHosted(icon.hostKey, hostAction, at, cell) == HostSendStatus::NotSent && hostAction != tray::HostAction::Middle) {
+        PrepareFallback(job, hostAction);
+        EnqueueUrgent(std::move(job));
+    }
+    return true;
+}
+
+// The agent can spend a full IPC timeout servicing a menu. Keep that wait off
+// the UI thread, but preserve the click position, ordering and no-replay rule.
+bool TrayModel::DispatchRemote(Job& job)
+{
+    std::lock_guard dispatch(dispatchMutex_);
+    DesktopAgentClient* agent = desktopAgent_.load();
+    if (!agent)
+        return true;
+    const auto action = *job.remote;
+    if (action == tray::HostAction::HoverIn) {
+        agent->Hover(job.icon.hostKey, job.at, job.cell);
+        return true;
+    }
+    const HostSendStatus status = SendHosted(job.icon.hostKey, action, job.at, job.cell);
     if (status != HostSendStatus::NotSent) {
         if (status == HostSendStatus::Unknown)
             Log(L"tray: hosted click outcome uncertain; skipping Explorer fallback to avoid duplicate click");
         return true;
     }
+    if (action == tray::HostAction::Middle)
+        return true;
+    PrepareFallback(job, action);
+    return false;
+}
+
+void TrayModel::PrepareFallback(Job& job, tray::HostAction hostAction)
+{
+    const TrayIcon& icon = job.icon;
     const tray::Action action = hostAction == tray::HostAction::Right              ? tray::Action::Right :
                                 hostAction == tray::HostAction::Double             ? tray::Action::Double :
                                 hostAction == tray::HostAction::DoubleContinuation ? tray::Action::DoubleContinuation :
                                                                                      tray::Action::Left;
-    // Fall back to Explorer only on NotSent and only through a strict 1-to-1 Explorer binding.
+    // Fall back to Explorer only on NotSent; without a strict Explorer binding, match by exe rather than kHostShell.
     const auto& fb = icon.explorerTarget;
     TrayIcon fallback{fb ? fb->tip : icon.tip, fb ? fb->exe : icon.exe};
-    fallback.recordId = fb ? fb->identity : icon.recordId, fallback.shell = fb ? fb->shell : icon.shell;
+    if (fb) {
+        fallback.recordId = fb->identity;
+        fallback.shell = fb->shell;
+        fallback.runtimeId = fb->runtime;
+        fallback.explorerTarget = fb;
+    } else if (!icon.recordId.starts_with(L"host:") && icon.shell != tray::ShellSession{1, 1, 1}) {
+        fallback.recordId = icon.recordId;
+        fallback.shell = icon.shell;
+    }
     fallback.pid = icon.pid;
-    if (fb)
-        fallback.runtimeId = fb->runtime, fallback.explorerTarget = fb;
-    EnqueueUrgent({false, std::move(fallback), action, false, allowProgramWake});
-    return true;
+    job.icon = std::move(fallback);
+    job.action = action;
 }
 
 void TrayModel::Click(const TrayIcon& icon, bool right, RECT cell)
@@ -772,14 +841,17 @@ bool TrayModel::OpenExisting(const std::wstring& exe, DWORD preferredPid, bool a
 {
     if (exe.empty())
         return false;
-    std::wstring lowerExe = FoldCase(exe);
+    const uint32_t keyPid = TaskKeyPid(exe);
+    const DWORD effectivePid = preferredPid ? preferredPid : keyPid;
+    const bool effectiveAllowOther = keyPid ? false : allowOtherPid;
+    std::wstring lowerExe = FoldCase(keyPid ? BaseTaskKey(exe) : exe);
     const std::vector<TrayIcon> current = Icons();
-    if (const TrayIcon* chosen = tray_detail::SelectOpenExistingIcon(current, lowerExe, preferredPid, allowOtherPid))
+    if (const TrayIcon* chosen = tray_detail::SelectOpenExistingIcon(current, lowerExe, effectivePid, effectiveAllowOther))
         return OpenIcon(*chosen);
-    if (preferredPid && !allowOtherPid)
+    if (effectivePid && !effectiveAllowOther)
         return false;
     std::wstring fileName = PathFindFileNameW(lowerExe.c_str());
-    if (MessengerOfProgram(fileName) == Messenger::None || !detail::ProcessRuns(exe))
+    if (MessengerOfProgram(fileName) == Messenger::None || !detail::ProcessRuns(lowerExe))
         return false;
     TrayIcon icon;
     icon.exe = std::move(lowerExe);
@@ -788,9 +860,42 @@ bool TrayModel::OpenExisting(const std::wstring& exe, DWORD preferredPid, bool a
     return OpenIcon(icon);
 }
 
+template<class AcquireFn, class InvokeFn, class ObserveFn>
+void TryOverflowClickRetry(IUIAutomation* uia, HANDLE stopEvent, tray::Action action, tray_detail::Found*& target, tray::ShellSession& session,
+                           tray::DispatchResult& result, AcquireFn&& acquire, InvokeFn&& invoke, ObserveFn&& observe)
+{
+    if (action == tray::Action::Right || result.outcome != tray::Outcome::Unavailable || (target && (target->promoted || target->toolbar)) ||
+        session != tray_detail::ReadShellSession())
+        return;
+    HWND beforeOverflow = tray_detail::OverflowWindow();
+    const bool wasOverflowVisible = beforeOverflow && IsWindowVisible(beforeOverflow);
+    TaskbarClickReveal reveal;
+    if (!reveal.active || !tray_detail::ShowOverflow(uia, stopEvent))
+        return;
+    HWND openedOverflow = wasOverflowVisible ? nullptr : tray_detail::OverflowWindow();
+    session = tray_detail::ReadShellSession();
+    target = acquire();
+    Log(L"tray: click overflow reacquire resolved=%d", target != nullptr);
+    if (target)
+        result = tray::Dispatch(action, target->toolbar != nullptr, invoke, observe);
+    if (openedOverflow && IsWindow(openedOverflow) && result.outcome != tray::Outcome::Unavailable)
+        ShowWindowAsync(openedOverflow, SW_HIDE);
+}
+
+void SanitizeFallbackIconIdentity(TrayIcon& requestIcon)
+{
+    if (!requestIcon.explorerTarget && (requestIcon.recordId.starts_with(L"host:") || requestIcon.shell == tray::ShellSession{1, 1, 1})) {
+        requestIcon.recordId.clear();
+        requestIcon.runtimeId.clear();
+        requestIcon.shell = {};
+    }
+}
+
 void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::ShellSession& initialSession, ULONGLONG findStart)
 {
     tray::ShellSession session = initialSession;
+    TrayIcon requestIcon = job.icon;
+    SanitizeFallbackIconIdentity(requestIcon);
     bool available = false, ordered = false;
     std::vector<tray_detail::Record> records;
     std::vector<tray_detail::Found> buttons;
@@ -799,14 +904,14 @@ void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::Shel
     auto acquire = [&]() {
         buttons = tray_detail::FindButtons(uia, available);
         auto match = tray_detail::MatchButtons(buttons, records, ordered, appNames);
-        resolved = ResolveClickTarget(job.icon, session, buttons, match, records);
+        resolved = ResolveClickTarget(requestIcon, session, buttons, match, records);
         return resolved.index == tray::kNone ? nullptr : &buttons[resolved.index];
     };
     tray_detail::Found* target = acquire();
-    LogClickBegin(job.action, job.icon, target);
-    const DWORD targetPid = job.icon.pid ? job.icon.pid : tray::RecordPid(job.icon.recordId);
-    const auto before = CaptureResponse(job.icon.exe, targetPid, job.action);
-    auto observe = [&](bool accepted) { return ObserveTrayResponse(job.icon.exe, targetPid, job.action, before, accepted, stopEvent_); };
+    LogClickBegin(job.action, requestIcon, target);
+    const DWORD targetPid = requestIcon.pid ? requestIcon.pid : tray::RecordPid(requestIcon.recordId);
+    const auto before = CaptureResponse(requestIcon.exe, targetPid, job.action);
+    auto observe = [&](bool accepted) { return ObserveTrayResponse(requestIcon.exe, targetPid, job.action, before, accepted, stopEvent_); };
     auto invoke = [&](tray::Route route) { return InvokeTrayRoute(target, session, job.action, route); };
     auto result = tray::Dispatch(job.action, target && target->toolbar, invoke, observe);
     if (target && target->element && result.outcome == tray::Outcome::Unavailable && !result.attempts.empty() &&
@@ -816,6 +921,7 @@ void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::Shel
         Log(L"tray: click reacquire resolved=%d", target != nullptr);
         result = tray::Dispatch(job.action, target && target->toolbar, invoke, observe);
     }
+    TryOverflowClickRetry(uia, stopEvent_, job.action, target, session, result, acquire, invoke, observe);
     if (job.action == tray::Action::Right && target && target->element && tray::ShouldAttemptPointerRightFallback(result, target->toolbar != nullptr) &&
         session == tray_detail::ReadShellSession()) {
         const HRESULT hr = PointerRightClick(uia, *target, stopEvent_, notify_, msg_);
@@ -833,10 +939,24 @@ void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::Shel
         return;
     }
     bool observed = result.outcome == tray::Outcome::Observed;
+    if (!observed && job.action == tray::Action::DoubleContinuation) {
+        // The first click of a double-click may have already activated the app window (#449).
+        if (HWND fg = GetForegroundWindow()) {
+            DWORD fgPid = 0;
+            GetWindowThreadProcessId(fg, &fgPid);
+            std::map<DWORD, ResponseOwner> owned;
+            if (fgPid != 0 && ClassifyResponsePid(fgPid, targetPid, job.icon.exe, owned) == ResponseOwner::Match)
+                observed = true;
+        }
+    }
     if (!observed && job.action != tray::Action::Right && !job.icon.exe.empty() && !tray::IsShellExplorerExe(job.icon.exe) &&
         tray::ShouldAllowExeForegroundFallback(job.allowProgramWake))
         observed = ForegroundExisting(job.icon.exe, targetPid, stopEvent_), Log(L"tray: click foreground-existing observed=%d", observed);
-    const bool shown = !observed && tray_detail::ShowOverflow(uia, stopEvent_);
+    bool shown = false;
+    if (!observed) {
+        TaskbarClickReveal reveal;
+        shown = reveal.active && tray_detail::ShowOverflow(uia, stopEvent_);
+    }
     Log(L"tray: click end result=%s elapsed=%llu ms", observed ? L"observed" : shown ? L"system-tray" : L"needs-user", GetTickCount64() - findStart);
     PostMessageW(notify_, msg_, observed ? 1 : shown ? 2 : 3, 0);
 }

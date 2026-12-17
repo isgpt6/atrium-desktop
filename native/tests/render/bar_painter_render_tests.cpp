@@ -4,7 +4,9 @@
 #include "icon_image.h"
 #include "render/bar_painter.h"
 #include "render/continuous_corners.h"
+#include "render/glass_renderer.h"
 #include "render/ui_font.h"
+#include "settings.h"
 #include "status.h"
 
 #include <gtest/gtest.h>
@@ -165,11 +167,11 @@ SystemStatus MakeSampleStatus()
     return st;
 }
 
-SceneItem MakeSlotItem(const std::wstring& key, float left, float width, float scale, const std::wstring& glyph = L"")
+SceneItem MakeSlotItem(const std::wstring& key, float left, float width, float scale, std::optional<Icon> symbol = std::nullopt)
 {
     SceneItem item;
     item.key = key;
-    item.glyph = glyph;
+    item.symbol = symbol;
     item.plate = D2D1::RectF((left - 5.f) * scale, 20.f * scale, (left + width + 5.f) * scale, 66.f * scale);
     item.icon = D2D1::RectF(left * scale, 25.f * scale, (left + width) * scale, 61.f * scale);
     return item;
@@ -214,7 +216,7 @@ BarScene MakeRichScene(BarEdge edge, float scale, bool statusIcons)
 
     scene.items = {std::move(app1), std::move(app2)};
 
-    SceneItem notify = MakeSlotItem(L"#notify", 544.f, 36.f, scale, L"\uEA8F");
+    SceneItem notify = MakeSlotItem(L"#notify", 544.f, 36.f, scale, Icon::Bell);
     notify.badge = 12;
 
     scene.extras = {
@@ -224,7 +226,7 @@ BarScene MakeRichScene(BarEdge edge, float scale, bool statusIcons)
         MakeSlotItem(L"#stacks", 280.f, 36.f, scale),
         MakeSlotItem(L"#ime", 328.f, 36.f, scale),
         MakeSlotItem(L"#status", 376.f, 108.f, scale),
-        MakeSlotItem(L"#tray", 496.f, 36.f, scale, L"\uE70E"),
+        MakeSlotItem(L"#tray", 496.f, 36.f, scale, Icon::ChevronUp),
         std::move(notify),
     };
     return scene;
@@ -291,6 +293,71 @@ protected:
     WarpD2dSurface surface_;
     std::unique_ptr<BarPainter> painter_;
 };
+
+TEST_F(BarPainterRenderTest, StatusInkWeightsControlsAndKeepsThePreviousChoiceNearTheThreshold)
+{
+    BarScene scene;
+    scene.windowW = 400;
+    scene.windowH = 90;
+    scene.bar = D2D1::RectF(0, 0, 400, 90);
+    scene.extras = {MakeSlotItem(L"#start", 20, 60, 1), MakeSlotItem(L"#ime", 120, 60, 1)};
+    scene.clock = D2D1::RectF(310, 20, 390, 66);
+    Settings settings;
+    settings.transparency = 1;
+    Readback grid;
+    grid.origin = {0, 0};
+    grid.gridW = 4;
+    grid.gridH = 1;
+    grid.cellX = grid.cellY = 100;
+    grid.luma = {0.95f, 0.95f, 0, 0.05f};
+    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, false));
+    grid.luma = {0.05f, 0.05f, 1, 0.95f};
+    EXPECT_FALSE(painter_->StatusInk(scene, grid, settings, true));
+    // Make the two dark entries narrower. The same bright clock now keeps the vote in the dead band.
+    scene.extras[0].plate.right -= 20;
+    scene.extras[1].plate.right -= 20;
+    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
+    scene.clock = {};
+    grid.luma = {0.46f, 0.46f, 0, 0};
+    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
+    EXPECT_FALSE(painter_->StatusInk(scene, grid, settings, false));
+    EXPECT_TRUE(painter_->StatusInk(scene, {}, settings, true));
+}
+
+TEST_F(BarPainterRenderTest, BackdropAloneWakesIdleLayerAndManualInkRemovesCorrection)
+{
+    BarScene scene;
+    scene.windowW = 400;
+    scene.windowH = 90;
+    scene.bar = D2D1::RectF(0, 0, 400, 90);
+    scene.extras = {MakeSlotItem(L"#ime", 20, 40, 1)};
+    scene.clock = D2D1::RectF(310, 20, 390, 66);
+    Settings settings;
+    settings.transparency = 1;
+    Readback grid;
+    grid.origin = {0, 0};
+    grid.gridW = 4;
+    grid.gridH = 1;
+    grid.cellX = grid.cellY = 100;
+    grid.luma.assign(4, 0.95f);
+    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, false));
+    double now = 1000;
+    auto step = [&] { return painter_->Animate(scene, now += 17, 1).body; };
+    auto settle = [&] {
+        for (int i = 0; i < 100; ++i)
+            step();
+        EXPECT_FALSE(step());
+    };
+    settle();
+    grid.luma[0] = 0.05f;
+    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
+    EXPECT_TRUE(step());
+    settle();
+    settings.textColor = L"light";
+    painter_->StatusInk(scene, grid, settings, true);
+    EXPECT_TRUE(step());
+    settle();
+}
 
 TEST_F(BarPainterRenderTest, AllFourBarEdgesRenderNonEmptyValidPremultiplied)
 {
@@ -407,12 +474,24 @@ TEST_F(BarPainterRenderTest, MagnificationWaveAndTuckedSlideDown)
     EXPECT_GT(MeanAlphaWeightedY(tuckImg), MeanAlphaWeightedY(idleImg) + 10.0);
 }
 
-TEST_F(BarPainterRenderTest, IconFontAndScale2xHighDpi)
+TEST_F(BarPainterRenderTest, SlideThroughLargeEdgeMargin)
 {
-    const wchar_t* const fontFamily = IconFontFamily();
-    ASSERT_NE(fontFamily, nullptr);
-    EXPECT_FALSE(std::wstring(fontFamily).empty());
+    BarScene scene = MakeRichScene(BarEdge::Bottom, 1.0f, false);
+    const int height = BarWindowHeight(58, 16, 14, 45);
+    scene.windowH = float(height);
+    InitSurface(kDefaultWidth, height);
+    AdvanceFrames(scene, 1000.0, 50, 16.0);
+    scene.tucked = true;
+    const auto halfway = AdvanceFrames(scene, 2000.0, 11, BarPainter::kSlideOutMs / 20);
+    const auto image = DrawSceneToImage(scene, Ink{0.f, 0.f}, L"12:34", L"04/12", L"large-margin", halfway, true);
+    // #416: the icons must still be visible past the old 14 px shadow boundary.
+    EXPECT_GT(CountNonZeroAlpha(image, PixelRect{0, 74 + 14, kDefaultWidth, 74 + 45}), 0);
+    AdvanceFrames(scene, 2000.0 + BarPainter::kSlideOutMs, 1, 16.0);
+    EXPECT_FLOAT_EQ(painter_->Frame().shape.top, 74.f + 45.f);
+}
 
+TEST_F(BarPainterRenderTest, IconsAndScale2xHighDpi)
+{
     const BarScene scene = MakeRichScene(BarEdge::Bottom, 2.0f, true);
     InitSurface(static_cast<int>(scene.windowW), static_cast<int>(scene.windowH));
     AdvanceFrames(scene, 1000.0, 50, 16.0);
@@ -472,6 +551,31 @@ TEST_F(BarPainterRenderTest, EdgeCasesEmptySceneAndTinyTarget)
     EXPECT_EQ(tinyImg.width, 16);
     EXPECT_EQ(tinyImg.height, 16);
     EXPECT_TRUE(tinyImg.AllPremultipliedValid());
+}
+
+TEST_F(BarPainterRenderTest, DrawsSpotlightExtraMagnifier)
+{
+    const float scale = 1.f;
+    BarScene withoutSpotlight;
+    withoutSpotlight.edge = BarEdge::Bottom;
+    withoutSpotlight.scale = scale;
+    withoutSpotlight.windowW = static_cast<float>(kDefaultWidth);
+    withoutSpotlight.windowH = static_cast<float>(kDefaultHeight);
+    withoutSpotlight.bar = D2D1::RectF(14.f, 16.f, 300.f, 74.f);
+    withoutSpotlight.plateRadius = 10.f;
+
+    BarScene withSpotlight = withoutSpotlight;
+    const SceneItem item = MakeSlotItem(L"#spotlight", 72.f, 36.f, scale);
+    withSpotlight.extras.push_back(item);
+
+    const BgraImage baseImg =
+        DrawSceneToImage(withoutSpotlight, Ink{0.0f, 0.0f}, L"12:34", L"04/12", L"no-sp", AdvanceFrames(withoutSpotlight, 1000.0, 5, 16.0), true);
+    InitSurface(kDefaultWidth, kDefaultHeight);
+    const BgraImage spImg = DrawSceneToImage(withSpotlight, Ink{0.0f, 0.0f}, L"12:34", L"04/12", L"sp", AdvanceFrames(withSpotlight, 1000.0, 5, 16.0), true);
+    EXPECT_TRUE(spImg.AllPremultipliedValid());
+    const PixelRect slot = ToPixelRect(item.icon);
+    EXPECT_GT(CountDifferingPixels(baseImg, spImg, slot, true), 20);
+    EXPECT_EQ(CountDifferingPixels(baseImg, spImg, slot, false), 0);
 }
 
 } // namespace atrium::render_test

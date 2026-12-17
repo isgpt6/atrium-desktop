@@ -1,7 +1,9 @@
+#include "shell/windows_build.h"
 #include "ui/window_snapshot.h"
 
 #include "log.h"
 #include "shell/process_integrity.h"
+#include "shell/task_window.h"
 #include "render/window_capture.h"
 #include "win32_path.h"
 
@@ -13,6 +15,7 @@
 #include <cstdlib>
 #include <numbers>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 
 namespace atrium {
@@ -154,13 +157,7 @@ float CornerRadius(HWND window)
 {
     if (IsZoomed(window))
         return 0;
-    static const bool kEleven = [] {
-        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-        OSVERSIONINFOW v{sizeof(v)};
-        auto get = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
-        return get && get(&v) == 0 && v.dwBuildNumber >= 22000;
-    }();
-    if (!kEleven)
+    if (WindowsBuild() < 22000)
         return 0;
     DWM_WINDOW_CORNER_PREFERENCE pref = DWMWCP_DEFAULT;
     DwmGetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
@@ -256,7 +253,7 @@ WindowPicture TryPrintWindow(HWND window, const RECT& win, const RECT& frame, in
 }
 
 WindowPicture Capture(HWND window, int maxWidth, int maxHeight, float radius, int largeMax, WindowPicture* large, std::unordered_set<HWND>& logged,
-                      WindowFrameCapturer& capturer, HANDLE stopEvent)
+                      WindowFrameCapturer& capturer, HANDLE stopEvent, RECT& frame)
 {
     if (WindowHasHigherIntegrity(window)) {
         RECT win{};
@@ -270,9 +267,11 @@ WindowPicture Capture(HWND window, int maxWidth, int maxHeight, float radius, in
         LogCaptureFailure(logged, window, L"CanPrintWindow false", win.right - win.left, win.bottom - win.top);
         return {};
     }
-    RECT win{}, frame{};
-    if (!GetWindowRect(window, &win) || win.right <= win.left || win.bottom <= win.top)
+    RECT win{};
+    const HWND form = TaskWindowBounds(window, win);
+    if (!form || IsRectEmpty(&win) || (form != window && !CanPrintWindow(form)))
         return {};
+    window = form;
     if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame))) || frame.right <= frame.left || frame.bottom <= frame.top)
         frame = win;
     if (int64_t(win.right) - win.left > 16384 || int64_t(win.bottom) - win.top > 16384)
@@ -302,8 +301,6 @@ WindowPicture Capture(HWND window, int maxWidth, int maxHeight, float radius, in
     return {};
 }
 
-bool SameFileTime(FILETIME a, FILETIME b) { return a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime; }
-
 } // namespace
 
 bool QueryWindowSnapshotKey(HWND window, uint64_t generation, WindowSnapshotKey& out)
@@ -314,18 +311,7 @@ bool QueryWindowSnapshotKey(HWND window, uint64_t generation, WindowSnapshotKey&
     DWORD pid = 0;
     if (GetWindowThreadProcessId(window, &pid) == 0 || pid == 0)
         return false;
-    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!proc)
-        return false;
-    FILETIME creation{};
-    FILETIME exitTime{};
-    FILETIME kernel{};
-    FILETIME user{};
-    const bool gotTimes = GetProcessTimes(proc, &creation, &exitTime, &kernel, &user) != FALSE;
-    CloseHandle(proc);
-    if (!gotTimes)
-        return false;
-    out = WindowSnapshotKey{window, pid, creation, generation};
+    out = WindowSnapshotKey{window, pid, generation};
     return true;
 }
 
@@ -351,12 +337,12 @@ bool WindowPictureCache::Put(const WindowSnapshotKey& key, const RECT& frame, st
     return true;
 }
 
-const WindowPictureCache::Entry* WindowPictureCache::Find(HWND window, DWORD pid, FILETIME creationTime, uint64_t minGeneration)
+const WindowPictureCache::Entry* WindowPictureCache::Find(HWND window, DWORD pid, uint64_t minGeneration)
 {
     const auto it = entries_.find(window);
     if (it == entries_.end())
         return nullptr;
-    if (it->second.key.pid != pid || !SameFileTime(it->second.key.creationTime, creationTime)) {
+    if (it->second.key.pid != pid) {
         totalBytes_ -= it->second.byteSize;
         entries_.erase(it);
         return nullptr;
@@ -367,12 +353,12 @@ const WindowPictureCache::Entry* WindowPictureCache::Find(HWND window, DWORD pid
     return &it->second;
 }
 
-bool WindowPictureCache::Touch(HWND window, DWORD pid, FILETIME creationTime)
+bool WindowPictureCache::Touch(HWND window, DWORD pid)
 {
     const auto it = entries_.find(window);
     if (it == entries_.end())
         return false;
-    if (it->second.key.pid != pid || !SameFileTime(it->second.key.creationTime, creationTime)) {
+    if (it->second.key.pid != pid) {
         totalBytes_ -= it->second.byteSize;
         entries_.erase(it);
         return false;
@@ -482,7 +468,7 @@ void WindowSnapshots::SignalStop()
         stop_ = true;
         queue_.clear();
         shrinkQueue_.clear();
-        pending_.clear();
+        inFlightWindow_ = nullptr;
     }
     if (stopEvent_)
         SetEvent(stopEvent_);
@@ -491,7 +477,7 @@ void WindowSnapshots::SignalStop()
 
 bool WindowSnapshots::WaitStop(DWORD timeoutMs) const { return !doneEvent_ || WaitForSingleObject(doneEvent_, timeoutMs) == WAIT_OBJECT_0; }
 
-void WindowSnapshots::Request(HWND window, int maxWidth, int maxHeight, float radius, int largeMax, bool urgent)
+void WindowSnapshots::Request(HWND window, int maxWidth, int maxHeight, float radius, int largeMax, bool urgent, uint64_t requestId)
 {
     // PrintWindow waits for the window's thread: a hung one would hold the worker and its bitmap for good.
     if (!window || IsIconic(window) || IsHungAppWindow(window))
@@ -501,32 +487,17 @@ void WindowSnapshots::Request(HWND window, int maxWidth, int maxHeight, float ra
     std::unique_lock lk(lock_);
     if (stop_ || !notify_)
         return;
-    if (pending_.contains(window)) {
+    const auto queued = std::ranges::find_if(queue_, [window](const Job& j) { return j.window == window; });
+    if (queued != queue_.end()) {
         if (!urgent)
             return;
-        for (auto it = queue_.begin(); it != queue_.end(); ++it) {
-            if (it->window == window) {
-                Job job = *it;
-                job.maxWidth = maxWidth;
-                job.maxHeight = maxHeight;
-                job.largeMax = largeMax;
-                job.radius = radius;
-                job.key = snapKey;
-                queue_.erase(it);
-                queue_.push_front(job);
-                break;
-            }
-        }
+        queue_.erase(queued);
+    } else if (!urgent && (window == inFlightWindow_ || queue_.size() >= 32)) {
         return;
     }
-    if (!urgent && queue_.size() >= 32)
-        return;
-    if (urgent && queue_.size() >= 32) {
-        pending_.erase(queue_.back().window);
+    if (urgent && queue_.size() >= 32)
         queue_.pop_back();
-    }
-    pending_.insert(window);
-    const Job job{window, maxWidth, maxHeight, largeMax, radius, snapKey};
+    const Job job{window, maxWidth, maxHeight, largeMax, radius, snapKey, requestId};
     if (urgent)
         queue_.push_front(job);
     else
@@ -583,18 +554,21 @@ void WindowSnapshots::Worker()
                 isCapture = true;
                 job = queue_.front();
                 queue_.pop_front();
+                inFlightWindow_ = job.window;
             } else {
                 sjob = std::move(shrinkQueue_.front());
                 shrinkQueue_.pop_front();
             }
         }
         if (isCapture) {
-            WindowPicture large, p = Capture(job.window, job.maxWidth, job.maxHeight, job.radius, job.largeMax, &large, loggedFailures, capturer, stopEvent_);
+            RECT frame{};
+            WindowPicture large,
+                p = Capture(job.window, job.maxWidth, job.maxHeight, job.radius, job.largeMax, &large, loggedFailures, capturer, stopEvent_, frame);
             std::lock_guard g(lock_);
-            pending_.erase(job.window);
+            inFlightWindow_ = nullptr;
             if (stop_ || !notify_)
                 break;
-            done_.push_back(Result{job.window, std::move(p), std::move(large), 0, job.key});
+            done_.push_back(Result{job.window, std::move(p), std::move(large), 0, job.key, job.requestId, frame});
             PostMessageW(notify_, message_, 0, 0);
         } else {
             WindowPicture shrunk = Smaller(*sjob.large, sjob.largeMax);

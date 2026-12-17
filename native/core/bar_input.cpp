@@ -4,6 +4,7 @@
 #include "log.h"
 #include "render/capture.h"
 #include "render/ui_font.h"
+#include "shell/shell_taskbar.h"
 #include "shell/task_rules.h"
 #include "ui/surface.h"
 
@@ -33,29 +34,84 @@ RECT Bar::EdgeZone() const { return BarEdgeZone(edge_, window_, monitor_, scene_
 
 std::wstring Bar::HitTest(POINT pt) const
 {
-    for (const auto& hit : hits_)
-        if (PtInRect(&hit.rect, pt))
+    const int pad = touchActive_ ? std::max(2, Px(6, scale_)) : 0;
+    for (const auto& hit : hits_) {
+        RECT r = hit.rect;
+        if (pad > 0)
+            InflateRect(&r, pad, pad);
+        if (PtInRect(&r, pt))
             return hit.key;
+    }
     return {};
 }
+
+namespace {
+
+bool IsPopupBarEntry(const std::wstring& hit)
+{
+    return hit == kStartKey || hit == kNotifyKey || hit == kLaunchpadKey || hit == kSpotlightKey || hit == kTrayKey || hit == kStatusKey || hit == kClockKey ||
+           hit == kStacksKey || hit == kMusicKey || hit == kMoreKey;
+}
+
+// The Windows 11 network flyout keeps foreground ownership even after MA_ACTIVATE
+// (#488). Ask its focused XAML child to dismiss on press, before the release
+// switches apps. Never send Escape to the global input queue.
+void DismissControlCenter(HWND flyout, DWORD thread)
+{
+    GUITHREADINFO gui{sizeof(gui)};
+    if (!GetGUIThreadInfo(thread, &gui) || !IsChild(flyout, gui.hwndFocus))
+        return;
+    const UINT scan = MapVirtualKeyW(VK_ESCAPE, MAPVK_VK_TO_VSC);
+    PostMessageW(gui.hwndFocus, WM_KEYDOWN, VK_ESCAPE, MAKELPARAM(1, scan));
+    PostMessageW(gui.hwndFocus, WM_KEYUP, VK_ESCAPE, MAKELPARAM(1, scan | KF_REPEAT | KF_UP));
+}
+
+bool DismissForegroundMenu(HWND fg, HWND barInput, HWND barVisual)
+{
+    if (!fg || fg == barInput || fg == barVisual || !IsWindow(fg))
+        return false;
+    DWORD pid = 0;
+    const DWORD thread = GetWindowThreadProcessId(fg, &pid);
+    if (pid == GetCurrentProcessId())
+        return true; // any Atrium popup or GlassMenu
+    wchar_t cls[64] = {};
+    GetClassNameW(fg, cls, int(std::size(cls)));
+    if (wcscmp(cls, L"ControlCenterWindow") == 0) {
+        DismissControlCenter(fg, thread);
+        return true;
+    }
+    if (wcscmp(cls, L"#32768") == 0 || wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
+        wcscmp(cls, L"TopLevelWindowForOverflowXamlIsland") == 0 || wcscmp(cls, L"NotifyIconOverflowWindow") == 0 ||
+        wcscmp(cls, L"Xaml_WindowedPopupClass") == 0 || wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0)
+        return true;
+    const LONG_PTR style = GetWindowLongPtrW(fg, GWL_STYLE);
+    const LONG_PTR ex = GetWindowLongPtrW(fg, GWL_EXSTYLE);
+    return (style & WS_POPUP) != 0 && (style & WS_CAPTION) == 0 && (ex & WS_EX_APPWINDOW) == 0 && (ex & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST)) != 0;
+}
+
+} // namespace
 
 LRESULT Bar::HandleMouseActivate(HWND h, LPARAM l)
 {
     onInteract();
-    // Never take focus from the user's app, except for the logo, bell, and Launchpad: the start
-    // menu and the notification list need the keyboard, and only the foreground process may hand
-    // the foreground to its own window.
+    // Keep focus on the user’s app for ordinary app clicks, IME, Show Desktop, or empty
+    // bar space with no menu open. Activate for popup-opening entries (so existing menus dismiss
+    // and the new panel opens in one click with legal foreground rights) and for empty bar space
+    // while a popup/tray menu is in front (#458).
     POINT cur;
     GetCursorPos(&cur);
     ScreenToClient(h, &cur);
     cur = LayoutPoint(cur);
     const std::wstring hit = HitTest(cur);
-    if ((hit == kStartKey || hit == kNotifyKey || hit == kLaunchpadKey) && HIWORD(l) == WM_LBUTTONDOWN) {
+    if (HIWORD(l) == WM_LBUTTONDOWN && IsPopupBarEntry(hit)) {
         previousForeground_ = GetForegroundWindow();
         if (previousForeground_ == input_ || previousForeground_ == visual_)
             previousForeground_ = nullptr;
         return MA_ACTIVATE;
     }
+    // A normal foreground app must retain focus until the click decides whether to minimize it.
+    if (HIWORD(l) == WM_LBUTTONDOWN && (hit.empty() || !IsEntry(hit)) && DismissForegroundMenu(GetForegroundWindow(), input_, visual_))
+        return MA_ACTIVATE;
     return MA_NOACTIVATE;
 }
 
@@ -66,8 +122,11 @@ void Bar::HandleMouseMove(HWND h, WPARAM w, POINT pt)
         UpdateDrag(pt);
         return;
     }
-    if (pressedLeft_ && !pressed_.empty() && !IsEntry(pressed_) && (w & MK_LBUTTON) &&
-        (std::abs(pt.x - pressPt_.x) > GetSystemMetrics(SM_CXDRAG) || std::abs(pt.y - pressPt_.y) > GetSystemMetrics(SM_CYDRAG))) {
+    const int baseDrag = std::max(4, GetSystemMetrics(Vertical(edge_) ? SM_CYDRAG : SM_CXDRAG));
+    const int alongDrag = touchActive_ ? std::max(baseDrag, Px(28, scale_)) : baseDrag;
+    const int dx = std::abs(pt.x - pressPt_.x);
+    const int dy = std::abs(pt.y - pressPt_.y);
+    if (pressedLeft_ && !pressed_.empty() && !IsEntry(pressed_) && (w & MK_LBUTTON) && dx > alongDrag && dx >= dy) {
         BeginDrag(pt);
         return;
     }
@@ -106,6 +165,7 @@ bool Bar::HandleInputTimer(HWND h, WPARAM w)
     switch (w) {
     case kAudioFeedbackTimer: HideTooltip(); return true;
     case kDisplayTimer: WatchDisplays(); return true;
+    case kRenderWatchTimer: WatchRender(); return true;
     case kCoverTimer:
         KillTimer(h, kCoverTimer);
         coverPending_ = false;
@@ -121,7 +181,17 @@ bool Bar::HandleInputTimer(HWND h, WPARAM w)
         if (!fileHoverKey_.empty() && !IsEntry(fileHoverKey_) && onFileDragHover)
             onFileDragHover(fileHoverKey_);
         return true;
-    case kGuardTimer: GuardStacking(nullptr); return true;
+    case kGuardTimer: {
+        const bool wantReserve = visible_ && settings_.bar && settings_.autoHide == L"never" && settings_.barReserve;
+        if (wantReserve) {
+            if (appBar_.NeedsRefresh())
+                Relayout();
+        } else if (appBar_.Active()) {
+            UpdateAppBar(nullptr, RECT{}, 0);
+        }
+        GuardStacking(nullptr);
+        return true;
+    }
     case kSlideTimer:
         KillTimer(h, kSlideTimer);
         if (tucked_ && !slidOut_) {
@@ -133,6 +203,13 @@ bool Bar::HandleInputTimer(HWND h, WPARAM w)
         return true;
     case kPointerTimer: WatchPointer(); return true;
     case kNearTimer: WatchNear(); return true;
+    case kTouchHoldTimer: HandleTouchHold(h); return true;
+    case kAppBarRemoveTimer:
+        if (appBar_.RemovePending())
+            UpdateAppBar(nullptr, RECT{}, 0);
+        if (!appBar_.RemovePending())
+            KillTimer(h, kAppBarRemoveTimer);
+        return true;
     case kEarbudsCapsuleTimer:
         KillTimer(h, kEarbudsCapsuleTimer);
         SetEarbudsCapsule(false); // its three seconds are over: fold back into the icon
@@ -192,6 +269,7 @@ void Bar::HandleButtonUp(UINT m, WPARAM w, POINT pt)
 // A click on one of the bar's own entries: what it opens, above its rectangle.
 void Bar::ClickEntry(const std::wstring& key)
 {
+    onInteract(); // Bind even when no mouse move/activation preceded the click (#466).
     const RECT anchor = EntryRect(key);
     if (key == kMoreKey && onOverflow)
         onOverflow(hidden_, anchor);
@@ -205,7 +283,7 @@ void Bar::ClickEntry(const std::wstring& key)
     for (auto [k, f] : {std::pair{kClockKey, &onClockClick}, {kDesktopKey, &onDesktopClick}, {kImeKey, &onImeClick}})
         if (key == k && *f)
             (*f)();
-    if ((key == kLaunchpadKey || key == kMusicKey || key == kStacksKey) && onExtraClick)
+    if ((key == kLaunchpadKey || key == kSpotlightKey || key == kMusicKey || key == kStacksKey) && onExtraClick)
         onExtraClick(key, anchor);
 }
 
@@ -266,10 +344,21 @@ void Bar::HandleRightButtonUp(HWND h, POINT pt)
 
 LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
 {
-    const POINT pt = LayoutPoint({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+    constexpr ULONGLONG kTouchMouseSuppressMs = 600;
+    const ULONGLONG tickNow = GetTickCount64();
+    if (!touch_.Active() && tickNow - lastTouchTick_ > kTouchMouseSuppressMs) {
+        touchActive_ = false;
+        suppressTouchMouse_ = false;
+    }
+    const bool compatMouse = (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_LBUTTONDBLCLK || m == WM_MOUSEMOVE);
+    if (compatMouse && (suppressTouchMouse_ || (settings_.touchGestures && touch_.Active() && IsTouchSynthesizedMouse(GetMessageExtraInfo()))))
+        return 0;
+    if ((m == WM_RBUTTONDOWN || m == WM_RBUTTONUP) && settings_.touchGestures && IsTouchSynthesizedMouse(GetMessageExtraInfo()))
+        return 0;
+    auto mousePt = [&] { return LayoutPoint({GET_X_LPARAM(l), GET_Y_LPARAM(l)}); };
     if (m == AppBarNotice() && AppBarNotice()) {
         if (w == ABN_POSCHANGED) { // another app bar or the taskbar moved: claim the strip again
-            appBarWant_ = RECT{};
+            appBar_.InvalidatePos();
             Relayout();
         }
         return 0;
@@ -296,7 +385,16 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
         if (onCloseRequest)
             onCloseRequest();
         return 0;
-    case WM_MOUSEMOVE: HandleMouseMove(h, w, pt); return 0;
+    case WM_POINTERDOWN:
+    case WM_POINTERUPDATE:
+    case WM_POINTERUP:
+    case WM_POINTERCAPTURECHANGED:
+        if (HandleTouchPointer(h, m, w, l))
+            return 0;
+        break;
+    case WM_POINTERLEAVE: HandleTouchPointerLeave(h, w); break;
+    case WM_TOUCH: HandleTouchFallback(h, w, l); return 0;
+    case WM_MOUSEMOVE: HandleMouseMove(h, w, mousePt()); return 0;
     case WM_TIMER:
         if (HandleInputTimer(h, w))
             return 0;
@@ -313,37 +411,42 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         return 0;
     case WM_LBUTTONDOWN:
-    case WM_MBUTTONDOWN:
-        pressed_ = HitTest(pt);
-        // A press drops the window picker — except on an app whose click presents it again (several
-        // windows, without Shift): the click that lands there keeps it up instead of blinking it away and back.
-        if (m == WM_LBUTTONDOWN && !(w & MK_SHIFT) && ClickShowsWindowPicker(pressed_)) {
-            KillTimer(h, kTooltipTimer);
-            tooltip_->Hide(false);
-        } else {
-            HideTooltip();
-            if (onPreviewClose)
-                onPreviewClose(); // a press on the bar: the preview gives way
-        }
-        pressedLeft_ = m == WM_LBUTTONDOWN;
-        pressPt_ = pt;
-        scene_.pressedKey = pressed_;
-        if (m == WM_LBUTTONDOWN) { // the glass gives way under the press
-            scene_.rippleX = float(pt.x);
-            scene_.rippleY = float(pt.y);
-            scene_.rippleMs = ClockMs();
-        }
-        SetCapture(h);
-        Publish();
-        return 0;
+    case WM_MBUTTONDOWN: HandleButtonDown(h, m, w, mousePt()); return 0;
     case WM_LBUTTONUP:
-    case WM_MBUTTONUP: HandleButtonUp(m, w, pt); return 0;
+    case WM_MBUTTONUP: HandleButtonUp(m, w, mousePt()); return 0;
     case WM_CAPTURECHANGED: HandleCaptureChanged(h, l); return 0;
     case WM_MOUSEWHEEL: HandleMouseWheel(h, w, l); return 0;
-    case WM_RBUTTONUP: HandleRightButtonUp(h, pt); return 0;
+    case WM_RBUTTONUP: HandleRightButtonUp(h, mousePt()); return 0;
     default: break;
     }
     return DefWindowProcW(h, m, w, l);
+}
+
+void Bar::HandleButtonDown(HWND h, UINT m, WPARAM w, POINT pt)
+{
+    pressed_ = HitTest(pt);
+    // A press drops the window picker — except on an app whose click presents it again (several
+    // windows, without Shift): the click that lands there keeps it up instead of blinking it away and back.
+    if (m == WM_LBUTTONDOWN && !(w & MK_SHIFT) && ClickShowsWindowPicker(pressed_)) {
+        KillTimer(h, kTooltipTimer);
+        tooltip_->Hide(false);
+    } else {
+        HideTooltip();
+        if (onPreviewClose)
+            onPreviewClose(); // a press on the bar: the preview gives way
+        if (m == WM_LBUTTONDOWN && pressed_.empty() && onBlankPress)
+            onBlankPress();
+    }
+    pressedLeft_ = m == WM_LBUTTONDOWN;
+    pressPt_ = pt;
+    scene_.pressedKey = pressed_;
+    if (m == WM_LBUTTONDOWN) { // the glass gives way under the press
+        scene_.rippleX = float(pt.x);
+        scene_.rippleY = float(pt.y);
+        scene_.rippleMs = ClockMs();
+    }
+    SetCapture(h);
+    Publish();
 }
 
 void Bar::BeginDrag(POINT pt)
@@ -355,6 +458,8 @@ void Bar::BeginDrag(POINT pt)
     if (from < 0)
         return;
     const auto& plate = scene_.items[size_t(from)].plate;
+    if (input_)
+        KillTimer(input_, kTouchHoldTimer);
     dragging_ = true;
     dragKey_ = pressed_;
     HideTooltip();
@@ -370,10 +475,33 @@ void Bar::BeginDrag(POINT pt)
 void Bar::UpdateDrag(POINT pt)
 {
     dragX_ = pt.x;
+    const int limit = std::max(std::min(shown_, int(items_.size())) - 1, 0);
+    if (limit == 0 || pitch_ <= 0) {
+        dragInsert_ = 0;
+        Relayout();
+        return;
+    }
+    int pinnedShown = 0;
+    while (pinnedShown <= limit && items_[size_t(pinnedShown)].pinned)
+        ++pinnedShown;
+    int from = -1;
+    for (int i = 0; i <= limit; ++i)
+        if (items_[size_t(i)].key == dragKey_) {
+            from = i;
+            break;
+        }
+    int minSlot = 0;
+    int maxSlot = limit;
+    if (from >= 0) {
+        if (items_[size_t(from)].pinned)
+            maxSlot = std::max(pinnedShown - 1, 0);
+        else
+            minSlot = std::min(pinnedShown, limit);
+    }
     // Insertion point: the slot whose centre is nearest to the dragged plate's.
     const float centre = float(pt.x - grabDx_);
     const int slot = int(std::lround((centre - float(appsLeft_) - float(plate_) / 2) / float(pitch_)));
-    dragInsert_ = std::clamp(slot, 0, std::max(shown_ - 1, 0));
+    dragInsert_ = std::clamp(slot, minSlot, maxSlot);
     Relayout();
 }
 
@@ -384,22 +512,32 @@ void Bar::EndDrag(bool commit)
     dragging_ = false;
     const std::wstring key = dragKey_;
     dragKey_.clear(), pressed_.clear(), pressedLeft_ = false, scene_.pressedKey.clear();
+    const int visibleCount = std::min(shown_, int(items_.size()));
     int from = -1;
-    for (int i = 0; i < shown_ && i < int(items_.size()); ++i)
+    for (int i = 0; i < visibleCount; ++i)
         if (items_[size_t(i)].key == key)
             from = i;
-    const bool moved = commit && from >= 0 && dragInsert_ >= 0 && dragInsert_ != from && dragInsert_ < int(items_.size());
+    int insertAt = -1;
+    if (from >= 0 && visibleCount > 0) {
+        int pinnedShown = 0;
+        while (pinnedShown < visibleCount && items_[size_t(pinnedShown)].pinned)
+            ++pinnedShown;
+        const int minSlot = items_[size_t(from)].pinned ? 0 : std::min(pinnedShown, visibleCount - 1);
+        const int maxSlot = items_[size_t(from)].pinned ? std::max(pinnedShown - 1, 0) : (visibleCount - 1);
+        insertAt = std::clamp(dragInsert_, minSlot, maxSlot);
+    }
+    const bool moved = commit && from >= 0 && insertAt >= 0 && insertAt != from && insertAt < int(items_.size());
     if (moved) {
         // Show the new order right away; the model confirms it a moment later
         // with the same order, which then needs no relayout.
         TaskItem t = std::move(items_[size_t(from)]);
         items_.erase(items_.begin() + from);
-        items_.insert(items_.begin() + dragInsert_, std::move(t));
+        items_.insert(items_.begin() + insertAt, std::move(t));
         auto shared = std::ranges::find_if(allItems_, [&](const TaskItem& item) { return item.key == key; });
         if (shared != allItems_.end()) {
             TaskItem movedItem = std::move(*shared);
             allItems_.erase(shared);
-            const std::wstring before = dragInsert_ + 1 < int(items_.size()) ? items_[size_t(dragInsert_) + 1].key : L"";
+            const std::wstring before = insertAt + 1 < int(items_.size()) ? items_[size_t(insertAt) + 1].key : L"";
             auto insertion = std::ranges::find_if(allItems_, [&](const TaskItem& item) { return item.key == before; });
             allItems_.insert(insertion, std::move(movedItem));
         }
@@ -407,7 +545,7 @@ void Bar::EndDrag(bool commit)
     scene_.hoverKey = moved ? key : scene_.hoverKey;
     Relayout(); // the dropped icon slides from the pointer into its slot
     if (moved && onReorder)
-        onReorder(key, dragInsert_);
+        onReorder(key, insertAt);
 }
 
 std::wstring Bar::FileDragOver(POINT screen)
@@ -468,22 +606,36 @@ void Bar::ApplyRemoteDropFiles(const std::wstring& key, const std::vector<std::w
 void Bar::WatchPointer()
 {
     if (!covered_ || !visible_) {
+        edgeDwell_.Reset();
         KillTimer(input_, kPointerTimer);
         return;
     }
     POINT p{};
     if (!GetCursorPos(&p))
         return;
-    const int summonPx = RemoteVisible() ? std::max(Px(6, scale_), 6) : std::max(Px(2, scale_), 2);
+    const int summonPx = EdgeSummonThicknessPx(RemoteVisible(), scale_);
+    const ULONGLONG now = GetTickCount64();
     if (!revealed_) {
-        if (InEdgeSummonZone(edge_, p, monitor_, summonPx) && !BlocksEdgeReveal(hmonitor_)) {
-            revealed_ = true;
-            revealedOverGame_ = false;
-            leftAt_ = 0;
-            UpdateAutoHide();
+        if (!InEdgeSummonZone(edge_, p, monitor_, summonPx)) {
+            edgeDwell_.Reset();
+            return;
         }
+        bool requireDwell = false;
+        if (!AllowsMouseEdgeSummon(hmonitor_, &requireDwell)) {
+            edgeDwell_.Reset();
+            return;
+        }
+        const EdgeSummonVerdict verdict = requireDwell ? EdgeSummonVerdict::Dwell : EdgeSummonVerdict::Immediate;
+        if (!EdgeDwellSatisfied(verdict, edgeDwell_, now))
+            return;
+        edgeDwell_.Reset();
+        revealed_ = true;
+        revealedOverGame_ = false;
+        leftAt_ = 0;
+        UpdateAutoHide();
         return;
     }
+    edgeDwell_.Reset();
     const bool blocked = BlocksEdgeReveal(hmonitor_);
     if (revealedOverGame_ && !blocked) {
         revealedOverGame_ = false;
@@ -493,7 +645,6 @@ void Bar::WatchPointer()
         UpdateAutoHide();
         return;
     }
-    const ULONGLONG now = GetTickCount64();
     if (InEdgeRevealZone(edge_, p, window_, monitor_, scene_.bar, summonPx) || dragging_ || (keepShown && keepShown()) || now < summonGraceUntil_) {
         leftAt_ = 0;
         return;
@@ -512,23 +663,47 @@ void Bar::WatchNear(bool publish)
 {
     const bool available = visible_ && !tucked_ && !slidOut_;
     const bool watching = available && scene_.magnify > 1.001f && (scene_.earlyRise || scene_.earlyMagnify);
+    POINT screenP{};
     POINT p{};
-    if ((watching || scene_.pointerX >= 0) && (!GetCursorPos(&p) || !ScreenToClient(input_, &p)))
-        return;
-    p = LayoutPoint(p);
+    bool hasCursor = false;
+    if (watching || scene_.pointerX >= 0) {
+        if (!GetCursorPos(&screenP))
+            return;
+        p = screenP;
+        if (!ScreenToClient(input_, &p))
+            return;
+        p = LayoutPoint(p);
+        hasCursor = true;
+    }
     const bool changed = near_.Sample(scene_, {float(p.x), float(p.y)}, settings_.nearEnter, settings_.nearLeave, available);
     nearX_ = scene_.nearX, nearRise_ = scene_.nearRise, nearMagnify_ = scene_.nearMagnify;
     if (changed && publish)
         Publish();
+    if (nearTimerMs_ != 0 && input_ && hasCursor) {
+        const bool moved = screenP.x != lastNearCursor_.x || screenP.y != lastNearCursor_.y;
+        lastNearCursor_ = screenP;
+        const float margin = (float(std::max(settings_.nearEnter, settings_.nearLeave)) + 48.f) * scale_;
+        const bool closeToBar = float(p.x) >= scene_.bar.left - margin && float(p.x) <= scene_.bar.right + margin && float(p.y) >= scene_.bar.top - margin &&
+                                float(p.y) <= scene_.bar.bottom + margin;
+        const UINT wantMs = (available && (changed || (moved && (closeToBar || scene_.nearX >= 0)))) ? kNearMs : kNearIdleMs;
+        if (wantMs != nearTimerMs_) {
+            nearTimerMs_ = wantMs;
+            SetTimer(input_, kNearTimer, nearTimerMs_, nullptr);
+        }
+    }
 }
 
 void Bar::UpdateNearWatch()
 {
     const bool wanted = settings_.magnify > 1.001f && ((settings_.hoverRise && settings_.riseNear) || settings_.magnifyNear);
-    if (visible_ && !tucked_ && !slidOut_ && wanted)
-        SetTimer(input_, kNearTimer, kNearMs, nullptr);
-    else {
+    if (visible_ && !tucked_ && !slidOut_ && wanted) {
+        if (nearTimerMs_ == 0) {
+            nearTimerMs_ = kNearMs;
+            SetTimer(input_, kNearTimer, nearTimerMs_, nullptr);
+        }
+    } else {
         KillTimer(input_, kNearTimer);
+        nearTimerMs_ = 0;
         near_.Reset();
         if (nearX_ >= 0 || nearRise_ || nearMagnify_) {
             nearX_ = scene_.nearX = -1;
@@ -608,6 +783,8 @@ std::wstring Bar::TooltipText(const std::wstring& key) const
         return Tr(L"Start");
     if (key == kLaunchpadKey)
         return Tr(L"Launchpad");
+    if (key == kSpotlightKey)
+        return Tr(L"Spotlight");
     if (key == kMusicKey)
         return musicTip_.empty() ? std::wstring(Tr(L"Now Playing")) : musicTip_;
     if (key == kStacksKey)
@@ -678,21 +855,21 @@ void Bar::ShowTooltip()
         return;
     }
     const int margin = Px(8, scale_);
-    const float maxTextW = std::min(320.f, float(mi.rcWork.right - mi.rcWork.left - 2 * margin) / scale_ - 2 * kTooltipPadX);
+    const float maxTextW = std::min(320.f - 2 * kTooltipPadX, float(mi.rcWork.right - mi.rcWork.left - 2 * margin) / scale_ - 2 * kTooltipPadX);
     winrt::com_ptr<IDWriteTextFormat> format;
     winrt::com_ptr<IDWriteTextLayout> layout;
     // UiTextFormat/UiTextLayout take physical pixels: the tooltip's size is
     // DIP, so measure at the monitor's scale and divide the metrics back.
-    if (FAILED(UiTextFormat(dwrite_.get(), kTooltipFont * scale_, DWRITE_FONT_WEIGHT_MEDIUM, format.put())))
+    if (FAILED(UiTextFormat(dwrite_.get(), kTooltipFont * scale_, DWRITE_FONT_WEIGHT_NORMAL, format.put())))
         return;
-    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
     if (FAILED(UiTextLayout(dwrite_.get(), text, format.get(), maxTextW * scale_, 1000 * scale_, layout.put())))
         return;
     DWRITE_TEXT_METRICS metrics{};
     layout->GetMetrics(&metrics);
     tooltipText_ = std::move(text);
     tooltipSize_ = D2D1::SizeF(std::min(maxTextW, std::ceil(metrics.widthIncludingTrailingWhitespace / scale_)) + 2 * kTooltipPadX,
-                               std::max(kTooltipMinH, std::ceil(metrics.height / scale_) + 2 * kTooltipPadY));
+                               std::max(kTooltipMinH, std::ceil(metrics.height / scale_) + 2 * design::kSpaceXs));
     const int w = Px(tooltipSize_.width, scale_), h = Px(tooltipSize_.height, scale_);
     const int minX = int(mi.rcWork.left) + margin, maxX = std::max(minX, int(mi.rcWork.right) - margin - w);
     const int minY = int(mi.rcWork.top) + margin, maxY = std::max(minY, int(mi.rcWork.bottom) - margin - h);
@@ -707,7 +884,7 @@ void Bar::ShowTooltip()
         left = std::max(minX, int(tip.x) - w - margin);
     const bool tail = edge_ == BarEdge::Bottom;
     const RECT rect{left, top, left + w, top + h + (tail ? Px(kTooltipTailH, scale_) : 0)};
-    const float radius = std::min(16.f, tooltipSize_.height / 2);
+    const float radius = std::min(design::kRadiusM, tooltipSize_.height / 2);
     tooltip_->SetRadius(radius);
     if (tail) {
         tooltipTailX_ = std::clamp(float(tip.x - left) / scale_, 0.f, tooltipSize_.width);
@@ -762,6 +939,13 @@ void Bar::SetVisible(bool visible)
     const bool changed = visible_ != visible;
     visible_ = visible;
     if (!visible_) {
+        if (dragging_)
+            EndDrag(false);
+        if (input_ && GetCapture() == input_)
+            ReleaseCapture();
+        pressed_.clear();
+        pressedLeft_ = false;
+        scene_.pressedKey.clear();
         UninstallStackingHooks();
         tracking_ = false;
         scene_.hoverKey.clear();
@@ -780,12 +964,15 @@ void Bar::SetVisible(bool visible)
             KillTimer(input_, kGuardTimer);
             KillTimer(input_, kCoverTimer);
             KillTimer(input_, kFileHoverTimer);
+            KillTimer(input_, kRenderWatchTimer);
         }
         coverPending_ = false;
     } else {
         InstallStackingHooks();
-        if (input_)
+        if (input_) {
             SetTimer(input_, kGuardTimer, kGuardMs, nullptr);
+            SetTimer(input_, kRenderWatchTimer, kRenderWatchMs, nullptr);
+        }
     }
     Relayout();
     if (visible_)

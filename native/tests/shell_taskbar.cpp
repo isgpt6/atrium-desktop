@@ -47,6 +47,33 @@ int RunResponsiveProbe(bool pump, UINT timeoutMs, ULONGLONG& elapsedMs)
     return ok ? 1 : 0;
 }
 
+TEST(ShellTaskbarTest, KeepWindowSurvivesRegionResetAndRestoresOnlyItsOwnLayer)
+{
+    const HWND w = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, -100, -100, 8, 8, nullptr, nullptr, nullptr, nullptr);
+    ASSERT_NE(w, nullptr);
+    const LONG_PTR original = GetWindowLongPtrW(w, GWL_EXSTYLE);
+    atrium::ClearTaskbar(w);
+    EXPECT_TRUE(atrium::IsCleared(w));
+    SetWindowRgn(w, nullptr, FALSE); // Explorer moving the taskbar
+    BYTE alpha = 255;
+    DWORD flags = 0;
+    EXPECT_TRUE(GetLayeredWindowAttributes(w, nullptr, &alpha, &flags));
+    EXPECT_EQ(alpha, 0);
+    EXPECT_NE(flags & LWA_ALPHA, 0u);
+    atrium::ShowTaskbar(w);
+    EXPECT_EQ(GetWindowLongPtrW(w, GWL_EXSTYLE), original);
+    EXPECT_EQ(GetPropW(w, atrium::kTaskbarLayer), nullptr);
+
+    SetWindowLongPtrW(w, GWL_EXSTYLE, original | WS_EX_LAYERED);
+    EXPECT_TRUE(SetLayeredWindowAttributes(w, 0, 128, LWA_ALPHA));
+    atrium::ClearTaskbar(w);
+    atrium::ShowTaskbar(w);
+    EXPECT_FALSE(atrium::IsCleared(w));
+    EXPECT_TRUE(GetLayeredWindowAttributes(w, nullptr, &alpha, &flags));
+    EXPECT_EQ(alpha, 128);
+    DestroyWindow(w);
+}
+
 TEST(ShellTaskbarTest, WindowResponsiveAndIconicSet)
 {
     ULONGLONG elapsed = 0;
@@ -75,6 +102,36 @@ TEST(ShellTaskbarTest, GamePredicates)
     EXPECT_TRUE(atrium::IsGamePidCacheValid(1000, 3000, 2, 2)) << "shell_taskbar IsGamePidCacheValid check failed";
     EXPECT_FALSE(atrium::IsGamePidCacheValid(3000, 3000, 2, 2)) << "shell_taskbar IsGamePidCacheValid check failed";
     EXPECT_FALSE(atrium::IsGamePidCacheValid(1000, 3000, 1, 2)) << "shell_taskbar IsGamePidCacheValid check failed";
+}
+
+TEST(ShellTaskbarTest, FirstExplorerWindowFocus)
+{
+    const HWND browser = reinterpret_cast<HWND>(uintptr_t{1});
+    const HWND folder = reinterpret_cast<HWND>(uintptr_t{2});
+    const HWND editor = reinterpret_cast<HWND>(uintptr_t{3});
+    atrium::ExplorerLaunchFocus request{browser, 2000};
+    EXPECT_FALSE(request.Take(browser, nullptr, 50));
+    EXPECT_TRUE(request.Take(browser, folder, 300));
+    EXPECT_FALSE(request.Take(browser, folder, 350));
+
+    request = {browser, 2000};
+    EXPECT_FALSE(request.Take(folder, folder, 300));
+    EXPECT_FALSE(request.Take(browser, folder, 350));
+    request = {browser, 2000};
+    EXPECT_FALSE(request.Take(editor, nullptr, 200));
+    EXPECT_FALSE(request.Take(browser, folder, 300));
+    request = {browser, 2000};
+    EXPECT_FALSE(request.Take(browser, folder, 2100));
+}
+
+TEST(ShellTaskbarTest, ExplorerPinWithFolderArgumentsKeepsItsLaunchBehavior)
+{
+    atrium::PinnedApp pin{L"File Explorer", L"C:\\Windows\\explorer.exe", {}, L"Microsoft.Windows.Explorer"};
+    EXPECT_TRUE(atrium::detail::ResolveTaskPin(pin).plainExplorer);
+    pin.args = L"C:\\Users";
+    EXPECT_FALSE(atrium::detail::ResolveTaskPin(pin).plainExplorer);
+    pin = {L"Other", L"C:\\Other.exe", {}, L"Other.App"};
+    EXPECT_FALSE(atrium::detail::ResolveTaskPin(pin).plainExplorer);
 }
 
 TEST(ShellTaskbarTest, PendingRestoresAndHiddenWindows)
@@ -178,6 +235,17 @@ TEST(ShellTaskbarTest, ModalRestoreAndActivation)
     EXPECT_EQ(SelectActivationTarget(owner, true, {modal, true, true}, {owner, true, true}), owner) << "shell_taskbar SelectActivationTarget check failed";
     EXPECT_EQ(SelectActivationTarget(owner, true, {modal, true, true}, {popup, true, true}), popup) << "shell_taskbar SelectActivationTarget check failed";
     EXPECT_EQ(SelectActivationTarget(owner, true, {modal, true, true}, {popup, true, false}), owner) << "shell_taskbar SelectActivationTarget check failed";
+}
+
+TEST(ShellTaskbarTest, PinnedIdentitySurvivesWindowAndVersionChanges)
+{
+    EXPECT_TRUE(atrium::UsePinnedIdentity(L"C:\\Chrome\\chrome.exe", false));
+    EXPECT_FALSE(atrium::UsePinnedIdentity(L"C:\\Chrome\\chrome.exe", true));
+    EXPECT_TRUE(atrium::UsePinnedIdentity(L"C:\\Windows\\explorer.exe", false));
+    const std::wstring old = L"C:\\Apps\\Discord\\app-1.0.1\\Discord.exe";
+    EXPECT_TRUE(atrium::PinMatchesSubdirLauncherExe(old, L"C:\\Apps\\Discord\\app-1.0.2\\Discord.exe"));
+    EXPECT_FALSE(atrium::PinMatchesSubdirLauncherExe(old, L"D:\\Apps\\Discord\\app-1.0.2\\Discord.exe"));
+    EXPECT_FALSE(atrium::PinMatchesSubdirLauncherExe(old, L"C:\\Apps\\Discord\\app-1.0.2\\helper.exe"));
 }
 
 TEST(ShellTaskbarTest, WebAppAndLauncherMatching)
@@ -347,6 +415,18 @@ TEST(ShellTaskbarTest, CloseWindowDecision)
         << "shell_taskbar DecideCloseWindow check failed";
 }
 
+TEST(ShellTaskbarTest, MinimizeFallbackDecision)
+{
+    using atrium::ShouldFallbackMinimizeAfterSysCommand;
+    EXPECT_FALSE(ShouldFallbackMinimizeAfterSysCommand(true, false, true, false, true, true));
+    EXPECT_FALSE(ShouldFallbackMinimizeAfterSysCommand(true, true, false, false, true, true)) << "hid to tray";
+    EXPECT_FALSE(ShouldFallbackMinimizeAfterSysCommand(true, true, true, true, true, true)) << "already minimized";
+    EXPECT_TRUE(ShouldFallbackMinimizeAfterSysCommand(true, true, true, false, true, true)) << "ignored SC_MINIMIZE";
+    EXPECT_FALSE(ShouldFallbackMinimizeAfterSysCommand(true, true, true, false, false, true)) << "modal blocks";
+    EXPECT_FALSE(ShouldFallbackMinimizeAfterSysCommand(true, true, true, false, true, false)) << "active popup blocks";
+    EXPECT_TRUE(ShouldFallbackMinimizeAfterSysCommand(false, true, true, false, false, false)) << "timeout forces fallback";
+}
+
 TEST(ShellTaskbarTest, OverlayWindowFiltering)
 {
     EXPECT_FALSE(atrium::HasAppFrameStyle(WS_POPUP | WS_BORDER, 0)) << "shell_taskbar HasAppFrameStyle check failed";
@@ -458,18 +538,6 @@ TEST(ShellTaskbarTest, EnforceSettleAndTrayPidChurnBackoff)
 
     enforce.RecordAutoHideObserved(true, 40000);
     EXPECT_EQ(enforce.failures, 0) << "stable auto-hide observation past reapply window resets failures";
-
-    atrium::TrayHostYieldPolicy yield;
-    EXPECT_FALSE(yield.OnShellPid(100, false, false, 1000));
-    EXPECT_EQ(yield.Reason(), atrium::TrayHostYieldReason::None);
-    EXPECT_FALSE(yield.OnShellPid(101, false, false, 5000)) << "single Explorer restart does not arm crash-loop cooldown";
-    EXPECT_EQ(yield.Reason(), atrium::TrayHostYieldReason::None);
-    EXPECT_FALSE(yield.OnShellPid(102, false, false, 9000)) << "repeated rapid PID churn arms RapidLoss cooldown";
-    EXPECT_EQ(yield.Reason(), atrium::TrayHostYieldReason::RapidLoss);
-    bool newlyYielded = false;
-    EXPECT_FALSE(yield.OnExplorerFirst(10000, newlyYielded)) << "yields while Explorer crash-loop cooldown is active";
-    EXPECT_TRUE(yield.OnShellPid(103, false, false, 45000)) << "resumes cleanly once PID stayed stable >= 30 s";
-    EXPECT_EQ(yield.Reason(), atrium::TrayHostYieldReason::None);
 }
 
 TEST(ShellTaskbarTest, TaskReidentifyPolicyBoundedBackoff)
@@ -503,6 +571,20 @@ TEST(ShellTaskbarTest, TaskReidentifyPolicyBoundedBackoff)
     EXPECT_FALSE(policy.Due(now + 100000)) << "stops retrying once exhausted";
 }
 
+TEST(ShellTaskbarTest, IconSourceRequiresTheScannedWindowOwner)
+{
+    const HWND hwnd = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    ASSERT_NE(hwnd, nullptr);
+    atrium::detail::TaskIconSource source;
+    source.windows = {{hwnd, GetCurrentProcessId()}};
+    EXPECT_TRUE(source.windows.front().StillOwned());
+    const auto signature = source.Signature();
+    ++source.windows.front().pid;
+    EXPECT_FALSE(source.windows.front().StillOwned());
+    EXPECT_NE(source.Signature(), signature);
+    DestroyWindow(hwnd);
+}
+
 TEST(ShellTaskbarTest, IconWorkerRetainsImprovedSourceWhileInFlight)
 {
     std::mutex mu;
@@ -530,7 +612,7 @@ TEST(ShellTaskbarTest, IconWorkerRetainsImprovedSourceWhileInFlight)
 
         worker.SyncLiveKeys({L"game-key"});
         atrium::detail::TaskIconSource initial;
-        initial.hwnds = {reinterpret_cast<HWND>(0x1234)};
+        initial.windows = {{reinterpret_cast<HWND>(0x1234), 42}};
         EXPECT_TRUE(worker.GetOrRequest(L"game-key", 32, initial).Empty());
 
         {
@@ -565,11 +647,15 @@ TEST(ShellTaskbarTest, IconWorkerRetainsImprovedSourceWhileInFlight)
         ASSERT_EQ(doneIcons.size(), 1U);
         EXPECT_EQ(doneIcons[0], L"game-key");
         EXPECT_EQ(worker.GetOrRequest(L"game-key", 32, improved).width, 32);
+        {
+            std::lock_guard lk(mu);
+            ASSERT_EQ(seenExes.size(), 2U);
+            EXPECT_TRUE(seenExes[0].empty());
+            EXPECT_EQ(seenExes[1], L"C:\\Games\\Endfield.exe");
+        }
+        improved.exePath = L"C:\\Games\\Other.exe";
+        EXPECT_TRUE(worker.GetOrRequest(L"game-key", 32, improved).Empty());
     }
-
-    ASSERT_EQ(seenExes.size(), 2U);
-    EXPECT_TRUE(seenExes[0].empty());
-    EXPECT_EQ(seenExes[1], L"C:\\Games\\Endfield.exe");
 }
 
 } // namespace

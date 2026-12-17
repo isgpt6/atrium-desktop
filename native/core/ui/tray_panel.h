@@ -8,14 +8,17 @@
 #include "motion.h"
 #include "shell/task_model.h"
 #include "shell/tray_model.h"
+#include "ui/kit.h"
 #include "ui/surface.h"
 
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace atrium {
@@ -44,7 +47,7 @@ public:
     void Open(RECT anchor, RECT bar, HWND previous);
     HWND Previous() const { return previous_; }
     void Close();
-    void YieldTopmostForPointerFallback();
+    void YieldTopmostForMenu();
     bool Visible() const { return surface_.Visible(); }
     bool MenuSessionActive() const { return sessionMode_ != SessionMode::None; }
     ULONGLONG LastClosed() const { return lastClosed_; }
@@ -76,7 +79,7 @@ private:
     static void StopMenuFollow();
     static bool MatchesIconProcess(DWORD pid, const TrayIcon& icon);
     void Paint(Canvas& c);
-    void PaintIconCell(Canvas& c, size_t i, float plateR, int iconPx);
+    void PaintIconCell(Canvas& c, size_t i, float plateR, int iconPx, std::unordered_map<std::wstring, uint64_t>& frame);
     void PaintFooter(Canvas& c, float w, float footTop, float divider);
     bool Message(UINT m, WPARAM w, LPARAM l, LRESULT& result);
     bool OnTimerMessage(WPARAM w);
@@ -98,7 +101,6 @@ private:
     void Place();
     std::wstring HitAt(POINT pt) const;
     void Activate(const std::wstring& id, bool right);
-    float Hover(Canvas& c, const std::wstring& id, bool on);
     D2D1_SIZE_F Size() const; // content, DIP
     int Cols() const;
     float Margin() const; // DIP: from the panel's edges to what is seen inside
@@ -117,8 +119,11 @@ private:
     std::vector<DWORD> attentionPids_;
     std::vector<Hit> hits_;
     std::wstring hover_, pressed_;
-    HWND tip_ = nullptr;            // the standard tooltip, as the system tray shows it
-    std::wstring tipFor_, tipText_; // the hover id and text it currently shows
+    std::unique_ptr<Surface> tip_;
+    winrt::com_ptr<IDWriteFactory> dwrite_;
+    std::wstring tipFor_, tipText_;
+    D2D1_SIZE_F tipSize_{};
+    bool tipLight_ = false;
     RECT tipCell_{};
     std::optional<TrayIcon> lastClick_;
     std::optional<TrayIcon> pressedIcon_;
@@ -142,7 +147,8 @@ private:
     HWND hoverPopupHwnd_ = nullptr;
     std::wstring menuExe_;
     int mouseWatcherToken_ = 0;
-    std::map<std::wstring, motion::Follow> hoverAnim_;
+    kit::States states_;
+    std::unordered_map<std::wstring, uint64_t> bitmaps_; // uploaded surface bitmap keys -> imageVersion
     double openedMs_ = 0;
     std::wstring rippleId_;
     float rippleX_ = 0, rippleY_ = 0;

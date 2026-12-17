@@ -26,6 +26,7 @@ atrium_shader(glass.hlsl ps_5_0 PS g_GlassPS glass_ps.h)
 atrium_shader(glass.hlsl ps_5_0 PSBasic g_GlassBasicPS glass_basic_ps.h)
 atrium_shader(compare.hlsl cs_5_0 CS g_CompareCS compare_cs.h)
 atrium_shader(backdrop_edge.hlsl ps_5_0 PS g_BackdropEdgePS backdrop_edge_ps.h)
+atrium_shader(backdrop_hdr.hlsl ps_5_0 PS g_BackdropHdrPS backdrop_hdr_ps.h)
 atrium_shader(genie.hlsl vs_5_0 VS g_GenieVS genie_vs.h)
 atrium_shader(genie.hlsl ps_5_0 PS g_GeniePS genie_ps.h)
 add_custom_target(atrium_shaders DEPENDS ${shader_headers})
@@ -35,6 +36,7 @@ add_library(atrium_core_lib STATIC
     bar.cpp
     bar_audio.cpp
     bar_input.cpp
+    bar_touch.cpp
     bar_layout.cpp
     bar_render.cpp
     bar_stacking.cpp
@@ -47,6 +49,7 @@ add_library(atrium_core_lib STATIC
     lifecycle_server.cpp
     near_hover.cpp
     log.cpp
+    control_rows.cpp
     settings.cpp
     settings_io.cpp
     settings_server.cpp
@@ -65,6 +68,8 @@ add_library(atrium_core_lib STATIC
     shell/app_catalog.cpp
     shell/system_search.cpp
     shell/system_search_scope.cpp
+    shell/file_search.cpp
+    shell/quick_answer.cpp
     shell/system_settings.cpp
     shell/system_settings_index.cpp
     shell/app_catalog_stamp.cpp
@@ -77,6 +82,7 @@ add_library(atrium_core_lib STATIC
     shell/system_status.cpp
     shell/wifi.cpp
     shell/radios.cpp
+    shell/monitor_brightness.cpp
     shell/lunar.cpp
     shell/audio_devices.cpp
     shell/taskbar_audio.cpp
@@ -104,6 +110,8 @@ add_library(atrium_core_lib STATIC
     shell/shell_launch.cpp
     shell/jump_list.cpp
     shell/folder_stacks.cpp
+    shell/desktop_icons.cpp
+    shell/desktop_shelf.cpp
     shell/wechat_source.cpp
     shell/wechat_db.cpp
     shell/feishu_source.cpp
@@ -123,7 +131,9 @@ add_library(atrium_core_lib STATIC
     ui/calendar_panel.cpp
     ui/control_center.cpp
     ui/control_center_paint.cpp
+    ui/control_connections.cpp
     ui/control_modules.cpp
+    ui/control_weather.cpp
     ui/earbuds_card.cpp
     ui/earbuds_popup.cpp
     ui/earbuds_panel.cpp
@@ -134,25 +144,34 @@ add_library(atrium_core_lib STATIC
     ui/folder_stack_popup.cpp
     ui/genie_minimize.cpp
     ui/glass_menu.cpp
+    ui/kit.cpp
     ui/menu_bar.cpp
+    ui/menu_bar_paint.cpp
     ui/ime_bubble.cpp
     ui/ime_bubble_model.cpp
+    ui/buoy_model.cpp
+    moonrise.cpp
+    ui/moonrise_model.cpp
     ui/launchpad.cpp
     ui/launchpad_categories_ui.cpp
     ui/launchpad_input.cpp
     ui/launchpad_drag.cpp
     ui/now_playing_card.cpp
+    ui/spotlight.cpp
+    ui/spotlight_input.cpp
+    ui/spotlight_paint.cpp
     ui/stage_host.cpp
     ui/stage_manager.cpp
     ui/stage_layout.cpp
     ui/stage_paint.cpp
     ui/stage_fade.cpp
+    ui/stage_min_intercept.cpp
     ui/stage_windows.cpp
     ui/window_snapshot.cpp
     shell/weather.cpp
+    shell/bluetooth_audio.cpp
     shell/bluetooth_batteries.cpp
     shell/hid_batteries.cpp
-    shell/ddc_brightness.cpp
     shell/earbuds/earbuds_assets.cpp
     shell/earbuds/earbuds_config.cpp
     shell/earbuds/earbuds_demo.cpp
@@ -164,18 +183,23 @@ add_library(atrium_core_lib STATIC
     shell/earbuds/earbuds_session.cpp
     shell/earbuds/earbuds_video.cpp
     shell/network_monitor.cpp
+    shell/system_monitor.cpp
     shell/logon_task.cpp
     ui/window_peek.cpp
     ui/window_preview.cpp
     ui/widget_faces.cpp
     ui/widget_weather_face.cpp
+    ui/widget_extra_faces.cpp
     shell/notification_listener.cpp
+    shell/toast_activation.cpp
     shell/usb_volume.cpp
     render/bar_painter.cpp
     render/bar_extras_painter.cpp
     render/battery_glyph.cpp
+    render/paint.cpp
     render/ime_glyph.cpp
     render/hover_wave.cpp
+    render/icon.cpp
     render/capture.cpp
     render/window_capture.cpp
     render/desktop_backdrop.cpp
@@ -195,11 +219,12 @@ if(ATRIUM_DEVELOPMENT)
     target_compile_definitions(atrium_core_lib PUBLIC ATRIUM_DEVELOPMENT)
 endif()
 target_link_libraries(atrium_core_lib PUBLIC
+    atrium_index
     windowsapp d3d11 dxgi dxguid dcomp d2d1 dwrite shcore user32 gdi32 shell32 ole32
     dwmapi version propsys shlwapi xmllite oleaut32 uuid imm32 powrprof wlanapi windowscodecs winhttp setupapi taskschd
-    iphlpapi advapi32 comctl32 icu wbemuuid secur32 winsqlite3 bcrypt ws2_32)
+    iphlpapi pdh advapi32 comctl32 icu wbemuuid secur32 winsqlite3 bcrypt dxva2 wtsapi32 ws2_32)
 
-add_executable(atrium_core WIN32 main.cpp app_launch.cpp app_runtime.cpp app_bars.cpp app_handlers.cpp core.rc core.manifest)
+add_executable(atrium_core WIN32 main.cpp app_launch.cpp app_runtime.cpp app_bars.cpp app_menubar.cpp app_handlers.cpp core.rc core.manifest)
 # build/win-x64/<Config>/Atrium.exe
 set_target_properties(atrium_core PROPERTIES OUTPUT_NAME "Atrium" RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 # The interface face (D40) next to the exe, as in the package.

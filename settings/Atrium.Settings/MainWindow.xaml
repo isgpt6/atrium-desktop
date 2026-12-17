@@ -5,10 +5,13 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Atrium.Settings"
     Title="Atrium Settings">
-    <!-- Three columns (DESIGN.md §8): the sidebar on the window's material; the workspace (live preview,
+    <!-- Three columns (DESIGN.md §17): the sidebar on the window's material; the workspace (live preview,
          the page's main choices) scrolling on its own; the inspector (the page's other parameters) on the right,
          scrolling on its own. A narrow window folds the inspector under the workspace (OnContentSizeChanged). -->
-    <Grid x:Name="RootGrid">
+    <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="FocusSettingsSearch" />
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions><RowDefinition Height="56" /><RowDefinition Height="*" /></Grid.RowDefinitions>
         <Grid.ColumnDefinitions><ColumnDefinition Width="256" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
         <!-- Both scrolling columns start below this fixed title bar. -->
@@ -17,15 +20,15 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="144" /></Grid.ColumnDefinitions>
                 <Grid x:Name="AppTitleBar" Background="Transparent">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="256" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" Spacing="10" Margin="22,0,0,0" VerticalAlignment="Center">
-                        <Image x:Name="TitleLogo" Width="26" Height="26" />
-                        <TextBlock Text="Atrium" FontFamily="{StaticResource TitleFont}" FontSize="16" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="24,0,0,0" VerticalAlignment="Center">
+                        <Image x:Name="TitleLogo" Width="24" Height="24" />
+                        <TextBlock Text="Atrium" FontFamily="{StaticResource TitleFont}" FontSize="15" VerticalAlignment="Center" />
                     </StackPanel>
                 </Grid>
                 <!-- Outside the draggable element, so both actions receive normal pointer input. -->
                 <Border x:Name="SaveBar" Grid.Column="1" VerticalAlignment="Center" Opacity="0" IsHitTestVisible="False">
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Ellipse x:Name="DirtyDot" Width="6" Height="6" VerticalAlignment="Center" Fill="#FFFF9F0A" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Ellipse x:Name="DirtyDot" Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource OrangeBrush}" />
                         <TextBlock x:Name="DirtyText" Text="Unsaved" FontSize="13" VerticalAlignment="Center" />
                         <Button x:Name="RevertButton" Content="Revert" AutomationProperties.Name="Revert changes" Click="OnRevert" IsEnabled="False" />
                         <Button x:Name="SaveButton" Content="Save" Click="OnSave" IsEnabled="False" Style="{StaticResource PrimaryButtonStyle}" />
@@ -37,41 +40,51 @@
         <!-- The list scrolls under the footer (the core's state, an update), which a gradient mask on the
              list keeps clear (MainWindow.xaml.cs); the mask grows with the footer. -->
         <Grid Grid.Row="1" Padding="12,16,12,0">
-            <Grid x:Name="NavHost">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+            <TextBox x:Name="SettingsSearch" Style="{StaticResource SearchFieldStyle}" Margin="0,0,12,12"
+                     TextChanged="OnSettingsSearchChanged" KeyDown="OnSettingsSearchKeyDown" />
+            <Grid x:Name="NavHost" Grid.Row="1">
+                <ScrollViewer x:Name="SettingsSearchScroll" Visibility="Collapsed" Padding="0,0,12,72"
+                              HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="2">
+                        <StackPanel x:Name="SettingsSearchList" Spacing="2" />
+                        <TextBlock x:Name="SettingsSearchEmpty" Style="{StaticResource EmptyNoteStyle}"
+                                   Margin="16,24" Visibility="Collapsed" />
+                    </StackPanel>
+                </ScrollViewer>
                 <ListView x:Name="Nav" SelectionMode="Single" SelectionChanged="OnNavChanged" Padding="0,0,12,0"
                           AutomationProperties.Name="Navigation" ItemContainerStyle="{StaticResource NavItemStyle}">
-                    <ListViewItem Tag="0" AutomationProperties.Name="Material"><local:NavLabel Glyph="&#xE790;" Text="Material" /></ListViewItem>
-                    <ListViewItem Tag="1" AutomationProperties.Name="Shape"><local:NavLabel Glyph="&#xE7C9;" Text="Shape" /></ListViewItem>
-                    <ListViewItem Tag="2" AutomationProperties.Name="Taskbar"><local:NavLabel Glyph="&#xE718;" Text="Taskbar" /></ListViewItem>
-                    <ListViewItem Tag="10" AutomationProperties.Name="Start menu">
-                        <local:NavLabel Glyph="&#xE8FC;" Text="Start menu" Sub="True" />
+                    <!-- Sections: the glass and its shape; the bar's features in the bar's order, left to right (Launchpad,
+                         Spotlight, File Stacks and Now Playing are added by MainWindow.Extras.cs); the modules; the rest. -->
+                    <ListViewItem Style="{StaticResource NavHeaderStyle}" Padding="12,2,12,4"><TextBlock Text="Appearance" /></ListViewItem>
+                    <ListViewItem Tag="0" AutomationProperties.Name="Material"><local:NavLabel Icon="Palette" Text="Material" /></ListViewItem>
+                    <ListViewItem Tag="1" AutomationProperties.Name="Shape"><local:NavLabel Icon="BorderRadius" Text="Shape" /></ListViewItem>
+                    <ListViewItem Style="{StaticResource NavHeaderStyle}"><TextBlock Text="Features" /></ListViewItem>
+                    <ListViewItem Tag="10" AutomationProperties.Name="Start menu"><local:NavLabel Icon="LayoutGrid" Text="Start menu" /></ListViewItem>
+                    <ListViewItem Tag="11" AutomationProperties.Name="Tray"><local:NavLabel Icon="ChevronUp" Text="Tray" /></ListViewItem>
+                    <ListViewItem Tag="14" AutomationProperties.Name="Input method"><local:NavLabel Icon="Keyboard" Text="Input method" /></ListViewItem>
+                    <ListViewItem Tag="12" AutomationProperties.Name="Status bar"><local:NavLabel Icon="Gauge" Text="Status bar" /></ListViewItem>
+                    <ListViewItem Tag="13" AutomationProperties.Name="Time"><local:NavLabel Icon="Clock" Text="Time" /></ListViewItem>
+                    <ListViewItem Tag="3" AutomationProperties.Name="Notifications"><local:NavLabel Icon="Bell" Text="Notifications" /></ListViewItem>
+                    <ListViewItem Style="{StaticResource NavHeaderStyle}"><TextBlock Text="Modules" /></ListViewItem>
+                    <ListViewItem Tag="2" AutomationProperties.Name="Taskbar"><local:NavLabel Icon="LayoutBottombar" Text="Taskbar" /></ListViewItem>
+                    <ListViewItem Tag="18" AutomationProperties.Name="Menu bar"><local:NavLabel Icon="LayoutNavbar" Text="Menu bar" /></ListViewItem>
+                    <ListViewItem Tag="4" AutomationProperties.Name="Widgets"><local:NavLabel Icon="LayoutDashboard" Text="Widgets" /></ListViewItem>
+                    <ListViewItem Tag="5" AutomationProperties.Name="Stage Manager"><local:NavLabel Icon="WindowStack" Text="Stage Manager" /></ListViewItem>
+                    <ListViewItem Style="{StaticResource NavHeaderStyle}"><TextBlock Text="General" /></ListViewItem>
+                    <ListViewItem Tag="6" AutomationProperties.Name="Displays"><local:NavLabel Icon="DeviceDesktop" Text="Displays" /></ListViewItem>
+                    <ListViewItem Tag="7" AutomationProperties.Name="System"><local:NavLabel Icon="DeviceLaptop" Text="System" /></ListViewItem>
+                    <ListViewItem Tag="8" AutomationProperties.Name="Design language" Margin="0,16,0,2">
+                        <local:NavLabel Icon="Typography" Text="Design language" />
                     </ListViewItem>
-                    <ListViewItem Tag="11" AutomationProperties.Name="Tray"><local:NavLabel Glyph="&#xE70E;" Text="Tray" Sub="True" /></ListViewItem>
-                    <ListViewItem Tag="14" AutomationProperties.Name="Input method">
-                        <local:NavLabel Glyph="&#xE765;" Text="Input method" Sub="True" />
-                    </ListViewItem>
-                    <ListViewItem Tag="12" AutomationProperties.Name="Status bar">
-                        <local:NavLabel Glyph="&#xE701;" Text="Status bar" Sub="True" />
-                    </ListViewItem>
-                    <ListViewItem Tag="13" AutomationProperties.Name="Time"><local:NavLabel Glyph="&#xE823;" Text="Time" Sub="True" /></ListViewItem>
-                    <ListViewItem Tag="3" AutomationProperties.Name="Notifications">
-                        <local:NavLabel Glyph="&#xEA8F;" Text="Notifications" Sub="True" />
-                    </ListViewItem>
-                    <ListViewItem Tag="18" AutomationProperties.Name="Menu bar"><local:NavLabel Glyph="&#xE8A0;" Text="Menu bar" /></ListViewItem>
-                    <ListViewItem Tag="4" AutomationProperties.Name="Widgets"><local:NavLabel Glyph="&#xE8A9;" Text="Widgets" /></ListViewItem>
-                    <ListViewItem Tag="5" AutomationProperties.Name="Stage Manager"><local:NavLabel Glyph="&#xE7C4;" Text="Stage Manager" /></ListViewItem>
-                    <ListViewItem Tag="6" AutomationProperties.Name="Displays"><local:NavLabel Glyph="&#xE7F4;" Text="Displays" /></ListViewItem>
-                    <ListViewItem Tag="7" AutomationProperties.Name="System"><local:NavLabel Glyph="&#xE770;" Text="System" /></ListViewItem>
-                    <ListViewItem Tag="8" AutomationProperties.Name="Design language" Margin="0,18,0,2">
-                        <local:NavLabel Glyph="&#xE8D2;" Text="Design language" />
-                    </ListViewItem>
-                    <ListViewItem Tag="9" AutomationProperties.Name="About"><local:NavLabel Glyph="&#xE946;" Text="About" /></ListViewItem>
+                    <ListViewItem Tag="9" AutomationProperties.Name="About"><local:NavLabel Icon="InfoCircle" Text="About" /></ListViewItem>
                 </ListView>
             </Grid>
 
-            <StackPanel x:Name="SidebarFooter" VerticalAlignment="Bottom" Spacing="4" Margin="10,0,18,18">
+            <StackPanel x:Name="SidebarFooter" Grid.Row="1" VerticalAlignment="Bottom" Spacing="4" Margin="8,0,16,16">
                 <Button x:Name="UpdateAvailableButton" Content="Update available" Visibility="Collapsed"
-                        HorizontalAlignment="Stretch" Margin="0,0,0,10"
+                        HorizontalAlignment="Stretch" Margin="0,0,0,8"
                         Style="{StaticResource PrimaryButtonStyle}" Click="OnOpenUpdate"
                         AutomationProperties.Name="Update available; view update" />
                 <Grid ColumnSpacing="8">
@@ -97,22 +110,46 @@
                 <StackPanel x:Name="CenterStack" Style="{StaticResource WorkspaceStackStyle}" SizeChanged="OnCenterSizeChanged">
                     <!-- The page's title, at the top of the page (not in the window's title bar) -->
                     <TextBlock x:Name="PageTitle" Style="{StaticResource LargeTitleStyle}" Margin="2,2,0,-4" />
+                    <!-- Material: whose glass the page adjusts (MainWindow.MaterialTargets.cs) -->
+                    <StackPanel x:Name="MaterialTargetBar" Spacing="12" Visibility="Collapsed">
+                        <local:SegmentTrack x:Name="MaterialTargets" HorizontalAlignment="Left">
+                            <RadioButton GroupName="materialtarget" Content="Global" Tag="Global" Style="{StaticResource SegmentStyle}"
+                                         Checked="OnMaterialTargetChecked" IsChecked="True" />
+                            <RadioButton GroupName="materialtarget" Content="Taskbar" Tag="Taskbar" Style="{StaticResource SegmentStyle}"
+                                         Checked="OnMaterialTargetChecked" />
+                            <RadioButton GroupName="materialtarget" Content="Start menu" Tag="Start" Style="{StaticResource SegmentStyle}"
+                                         Checked="OnMaterialTargetChecked" />
+                            <RadioButton GroupName="materialtarget" Content="Launchpad" Tag="Launchpad" Style="{StaticResource SegmentStyle}"
+                                         Checked="OnMaterialTargetChecked" />
+                            <RadioButton GroupName="materialtarget" Content="Spotlight" Tag="Spotlight" Style="{StaticResource SegmentStyle}"
+                                         Checked="OnMaterialTargetChecked" />
+                            <RadioButton GroupName="materialtarget" Content="Widgets" Tag="Widgets" Style="{StaticResource SegmentStyle}"
+                                         Checked="OnMaterialTargetChecked" />
+                        </local:SegmentTrack>
+                        <TextBlock x:Name="MaterialGlobalNote" Style="{StaticResource FootnoteStyle}" Margin="4,0,0,0" TextWrapping="Wrap"
+                                   Text="The global material is for every surface that uses it, and for the popups not listed here: notifications, the Control centre, the tray, the calendar and menus." />
+                        <local:ToggleTile x:Name="FollowGlobalSwitch" Title="Use the global material" SwitchName="Use the global material"
+                                          Toggled="OnFollowGlobalToggled" Visibility="Collapsed"
+                                          Note="Turn off to give it a material of its own, starting from the global one." />
+                    </StackPanel>
                     <!-- The live preview: the glass bar over the photo (material, shape, dock) -->
-                    <StackPanel x:Name="HeroBlock" Spacing="10">
-                        <Border x:Name="HeroFrame" Height="360" CornerRadius="28" Background="#FFCBD3DD" SizeChanged="OnHeroSizeChanged">
+                    <StackPanel x:Name="HeroBlock" Spacing="8">
+                        <Border x:Name="HeroFrame" Height="360" CornerRadius="24"
+                                Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnHeroSizeChanged">
                             <Grid>
                                 <Canvas x:Name="HeroCanvas" />
                                 <Border x:Name="Loupe" Width="232" Height="148" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                        Margin="0,16,16,0" CornerRadius="16" BorderThickness="2" BorderBrush="#B3FFFFFF" Background="#FFCBD3DD">
+                                        Margin="0,16,16,0" CornerRadius="16" BorderThickness="2" BorderBrush="#B3FFFFFF"
+                                        Background="{StaticResource StagePlaceholderBrush}">
                                     <Grid>
                                         <Canvas x:Name="LoupeCanvas" />
-                                        <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" CornerRadius="6" Padding="6,2,6,3"
+                                        <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" CornerRadius="8" Padding="8,2,8,4"
                                                 Background="#80000000">
                                             <TextBlock x:Name="LoupeLabel" Text="5× magnifier" FontSize="11" Foreground="#E6FFFFFF" />
                                         </Border>
                                     </Grid>
                                 </Border>
-                                <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
+                                <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
                         <Grid ColumnSpacing="12">
@@ -131,7 +168,7 @@
                                 <RadioButton x:Name="BgWallpaper" GroupName="herobg" Content="My wallpaper" Tag="wallpaper"
                                              Style="{StaticResource SegmentStyle}" Checked="OnHeroBackgroundChecked" />
                             </local:SegmentTrack>
-                            <StackPanel x:Name="LoupeToggle" Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <StackPanel x:Name="LoupeToggle" Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <TextBlock Text="Magnifier" Style="{StaticResource RowNoteStyle}" VerticalAlignment="Center" />
                                 <ToggleSwitch x:Name="LoupeSwitch" Style="{StaticResource SwitchStyle}" Toggled="OnLoupeToggled"
                                               AutomationProperties.Name="Magnifier" />
@@ -139,8 +176,11 @@
                         </Grid>
                     </StackPanel>
 
+                    <!-- The start menu's, Launchpad's or Spotlight's stage, or the widget map, lent by its page -->
+                    <StackPanel x:Name="MaterialStageHost" Visibility="Collapsed" />
+
                     <!-- ==== Material: presets and the basic three ==== -->
-                    <StackPanel x:Name="MainMaterial" Spacing="26">
+                    <StackPanel x:Name="MainMaterial" Spacing="24">
                         <StackPanel>
                             <TextBlock Text="Presets" Style="{StaticResource SectionStyle}" />
                             <Grid ColumnSpacing="12">
@@ -149,22 +189,22 @@
                                 </Grid.ColumnDefinitions>
                                 <RadioButton x:Name="PresetLiquid" GroupName="preset" Style="{StaticResource PresetTileStyle}" Tag="liquid"
                                              AutomationProperties.Name="Liquid glass" Checked="OnPresetChecked">
-                                    <StackPanel Spacing="10">
-                                        <Border x:Name="SwatchLiquid" Height="76" CornerRadius="14" Background="#FFCBD3DD" />
+                                    <StackPanel Spacing="8">
+                                        <Border x:Name="SwatchLiquid" Height="76" CornerRadius="16" Background="{StaticResource StagePlaceholderBrush}" />
                                         <TextBlock Text="Liquid glass" Style="{StaticResource RowTitleStyle}" Margin="4,0,4,2" />
                                     </StackPanel>
                                 </RadioButton>
                                 <RadioButton x:Name="PresetFrosted" Grid.Column="1" GroupName="preset" Style="{StaticResource PresetTileStyle}" Tag="frosted"
                                              AutomationProperties.Name="Frosted glass" Checked="OnPresetChecked">
-                                    <StackPanel Spacing="10">
-                                        <Border x:Name="SwatchFrosted" Height="76" CornerRadius="14" Background="#FFCBD3DD" />
+                                    <StackPanel Spacing="8">
+                                        <Border x:Name="SwatchFrosted" Height="76" CornerRadius="16" Background="{StaticResource StagePlaceholderBrush}" />
                                         <TextBlock Text="Frosted glass" Style="{StaticResource RowTitleStyle}" Margin="4,0,4,2" />
                                     </StackPanel>
                                 </RadioButton>
                                 <RadioButton x:Name="PresetCustom" Grid.Column="2" GroupName="preset" Style="{StaticResource PresetTileStyle}" Tag="custom"
                                              AutomationProperties.Name="Custom" Checked="OnPresetChecked">
-                                    <StackPanel Spacing="10">
-                                        <Border x:Name="SwatchCustom" Height="76" CornerRadius="14" Background="#FFCBD3DD" />
+                                    <StackPanel Spacing="8">
+                                        <Border x:Name="SwatchCustom" Height="76" CornerRadius="16" Background="{StaticResource StagePlaceholderBrush}" />
                                         <TextBlock Text="Custom" Style="{StaticResource RowTitleStyle}" Margin="4,0,4,2" />
                                     </StackPanel>
                                 </RadioButton>
@@ -180,23 +220,38 @@
                             <local:ResponsiveGrid x:Name="ClarityTiles" MinCellWidth="220" Gap="12" StretchLastRow="True">
                                 <!-- The tint, after the sliders (BuildRows puts them first) -->
                                 <Border x:Name="TintTile" Style="{StaticResource TileStyle}">
-                                    <Grid RowSpacing="10">
+                                    <Grid RowSpacing="8">
                                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                         <TextBlock Text="Tint" Style="{StaticResource RowTitleStyle}" />
-                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="0" Margin="-4,0,0,0">
+                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="0" Margin="-4,0,-4,0">
                                             <StackPanel x:Name="TintSwatches" Orientation="Horizontal" />
-                                            <Button x:Name="TintButton" Style="{StaticResource IconButtonStyle}" Width="32" Height="32" CornerRadius="16"
+                                            <Button x:Name="TintButton" Style="{StaticResource SwatchButtonStyle}"
                                                     AutomationProperties.Name="Custom color" ToolTipService.ToolTip="Custom color">
-                                                <Grid Width="24" Height="24">
-                                                    <Ellipse x:Name="TintSwatch" Stroke="{ThemeResource CardStrokeBrush}" StrokeThickness="1" />
-                                                    <FontIcon Glyph="&#xE710;" FontSize="10" Foreground="{ThemeResource InkSecondaryBrush}" />
+                                                <Grid Width="32" Height="32">
+                                                    <Ellipse x:Name="TintSwatch" Width="24" Height="24"
+                                                             Stroke="{ThemeResource CardStrokeBrush}" StrokeThickness="1" />
+                                                    <local:IconView x:Name="TintPlusIcon" Icon="Plus" Size="Sm"
+                                                                    Foreground="{ThemeResource InkSecondaryBrush}" />
+                                                    <Ellipse x:Name="TintCustomRing" Width="32" Height="32"
+                                                             Stroke="{StaticResource AccentBrush}" StrokeThickness="2" Opacity="0">
+                                                        <Ellipse.OpacityTransition>
+                                                            <ScalarTransition Duration="0:0:0.16" />
+                                                        </Ellipse.OpacityTransition>
+                                                    </Ellipse>
                                                 </Grid>
                                                 <Button.Flyout>
                                                     <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterStyle="{StaticResource AtriumFlyoutStyle}">
                                                         <StackPanel Spacing="8">
                                                             <TextBlock x:Name="TintHex" Style="{StaticResource ValueStyle}" TextAlignment="Left" />
-                                                            <ColorPicker x:Name="TintPicker" IsAlphaEnabled="False" IsMoreButtonVisible="True"
-                                                                         ColorChanged="OnTintChanged" />
+                                                            <ColorPicker x:Name="TintPicker" local:ContinuousCorners.Exclude="True"
+                                                                         IsAlphaEnabled="False" IsMoreButtonVisible="True"
+                                                                         ColorChanged="OnTintChanged">
+                                                                <ColorPicker.Resources>
+                                                                    <CornerRadius x:Key="ControlCornerRadius">4</CornerRadius>
+                                                                    <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}" />
+                                                                    <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}" />
+                                                                </ColorPicker.Resources>
+                                                            </ColorPicker>
                                                         </StackPanel>
                                                     </Flyout>
                                                 </Button.Flyout>
@@ -211,7 +266,7 @@
                     <!-- ==== Shape: the geometry, read out ==== -->
                     <StackPanel x:Name="MainShape" Visibility="Collapsed">
                         <TextBlock Text="Geometry" Style="{StaticResource SectionStyle}" />
-                        <Border Style="{StaticResource TileStyle}" Padding="22,16,22,16">
+                        <Border Style="{StaticResource TileStyle}" Padding="24,16,24,16">
                             <local:ResponsiveGrid x:Name="ShapeReadout" MinCellWidth="120" Gap="12" />
                         </Border>
                     </StackPanel>
@@ -220,8 +275,9 @@
                     <local:DockPinsPage x:Name="MainDock" Visibility="Collapsed" />
 
                     <!-- ==== Notifications: the cards as they pop up ==== -->
-                    <StackPanel x:Name="MainNotify" Visibility="Collapsed" Spacing="10">
-                        <Border x:Name="NotifyStage" Height="340" CornerRadius="28" Background="#FFCBD3DD" SizeChanged="OnNotifyStageSizeChanged">
+                    <StackPanel x:Name="MainNotify" Visibility="Collapsed" Spacing="8">
+                        <Border x:Name="NotifyStage" Height="340" CornerRadius="24"
+                                Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnNotifyStageSizeChanged">
                             <Grid>
                                 <Canvas x:Name="NotifyBar" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
                                 <Canvas x:Name="NotifyCards" HorizontalAlignment="Left" VerticalAlignment="Top">
@@ -229,17 +285,23 @@
                                     <Border x:Name="NotifyBackCard">
                                         <Grid>
                                             <Image x:Name="NotifyBackImage" Stretch="Fill" />
-                                            <Canvas x:Name="NotifyBackText" Width="384" Height="112" IsHitTestVisible="False" Visibility="Collapsed">
-                                                <Ellipse Canvas.Left="20" Canvas.Top="20.5" Width="7" Height="7" Fill="#0A84FF" />
+                                            <Canvas x:Name="NotifyBackText" Width="384" Height="86" IsHitTestVisible="False" Visibility="Collapsed">
+                                                <Border x:Name="NotifyBackIcon" Canvas.Left="16" Canvas.Top="25" Width="36" Height="36"
+                                                        CornerRadius="8" Background="#FFFF3B30">
+                                                    <local:IconView Icon="Calendar" Size="Md" Foreground="#FFFFFFFF"
+                                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                                <Ellipse x:Name="NotifyBackDot" Canvas.Left="64" Canvas.Top="21" Width="6" Height="6"
+                                                         Fill="{StaticResource AccentBrush}" />
                                                 <TextBlock x:Name="NotifyBackApp" Text="Calendar" Canvas.Left="32" Canvas.Top="15" Width="182" FontSize="12"
                                                            FontFamily="{StaticResource TitleFont}" IsTextScaleFactorEnabled="False"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="NotifyBackTime" Text="Just now" Canvas.Left="214" Canvas.Top="15" Width="120" FontSize="12"
+                                                           TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                                                <TextBlock x:Name="NotifyBackTime" Text="Just now" Canvas.Left="228" Canvas.Top="16" Width="114" FontSize="12"
                                                            FontFamily="{StaticResource EmphasisFont}" IsTextScaleFactorEnabled="False" TextAlignment="Right" />
-                                                <TextBlock x:Name="NotifyBackTitle" Text="Calendar reminder" Canvas.Left="20" Canvas.Top="37" Width="344"
-                                                           FontSize="14" FontFamily="{StaticResource TitleFont}" IsTextScaleFactorEnabled="False"
+                                                <TextBlock x:Name="NotifyBackTitle" Text="Calendar reminder" Canvas.Left="75" Canvas.Top="14" Width="150"
+                                                           FontSize="15" FontFamily="{StaticResource TitleFont}" IsTextScaleFactorEnabled="False"
                                                            TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="NotifyBackBody" Canvas.Left="20" Canvas.Top="61" Width="344" FontSize="13"
+                                                <TextBlock x:Name="NotifyBackBody" Canvas.Left="64" Canvas.Top="37" Width="302" FontSize="13"
                                                            FontFamily="{StaticResource TextFont}" IsTextScaleFactorEnabled="False" TextWrapping="Wrap"
                                                            MaxLines="2" TextTrimming="CharacterEllipsis" />
                                             </Canvas>
@@ -248,52 +310,102 @@
                                     <Border x:Name="NotifyFrontCard">
                                         <Grid>
                                             <Image x:Name="NotifyFrontImage" Stretch="Fill" />
-                                            <Canvas x:Name="NotifyFrontText" Width="384" Height="112" IsHitTestVisible="False">
-                                                <Ellipse Canvas.Left="20" Canvas.Top="20.5" Width="7" Height="7" Fill="#0A84FF" />
+                                            <Canvas x:Name="NotifyFrontText" Width="384" Height="86" IsHitTestVisible="False">
+                                                <Border x:Name="NotifyFrontIcon" Canvas.Left="16" Canvas.Top="25" Width="36" Height="36"
+                                                        CornerRadius="8" Background="#FF07C160">
+                                                    <local:IconView Icon="Message" Size="Md" Foreground="#FFFFFFFF"
+                                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                                <Ellipse x:Name="NotifyFrontDot" Canvas.Left="64" Canvas.Top="21" Width="6" Height="6"
+                                                         Fill="{StaticResource AccentBrush}" />
                                                 <TextBlock x:Name="NotifyFrontApp" Text="WeChat" Canvas.Left="32" Canvas.Top="15" Width="182" FontSize="12"
                                                            FontFamily="{StaticResource TitleFont}" IsTextScaleFactorEnabled="False"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="NotifyFrontTime" Text="Just now" Canvas.Left="214" Canvas.Top="15" Width="120" FontSize="12"
+                                                           TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                                                <TextBlock x:Name="NotifyFrontTime" Text="Just now" Canvas.Left="228" Canvas.Top="16" Width="114" FontSize="12"
                                                            FontFamily="{StaticResource EmphasisFont}" IsTextScaleFactorEnabled="False" TextAlignment="Right" />
-                                                <TextBlock x:Name="NotifyFrontTitle" Text="Lin Chen" Canvas.Left="20" Canvas.Top="37" Width="344" FontSize="14"
+                                                <TextBlock x:Name="NotifyFrontTitle" Text="Lin Chen" Canvas.Left="75" Canvas.Top="14" Width="150" FontSize="15"
                                                            FontFamily="{StaticResource TitleFont}" IsTextScaleFactorEnabled="False"
                                                            TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="NotifyFrontBody" Canvas.Left="20" Canvas.Top="61" Width="344" FontSize="13"
+                                                <TextBlock x:Name="NotifyFrontBody" Canvas.Left="64" Canvas.Top="37" Width="302" FontSize="13"
                                                            FontFamily="{StaticResource TextFont}" IsTextScaleFactorEnabled="False" TextWrapping="Wrap"
                                                            MaxLines="2" TextTrimming="CharacterEllipsis" />
                                             </Canvas>
                                         </Grid>
                                     </Border>
                                 </Canvas>
-                                <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
+                                <Canvas x:Name="NotifyBuoyPreview" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                        IsHitTestVisible="False" Visibility="Collapsed">
+                                    <Canvas.Clip><RectangleGeometry x:Name="NotifyBuoyClip" /></Canvas.Clip>
+                                    <Border x:Name="NotifyBuoySeaBack" Height="22" CornerRadius="12,12,0,0">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                <GradientStop Color="#00E8F4FF" Offset="0" />
+                                                <GradientStop Color="#2CE8F4FF" Offset="0.18" />
+                                                <GradientStop Color="#38F2FAFF" Offset="0.50" />
+                                                <GradientStop Color="#2CE8F4FF" Offset="0.82" />
+                                                <GradientStop Color="#00E8F4FF" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+                                    <Image x:Name="NotifyBuoyIcon" Width="40" Height="40" Stretch="Uniform" />
+                                    <Border x:Name="NotifyBuoySea" Height="16" CornerRadius="8,8,0,0">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                <GradientStop Color="#00FFFFFF" Offset="0" />
+                                                <GradientStop Color="#52D9F4FF" Offset="0.18" />
+                                                <GradientStop Color="#66F5FBFF" Offset="0.50" />
+                                                <GradientStop Color="#52E8ECFF" Offset="0.82" />
+                                                <GradientStop Color="#00FFFFFF" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                        <Border Height="2" VerticalAlignment="Top" CornerRadius="1">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                    <GradientStop Color="#00FFFFFF" Offset="0" />
+                                                    <GradientStop Color="#99CFEFFF" Offset="0.22" />
+                                                    <GradientStop Color="#CCFFFFFF" Offset="0.50" />
+                                                    <GradientStop Color="#99E4D9FF" Offset="0.78" />
+                                                    <GradientStop Color="#00FFFFFF" Offset="1" />
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                        </Border>
+                                    </Border>
+                                </Canvas>
+                                <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBlock x:Name="NotifyCaption" Style="{StaticResource FootnoteStyle}" VerticalAlignment="Center" Margin="4,0,0,0" />
-                            <Button Grid.Column="1" Content="Show again" Click="OnReplayNotify" HorizontalAlignment="Right" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <Button Content="Show buoy effect" Click="OnReplayBuoy" />
+                                <Button Content="Show again" Click="OnReplayNotify" />
+                            </StackPanel>
                         </Grid>
                         <!-- Where cards come from: the chat apps one by one, then every other app -->
-                        <StackPanel Margin="0,14,0,0">
-                            <TextBlock Text="Sources" Style="{StaticResource SectionStyle}" Margin="4,0,0,6" />
-                            <TextBlock x:Name="SourcesLimit" Style="{StaticResource FootnoteStyle}" Margin="4,0,0,10" />
+                        <StackPanel Margin="0,16,0,0">
+                            <TextBlock Text="Sources" Style="{StaticResource SectionStyle}" Margin="4,0,0,8" />
+                            <TextBlock x:Name="SourcesLimit" Style="{StaticResource FootnoteStyle}" Margin="4,0,0,8" />
                             <Border Style="{StaticResource GroupStyle}">
                                 <ListView x:Name="SourcesList" SelectionMode="None" IsItemClickEnabled="False"
-                                          ItemContainerStyle="{StaticResource PinItemStyle}" AutomationProperties.Name="Sources" Padding="0,4,0,4">
+                                          ItemContainerStyle="{StaticResource PinItemStyle}" AutomationProperties.Name="Sources">
                                     <ListView.ItemsPanel>
                                         <ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>
                                     </ListView.ItemsPanel>
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="local:SourceVm">
-                                            <Grid Padding="14,8,14,8" ColumnSpacing="14" MinHeight="60" Background="Transparent"
+                                            <Grid Padding="16,0,16,0" ColumnSpacing="12" MinHeight="56" Background="Transparent"
                                                   ToolTipService.ToolTip="{x:Bind Note}">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
+                                                <Rectangle Grid.Column="1" Grid.ColumnSpan="2" Height="1" HorizontalAlignment="Stretch" VerticalAlignment="Top"
+                                                           Margin="0,0,-16,0" Fill="{ThemeResource SeparatorBrush}"
+                                                           Visibility="{x:Bind DividerVisibility, Mode=OneWay}" />
                                                 <Grid Width="40" Height="40" VerticalAlignment="Center">
-                                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="20" Visibility="{x:Bind FallbackVisibility, Mode=OneWay}"
-                                                              Foreground="{ThemeResource InkSecondaryBrush}" />
-                                                    <Image Source="{x:Bind Icon, Mode=OneWay}" Width="36" Height="36" />
+                                                    <local:IconView Icon="{x:Bind FallbackIcon}" Size="Lg" Visibility="{x:Bind FallbackVisibility, Mode=OneWay}"
+                                                                    Foreground="{ThemeResource InkSecondaryBrush}" />
+                                                    <Image Source="{x:Bind Icon, Mode=OneWay}" Width="32" Height="32" />
                                                 </Grid>
                                                 <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Title, Mode=OneWay}"
                                                            Style="{StaticResource RowTitleStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
@@ -316,51 +428,53 @@
                     </StackPanel>
 
                     <!-- ==== The bar's parts: the start menu, the tray, the status entry, the time; a preview each ==== -->
-                    <StackPanel x:Name="MainStart" Visibility="Collapsed" Spacing="10">
-                        <Border x:Name="StartStage" Height="520" CornerRadius="28" Background="#FFCBD3DD" SizeChanged="OnModuleStageSizeChanged">
+                    <StackPanel x:Name="MainStart" Visibility="Collapsed" Spacing="8">
+                        <Border x:Name="StartStage" Height="520" CornerRadius="24"
+                                Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnModuleStageSizeChanged">
                             <Grid>
                                 <Canvas x:Name="StartCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" />
-                                <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
+                                <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
                     </StackPanel>
-                    <StackPanel x:Name="MainTray" Visibility="Collapsed" Spacing="10">
-                        <Border x:Name="TrayStage" Height="520" CornerRadius="28" Background="#FFCBD3DD" SizeChanged="OnModuleStageSizeChanged">
+                    <StackPanel x:Name="MainTray" Visibility="Collapsed" Spacing="8">
+                        <Border x:Name="TrayStage" Height="520" CornerRadius="24"
+                                Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnModuleStageSizeChanged">
                             <Grid>
                                 <Canvas x:Name="TrayCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" />
-                                <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
+                                <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
                     </StackPanel>
-                    <StackPanel x:Name="MainIme" Visibility="Collapsed" Spacing="10">
-                        <Border x:Name="ImeStage" Height="520" CornerRadius="28" Background="#FFCBD3DD" SizeChanged="OnModuleStageSizeChanged">
+                    <StackPanel x:Name="MainIme" Visibility="Collapsed" Spacing="8">
+                        <Border x:Name="ImeStage" Height="520" CornerRadius="24"
+                                Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnModuleStageSizeChanged">
                             <Grid>
                                 <Canvas x:Name="ImeCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" />
-                                <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
+                                <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
                     </StackPanel>
-                    <StackPanel x:Name="MainStatus" Visibility="Collapsed" Spacing="10">
-                        <Border x:Name="StatusStage" Height="520" CornerRadius="28" Background="#FFCBD3DD" SizeChanged="OnModuleStageSizeChanged">
+                    <StackPanel x:Name="MainStatus" Visibility="Collapsed" Spacing="8">
+                        <Border x:Name="StatusStage" Height="520" CornerRadius="24"
+                                Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnModuleStageSizeChanged">
                             <Grid>
                                 <Canvas x:Name="StatusCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" />
-                                <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
+                                <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
-                        <!-- The control centre's optional modules (controlModules), a click adds or removes one -->
+                        <!-- The control centre's optional modules in rows (controlRows): a layout for each row, a module for each place -->
                         <StackPanel Spacing="8" Margin="0,8,0,0">
                             <TextBlock Text="Control centre modules" Style="{StaticResource SectionStyle}" Margin="4,0,0,0" />
-                            <TextBlock
-                                Text="Click a module to add it to the control centre, and again to take it away. Wi-Fi, Bluetooth, battery, casting, brightness and sound always stay."
-                                Style="{StaticResource FootnoteStyle}" TextWrapping="Wrap" Margin="4,0,0,0" />
-                            <local:ResponsiveGrid x:Name="ModuleGallery" MinCellWidth="240" Gap="12" />
+                            <StackPanel x:Name="ModuleGallery" Spacing="8" />
                         </StackPanel>
                     </StackPanel>
-                    <StackPanel x:Name="MainClock" Visibility="Collapsed" Spacing="10">
-                        <Border x:Name="ClockStage" Height="520" CornerRadius="28" Background="#FFCBD3DD" SizeChanged="OnModuleStageSizeChanged">
+                    <StackPanel x:Name="MainClock" Visibility="Collapsed" Spacing="8">
+                        <Border x:Name="ClockStage" Height="520" CornerRadius="24"
+                                Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnModuleStageSizeChanged">
                             <Grid>
                                 <Canvas x:Name="ClockCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" />
-                                <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
+                                <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
                     </StackPanel>
@@ -369,14 +483,15 @@
                     <local:MenuBarPage x:Name="MainMenuBar" Visibility="Collapsed" />
 
                     <!-- ==== Widgets: the desktop's layout, and the gallery ==== -->
-                    <StackPanel x:Name="MainWidgets" Visibility="Collapsed" Spacing="26">
-                        <StackPanel Spacing="10">
-                            <Border x:Name="WidgetStage" Height="320" CornerRadius="28" Background="#FFCBD3DD" SizeChanged="OnWidgetStageSizeChanged">
+                    <StackPanel x:Name="MainWidgets" Visibility="Collapsed" Spacing="24">
+                        <StackPanel x:Name="WidgetMapBlock" Spacing="8">
+                            <Border x:Name="WidgetStage" Height="320" CornerRadius="24"
+                                    Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnWidgetStageSizeChanged">
                                 <Grid>
                                     <Viewbox Stretch="Fill">
                                         <Canvas x:Name="WidgetMap" Width="1" Height="1" />
                                     </Viewbox>
-                                    <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
+                                    <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                                 </Grid>
                             </Border>
                             <TextBlock x:Name="WidgetMapCaption" Style="{StaticResource FootnoteStyle}" Margin="4,0,0,0" />
@@ -397,21 +512,26 @@
                                                  Checked="OnWidgetCategoryChecked" />
                                     <RadioButton GroupName="widgetcategory" Content="Photos" Tag="Photos" Style="{StaticResource SegmentStyle}"
                                                  Checked="OnWidgetCategoryChecked" />
+                                    <RadioButton GroupName="widgetcategory" Content="Music" Tag="Music" Style="{StaticResource SegmentStyle}"
+                                                 Checked="OnWidgetCategoryChecked" />
+                                    <RadioButton GroupName="widgetcategory" Content="Desktop" Tag="Desktop" Style="{StaticResource SegmentStyle}"
+                                                 Checked="OnWidgetCategoryChecked" />
                                     <RadioButton GroupName="widgetcategory" Content="System" Tag="System" Style="{StaticResource SegmentStyle}"
                                                  Checked="OnWidgetCategoryChecked" />
                                 </local:SegmentTrack>
                             </Grid>
-                            <StackPanel x:Name="WidgetGallery" Spacing="18" />
-                            <TextBlock x:Name="WidgetHint" Style="{StaticResource FootnoteStyle}" Margin="4,10,0,0" Visibility="Collapsed" />
+                            <StackPanel x:Name="WidgetGallery" Spacing="16" />
+                            <TextBlock x:Name="WidgetHint" Style="{StaticResource FootnoteStyle}" Margin="4,8,0,0" Visibility="Collapsed" />
                         </StackPanel>
                     </StackPanel>
 
                     <!-- ==== Stage Manager: the desktop with its strip, cards that swap when clicked ==== -->
-                    <StackPanel x:Name="MainStage" Visibility="Collapsed" Spacing="10">
-                        <Border x:Name="StagePreview" Height="380" CornerRadius="28" Background="#FFCBD3DD" SizeChanged="OnStagePreviewSizeChanged">
+                    <StackPanel x:Name="MainStage" Visibility="Collapsed" Spacing="8">
+                        <Border x:Name="StagePreview" Height="380" CornerRadius="24"
+                                Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnStagePreviewSizeChanged">
                             <Grid>
                                 <Canvas x:Name="StageCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" />
-                                <Border CornerRadius="28" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
+                                <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
                         <Grid>
@@ -419,8 +539,8 @@
                             <Button x:Name="StageReplay" Content="Demo switch" Click="OnStageReplay" HorizontalAlignment="Right" />
                         </Grid>
                         <!-- The apps Stage Manager leaves alone (stageExcluded), shown as the pinned apps are -->
-                        <StackPanel Margin="0,14,0,0">
-                            <Grid Margin="0,0,0,10">
+                        <StackPanel Margin="0,16,0,0">
+                            <Grid Margin="0,0,0,8">
                                 <TextBlock Text="Excluded from Stage Manager" Style="{StaticResource SectionStyle}" Margin="4,0,0,0"
                                            VerticalAlignment="Center" />
                                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
@@ -434,37 +554,41 @@
                             <Border Style="{StaticResource GroupStyle}">
                                 <Grid>
                                     <ListView x:Name="ExcludedList" SelectionMode="None" ItemContainerStyle="{StaticResource PinItemStyle}"
-                                              AutomationProperties.Name="Excluded from Stage Manager" Padding="0,4,0,4">
+                                              AutomationProperties.Name="Excluded from Stage Manager">
                                         <ListView.ItemsPanel>
                                             <ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>
                                         </ListView.ItemsPanel>
                                         <ListView.ItemTemplate>
                                             <DataTemplate x:DataType="local:ExcludedVm">
-                                                <Grid Padding="14,8,10,8" ColumnSpacing="14" MinHeight="60" Background="Transparent"
+                                                <Grid Padding="16,0,12,0" ColumnSpacing="12" MinHeight="56" Background="Transparent"
                                                       Loaded="OnLocalizeTemplate">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
+                                                    <Rectangle Grid.Column="1" Grid.ColumnSpan="2" Height="1" HorizontalAlignment="Stretch"
+                                                               VerticalAlignment="Top" Margin="0,0,-12,0" Fill="{ThemeResource SeparatorBrush}"
+                                                               Visibility="{x:Bind DividerVisibility, Mode=OneWay}" />
                                                     <Grid Width="40" Height="40" VerticalAlignment="Center">
-                                                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="20" Visibility="{x:Bind FallbackVisibility, Mode=OneWay}"
-                                                                  Foreground="{ThemeResource InkSecondaryBrush}" />
-                                                        <Image Source="{x:Bind Icon, Mode=OneWay}" Width="36" Height="36" />
+                                                        <local:IconView Icon="{x:Bind FallbackIcon}" Size="Lg"
+                                                                        Visibility="{x:Bind FallbackVisibility, Mode=OneWay}"
+                                                                        Foreground="{ThemeResource InkSecondaryBrush}" />
+                                                        <Image Source="{x:Bind Icon, Mode=OneWay}" Width="32" Height="32" />
                                                     </Grid>
                                                     <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Title, Mode=OneWay}"
                                                                Style="{StaticResource RowTitleStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                                     <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" Click="{x:Bind Remove}"
                                                             VerticalAlignment="Center" AutomationProperties.Name="{x:Bind RemoveName}"
                                                             ToolTipService.ToolTip="Remove">
-                                                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                                        <local:IconView Icon="X" Size="Sm" />
                                                     </Button>
                                                 </Grid>
                                             </DataTemplate>
                                         </ListView.ItemTemplate>
                                     </ListView>
-                                    <StackPanel x:Name="ExcludedEmpty" Visibility="Collapsed" Padding="24,36,24,36" Spacing="6" HorizontalAlignment="Center">
-                                        <TextBlock Text="Stage Manager takes in every app" Style="{StaticResource TitleStyle}" HorizontalAlignment="Center" />
+                                    <StackPanel x:Name="ExcludedEmpty" Visibility="Collapsed" Padding="24" Spacing="8" HorizontalAlignment="Center">
+                                        <TextBlock Text="Stage Manager takes in every app" Style="{StaticResource EmptyTitleStyle}" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -556,8 +680,8 @@
                         <!-- Dock: what the bar shows, the icons, place and motion -->
                         <StackPanel x:Name="SideDock" Style="{StaticResource InspectorPageStyle}" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Text="Modules" Style="{StaticResource SectionStyle}" />
-                                <local:ToggleTile x:Name="BarSwitch" Title="Atrium taskbar" SwitchName="Atrium taskbar" Toggled="OnBarToggled" Flat="True"
+                                <TextBlock Text="Taskbar" Style="{StaticResource SectionStyle}" />
+                                <local:ToggleTile x:Name="BarSwitch" Title="Taskbar" SwitchName="Taskbar" Toggled="OnBarToggled" Flat="True"
                                                   Note="Turned off, Windows' own taskbar and notification banners come back; widgets and Stage Manager are not affected." />
                             </StackPanel>
                             <StackPanel x:Name="DockContent">
@@ -573,6 +697,9 @@
                                 <local:ToggleTile x:Name="ClickWindowPickerSwitch" Title="Click opens window picker"
                                                   SwitchName="Click opens window picker" Toggled="OnClickWindowPickerToggled" Flat="True"
                                                   Note="Left-clicking a multi-window app icon opens its window previews instead of cycling through windows." />
+                                <local:ToggleTile x:Name="TouchGesturesSwitch" Title="Touch gestures on the taskbar"
+                                                  SwitchName="Touch gestures on the taskbar" Toggled="OnTouchGesturesToggled" Flat="True"
+                                                  Note="Tap icons with larger hit targets, swipe inward for Start, swipe outward for Notifications, and scroll panels by touch." />
                                 <local:ToggleTile x:Name="GenieSwitch" Title="Genie effect" SwitchName="Minimize with the genie effect"
                                                   Toggled="OnGenieToggled" Flat="True"
                                                   Note="As on macOS, a window being minimized pours into its icon on the Atrium bar." />
@@ -622,6 +749,10 @@
                                                       Toggled="OnBarFullscreenHideToggled" Flat="True"
                                                       Note="A full-screen video or app (F11) has the whole screen; the taskbar comes back when it leaves full screen. Games always hide it." />
                                 </StackPanel>
+                                <local:ToggleTile x:Name="DesktopIconsAvoidSwitch" Title="Keep desktop icons clear"
+                                                  SwitchName="Keep desktop icons clear of the taskbar"
+                                                  Toggled="OnDesktopIconsAvoidToggled" Flat="True"
+                                                  Note="Desktop icons where the taskbar may be move on to the next free places, still in order on the desktop's grid. With “Auto arrange icons” on, Atrium arranges them around the taskbar instead, and gives auto arrange back when this is off." />
                                 <StackPanel Style="{StaticResource FlatRowStyle}">
                                     <TextBlock Text="Position" Style="{StaticResource RowTitleStyle}" />
                                     <local:SegmentTrack>
@@ -654,6 +785,8 @@
                                 <TextBlock Text="Tray" Style="{StaticResource SectionStyle}" />
                                 <local:ToggleTile x:Name="TraySwitch" Title="Show on the taskbar" SwitchName="Show system tray" Toggled="OnBarContentToggled"
                                                   Flat="True" />
+                                <local:ToggleTile x:Name="TrayMenuBarSwitch" Tag="tray" Title="Show on the menu bar" SwitchName="Show on the menu bar"
+                                                  Toggled="OnMenuBarItemToggled" Flat="True" />
                                 <local:ToggleTile x:Name="TrayHostSwitch" Title="Host tray icons" SwitchName="Host tray icons" Toggled="OnBarContentToggled"
                                                   Flat="True"
                                                   Note="Apps hand their tray icons to Atrium: the pictures stay live, and clicks, double clicks and right clicks work as in the Windows tray. When off, Atrium reads the icons back from the Windows tray." />
@@ -665,6 +798,8 @@
                                 <TextBlock Text="Input method" Style="{StaticResource SectionStyle}" />
                                 <local:ToggleTile x:Name="ImeStatusSwitch" Title="Show on the taskbar" SwitchName="Show input method"
                                                   Toggled="OnImeStatusToggled" Flat="True" />
+                                <local:ToggleTile x:Name="ImeMenuBarSwitch" Tag="ime" Title="Show on the menu bar" SwitchName="Show on the menu bar"
+                                                  Toggled="OnMenuBarItemToggled" Flat="True" />
                                 <local:ToggleTile x:Name="ImeBubbleSwitch" Title="Bubble while the bar is hidden" SwitchName="Input method bubble"
                                                   Toggled="OnImeBubbleToggled" Flat="True"
                                                   Note="While the taskbar is hidden, a glass bubble rises from the bottom of the screen with the new input language, then bursts. Not over full-screen apps." />
@@ -676,6 +811,8 @@
                                 <TextBlock Text="Status bar" Style="{StaticResource SectionStyle}" />
                                 <local:ToggleTile x:Name="StatusSwitch" Title="Show on the taskbar" SwitchName="Show status" Toggled="OnBarContentToggled"
                                                   Flat="True" />
+                                <local:ToggleTile x:Name="StatusMenuBarSwitch" Tag="control" Title="Show on the menu bar" SwitchName="Show on the menu bar"
+                                                  Toggled="OnMenuBarItemToggled" Flat="True" />
                                 <StackPanel Style="{StaticResource FlatRowStyle}">
                                     <TextBlock Text="Icon" Style="{StaticResource RowTitleStyle}" />
                                     <local:SegmentTrack>
@@ -683,6 +820,18 @@
                                                      Checked="OnStatusStyleChecked" />
                                         <RadioButton x:Name="StatusIcons" GroupName="statusstyle" Content="Icons" Tag="icons"
                                                      Style="{StaticResource SegmentStyle}" Checked="OnStatusStyleChecked" />
+                                    </local:SegmentTrack>
+                                </StackPanel>
+                                <!-- The control centre's round buttons: 56, 64 or 72 across (controlButtonSize) -->
+                                <StackPanel Style="{StaticResource FlatRowStyle}">
+                                    <TextBlock Text="Round buttons" Style="{StaticResource RowTitleStyle}" />
+                                    <local:SegmentTrack>
+                                        <RadioButton x:Name="ButtonSmall" GroupName="buttonsize" Content="Small" Tag="56"
+                                                     Style="{StaticResource SegmentStyle}" Checked="OnButtonSizeChecked" />
+                                        <RadioButton x:Name="ButtonMedium" GroupName="buttonsize" Content="Medium" Tag="64"
+                                                     Style="{StaticResource SegmentStyle}" Checked="OnButtonSizeChecked" />
+                                        <RadioButton x:Name="ButtonLarge" GroupName="buttonsize" Content="Large" Tag="72"
+                                                     Style="{StaticResource SegmentStyle}" Checked="OnButtonSizeChecked" />
                                     </local:SegmentTrack>
                                 </StackPanel>
                             </StackPanel>
@@ -693,6 +842,8 @@
                                 <TextBlock Text="Time" Style="{StaticResource SectionStyle}" />
                                 <local:ToggleTile x:Name="ClockSwitch" Title="Clock and date" SwitchName="Show clock and date" Toggled="OnClockToggled"
                                                   Flat="True" />
+                                <local:ToggleTile x:Name="ClockMenuBarSwitch" Tag="clock" Title="Show on the menu bar" SwitchName="Show on the menu bar"
+                                                  Toggled="OnMenuBarItemToggled" Flat="True" />
                                 <local:ToggleTile x:Name="ClockSecondsSwitch" Title="Show seconds"
                                                   Note="Seconds after the minutes, placed as the system's time format has them."
                                                   SwitchName="Clock shows seconds" Toggled="OnClockSecondsToggled" Flat="True" />
@@ -703,7 +854,7 @@
                         <!-- Notifications: the bell, how long, what they show, where from -->
                         <StackPanel x:Name="SideNotify" Style="{StaticResource InspectorPageStyle}" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Text="Taskbar" Style="{StaticResource SectionStyle}" />
+                                <TextBlock Text="Notifications" Style="{StaticResource SectionStyle}" />
                                 <local:ToggleTile x:Name="NotificationsSwitch" Title="Notifications button" SwitchName="Show notifications button"
                                                   Toggled="OnBarContentToggled" Flat="True" />
                                 <local:ToggleTile x:Name="DesktopSwitch" Title="Show Desktop button" SwitchName="Show Desktop button"
@@ -717,6 +868,42 @@
                                                   Note="Show the number of unread messages on taskbar icons (WeChat, web apps and mail apps that put it in their window title)." />
                                 <local:ToggleTile x:Name="AttentionBounceSwitch" Title="Bounce on new messages" SwitchName="Bounce apps with new messages"
                                                   Toggled="OnBarContentToggled" Flat="True" Note="An app with a new message hops a few times on the taskbar." />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Buoy notification" Style="{StaticResource SectionStyle}" />
+                                <local:ToggleTile x:Name="MoonriseSwitch" Title="Buoy while the bar is hidden" SwitchName="Buoy notification"
+                                                  Toggled="OnMoonriseToggled" Flat="True"
+                                                  Note="An app's icon rises from a thin sea at the taskbar's screen edge like a buoy. Only while the taskbar is hidden." />
+                                <local:ToggleTile x:Name="MoonriseGameHideSwitch" Title="Hide the buoy over games"
+                                                  SwitchName="Hide the Moonrise buoy over games"
+                                                  Toggled="OnMoonriseGameHideToggled" Flat="True"
+                                                  Note="Uses the same fullscreen-game detection as the main taskbar." />
+                                <local:ToggleTile x:Name="MoonNoAutoFallSwitch" Title="Keep the buoy afloat"
+                                                  SwitchName="Keep the Moonrise buoy afloat"
+                                                  Toggled="OnMoonNoAutoFallToggled" Flat="True"
+                                                  Note="After the stable float the icon rests half-submerged, faintly visible, until you click it to open the app." />
+                                <StackPanel Style="{StaticResource FlatRowStyle}">
+                                    <TextBlock Text="Buoy quality" Style="{StaticResource RowTitleStyle}" />
+                                    <local:SegmentTrack>
+                                        <RadioButton x:Name="MoonQualityBalanced" GroupName="moonquality" Content="Balanced" Tag="balanced"
+                                                     Style="{StaticResource SegmentStyle}" Checked="OnMoonQualityChecked" />
+                                        <RadioButton x:Name="MoonQualityBest" GroupName="moonquality" Content="Best" Tag="best"
+                                                     Style="{StaticResource SegmentStyle}" Checked="OnMoonQualityChecked" />
+                                        <RadioButton x:Name="MoonQualityNone" GroupName="moonquality" Content="No effects" Tag="none"
+                                                     Style="{StaticResource SegmentStyle}" Checked="OnMoonQualityChecked" />
+                                    </local:SegmentTrack>
+                                </StackPanel>
+                                <StackPanel Style="{StaticResource FlatRowStyle}">
+                                    <TextBlock Text="Sea edge" Style="{StaticResource RowTitleStyle}" />
+                                    <local:SegmentTrack>
+                                        <RadioButton x:Name="MoonEdgeDock" GroupName="moonedge" Content="Follow the taskbar" Tag="dock"
+                                                     Style="{StaticResource SegmentStyle}" Checked="OnMoonEdgeChecked" />
+                                        <RadioButton x:Name="MoonEdgeBottom" GroupName="moonedge" Content="Screen bottom" Tag="bottom"
+                                                     Style="{StaticResource SegmentStyle}" Checked="OnMoonEdgeChecked" />
+                                    </local:SegmentTrack>
+                                </StackPanel>
+                                <local:ToggleTile x:Name="MoonClickThroughSwitch" Title="Click through the buoy" SwitchName="Click through the buoy"
+                                                  Toggled="OnMoonClickThroughToggled" Flat="True" />
                             </StackPanel>
                             <StackPanel>
                                 <Grid>
@@ -747,6 +934,9 @@
                                                          Style="{StaticResource SegmentStyle}" Checked="OnNotifyCornerChecked" />
                                         </local:SegmentTrack>
                                     </StackPanel>
+                                    <local:ToggleTile x:Name="NotifyShowIconSwitch" Title="Show app icon" SwitchName="Show app icon"
+                                                      Toggled="OnNotifyShowIconToggled" Flat="True"
+                                                      Note="Show the app's icon on the left side of notification cards." />
                                     <local:ToggleTile x:Name="HideBodySwitch" Title="Hide notification content" SwitchName="Hide notification content"
                                                       Toggled="OnHideBodyToggled" Flat="True"
                                                       Note="Cards show only the app and the title; the notification window is also excluded from screen capture and sharing." />
@@ -764,7 +954,7 @@
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
-            <InfoBar x:Name="Status" IsOpen="False" IsClosable="True" MaxWidth="760" Margin="32,12,32,0" VerticalAlignment="Top" />
+            <local:BannerBar x:Name="Status" Margin="32,12,32,0" VerticalAlignment="Top" />
         </Grid>
     </Grid>
 </Window>

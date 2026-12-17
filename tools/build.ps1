@@ -60,9 +60,18 @@ try {
         }
     }
     if ($Ninja) {
-        cmake --preset win-x64-ninja -S native -B $buildDirectory "-DCMAKE_BUILD_TYPE=$Configuration" `
-            "-DATRIUM_DEVELOPMENT=$developmentFlag" "-DATRIUM_BUILD_TESTS=$testsFlag"
-        if ($LASTEXITCODE) { throw "cmake configure failed" }
+        # CMake reads /showIncludes with the console input code page, but cl writes
+        # with the output code page. A garbled prefix silently drops Ninja's header dependencies.
+        $inputEncoding = [Console]::InputEncoding
+        $alignEncoding = $inputEncoding.CodePage -ne [Console]::OutputEncoding.CodePage
+        try {
+            if ($alignEncoding) { [Console]::InputEncoding = [Console]::OutputEncoding }
+            cmake --preset win-x64-ninja -S native -B $buildDirectory "-DCMAKE_BUILD_TYPE=$Configuration" `
+                "-DATRIUM_DEVELOPMENT=$developmentFlag" "-DATRIUM_BUILD_TESTS=$testsFlag"
+            if ($LASTEXITCODE) { throw "cmake configure failed" }
+        } finally {
+            if ($alignEncoding) { [Console]::InputEncoding = $inputEncoding }
+        }
         cmake --build $buildDirectory
         if ($LASTEXITCODE) { throw "native build failed" }
     } else {
@@ -96,6 +105,8 @@ try {
 
     $exe = if ($Ninja) { Join-Path $buildDirectory 'Atrium.exe' } else { Join-Path "$buildDirectory/$Configuration" 'Atrium.exe' }
     Copy-Item $exe $dist
+    $indexerExe = if ($Ninja) { Join-Path $buildDirectory 'AtriumIndexer.exe' } else { Join-Path "$buildDirectory/$Configuration" 'AtriumIndexer.exe' }
+    Copy-Item $indexerExe $dist
     if ($Development) {
         Set-Content -LiteralPath (Join-Path $dist 'development.txt') -Value 'Development distribution: does not register or change Windows startup.'
     }

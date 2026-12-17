@@ -31,7 +31,7 @@ public sealed partial class MainWindow
         double StartX, double TrayX, double ImeX, double StatusX, double BellX,
         double K, double Centre, double Range,
         double LoupeX0, double LoupeY0, double LoupeW, double LoupeH, double StatusExtra = 0, double DeskX = -1,
-        double LaunchX = -1, double MusicX = -1, double StacksX = -1)
+        double LaunchX = -1, double MusicX = -1, double StacksX = -1, double SpotlightX = -1)
     {
         public double PlateX(int i) => BaseX + (AppsLeft + i * Pitch) * S;
 
@@ -66,6 +66,8 @@ public sealed partial class MainWindow
     private bool _darkInk; // the bar's ink over the preview, with the core's hysteresis
     private string? _engaged;
     private bool _heroSized;
+    private XamlRoot? _heroXamlRoot;
+    private TypedEventHandler<XamlRoot, XamlRootChangedEventArgs>? _heroXamlRootChanged;
 
     // Render-thread caches.
     private Backdrop? _mainBg, _loupeBg;
@@ -107,7 +109,7 @@ public sealed partial class MainWindow
         PhotoChanged += () =>
         {
             _fixedSwatchWorker.Post(new SwatchPhoto(Photo.Generation, Photo.Capture()));
-            _swatchSettings = CurrentSettings.Clone();
+            _swatchSettings = MaterialView.Clone();
             _swatchWorker?.Post(_swatchSettings);
         };
     }
@@ -122,9 +124,20 @@ public sealed partial class MainWindow
         if (!_heroSized && HeroFrame.XamlRoot != null)
         {
             _heroSized = true;
-            HeroFrame.XamlRoot.Changed += (_, _) => UpdateHero();
+            _heroXamlRoot = HeroFrame.XamlRoot;
+            _heroXamlRootChanged = (_, _) => UpdateHero();
+            _heroXamlRoot.Changed += _heroXamlRootChanged;
         }
         UpdateHero();
+    }
+
+    private void UnsubscribeHero()
+    {
+        if (_heroXamlRoot != null && _heroXamlRootChanged != null)
+            _heroXamlRoot.Changed -= _heroXamlRootChanged;
+        _heroXamlRoot = null;
+        _heroXamlRootChanged = null;
+        _heroSized = false;
     }
 
     // A card was focused or let go: remember which one so the hero can point at it.
@@ -161,7 +174,7 @@ public sealed partial class MainWindow
         double statusExtra = s.StatusStyle == "icons" ? (1 + (BarFace.HasBattery() ? 1 : 0)) * (p + gap) : 0;
         double rightW = (rightCount - (s.ShowClock ? 1 : 0) - (s.ShowDesktop ? 1 : 0)) * p +
             (s.ShowStatus ? statusExtra : 0) + clockW + deskW + Math.Max(0, rightCount - 1) * gap;
-        int leftCount = (s.ShowStart ? 1 : 0) + (s.ShowLaunchpad ? 1 : 0);
+        int leftCount = (s.ShowStart ? 1 : 0) + (s.LaunchpadOnTaskbar ? 1 : 0) + (s.SpotlightOnTaskbar ? 1 : 0);
         double leftW = leftCount > 0 ? leftCount * p + (leftCount + 1) * gap : 0;
         double Content(int n) => Math.Max(2 * h,
             2 * pad + leftW + n * p + Math.Max(0, n - 1) * gap + (rightCount > 0 ? 2 * sepGap + rightW : 0));
@@ -194,6 +207,15 @@ public sealed partial class MainWindow
         double bx = (viewW - barW * scale) / 2;
         double by = Math.Max(10, viewH - s.Margin * scale - h * scale);
         double X(double left) => left < 0 ? -1 : bx + left * scale;
+        double leftCursor = pad;
+        double NextLeft(bool on)
+        {
+            if (!on) return -1;
+            double x = leftCursor;
+            leftCursor += p + gap;
+            return x;
+        }
+        double startLeft = NextLeft(s.ShowStart), launchLeft = NextLeft(s.LaunchpadOnTaskbar), spotlightLeft = NextLeft(s.SpotlightOnTaskbar);
 
         // As if the pointer rested on the bar, just above the second app: the icons take the wave
         // with 栏上方提前放大图标 (magnifyNear); the glass rises on its own switch below.
@@ -212,11 +234,11 @@ public sealed partial class MainWindow
         return new BarGeometry(scale, bx, left, by, right - left, h * scale, reff * scale, maxW * scale,
             n, i * scale, p * scale, Math.Max(4, Math.Min(p / 2, reff - v)) * scale, appsLeft, pitch, by + v * scale,
             clockW > 0, X(clockLeft), clockW * scale, timePx * scale, datePx * scale, rightCount > 0 ? bx + (rightLeft - sepGap) * scale : -1,
-            s.ShowStart ? X(pad) : -1, X(trayLeft), X(imeLeft), X(statusLeft), X(bellLeft),
+            X(startLeft), X(trayLeft), X(imeLeft), X(statusLeft), X(bellLeft),
             k, centre, range,
             right - (lw - 10) * scale, by - 10 * scale, lw * scale, lh * scale, statusExtra * scale,
             deskLeft < 0 ? -1 : bx + (deskLeft + deskW / 2) * scale,
-            s.ShowLaunchpad ? X(s.ShowStart ? pad + p + gap : pad) : -1, X(musicLeft), X(stacksLeft));
+            X(launchLeft), X(musicLeft), X(stacksLeft), X(spotlightLeft));
     }
 
     private void UpdateHero()
@@ -234,8 +256,12 @@ public sealed partial class MainWindow
         }
         PositionTaskbar(bar, loupe);
         DrawAnnotations(bar);
-        _renderWorker.Post(new RenderJob(CurrentSettings.Clone(), bar, _heroW, _heroH, RasterScale, loupe, Photo.Capture(), Photo.Generation));
+        _renderWorker.Post(new RenderJob(HeroMaterial(), bar, _heroW, _heroH, RasterScale, loupe, Photo.Capture(), Photo.Generation));
     }
+
+    // The bar's material in the preview: on the material page the one being adjusted (the global one or the
+    // taskbar's), else the taskbar's.
+    private BarSettings HeroMaterial() => _page == MaterialPage ? MaterialView.Clone() : CurrentSettings.ForSurface(MaterialSurface.Taskbar);
 
     private bool DarkInk() => CurrentSettings.TextColor == "dark" || (CurrentSettings.TextColor == "auto" && _darkInk);
 
@@ -291,14 +317,14 @@ public sealed partial class MainWindow
             var chip = new Border
             {
                 Background = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255)),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(7, 2, 7, 3),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 2, 8, 4),
                 Child = new TextBlock
                 {
                     Text = text,
                     FontSize = 11,
                     FontFamily = (FontFamily)Application.Current.Resources["EmphasisFont"],
-                    Foreground = new SolidColorBrush(Color.FromArgb(255, 22, 24, 29)),
+                    Foreground = new SolidColorBrush(PanelInk.FromArgb(Design.ColorInk.Light)),
                 },
                 IsHitTestVisible = false,
             };
@@ -521,8 +547,8 @@ public sealed partial class MainWindow
 
     private void UpdateCustomSwatch()
     {
-        if (_page != 0 || (_swatchSettings?.SameMaterial(CurrentSettings) ?? false)) return;
-        _swatchSettings = CurrentSettings.Clone();
+        if (_page != 0 || (_swatchSettings?.SameMaterial(MaterialView) ?? false)) return;
+        _swatchSettings = MaterialView.Clone();
         _swatchWorker?.Post(_swatchSettings);
     }
 
@@ -554,7 +580,7 @@ public sealed partial class MainWindow
         GlassRenderer.Draw(bg, pixels, bx - inset, by - inset, bw + 2 * inset, bh + 2 * inset, spec);
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (gen != Photo.Generation || _updatesClosed) return;
+            if (gen != Photo.Generation || _session.Closed) return;
             var bmp = new WriteableBitmap(w, h);
             using (var stream = bmp.PixelBuffer.AsStream()) stream.Write(pixels, 0, pixels.Length);
             bmp.Invalidate();

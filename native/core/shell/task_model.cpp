@@ -38,7 +38,33 @@ constexpr UINT kCoalesceMs = 30;
 bool Same(const TaskItem& a, const TaskItem& b)
 {
     return a.key == b.key && a.name == b.name && a.pinned == b.pinned && a.pinIndex == b.pinIndex && a.windows == b.windows && a.active == b.active &&
-           a.attention == b.attention && a.badge == b.badge && a.iconVersion == b.iconVersion;
+           a.attention == b.attention && a.badge == b.badge && a.iconVersion == b.iconVersion && a.pid == b.pid;
+}
+
+bool IsPinMultiInstance(const detail::TaskPin& p)
+{
+    return IsMultiInstanceMessenger(p.key) || IsMultiInstanceMessenger(p.exe) || IsMultiInstanceMessenger(p.aumid);
+}
+
+bool IsBoundProcessAlive(uint32_t pid, uint64_t created, const std::wstring& expectedExe)
+{
+    if (pid == 0)
+        return false;
+    winrt::handle proc(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
+    if (!proc || WaitForSingleObject(proc.get(), 0) != WAIT_TIMEOUT)
+        return false;
+    FILETIME c{}, e{}, k{}, u{};
+    if (!GetProcessTimes(proc.get(), &c, &e, &k, &u))
+        return false;
+    const uint64_t actualCreated = (uint64_t(c.dwHighDateTime) << 32) | c.dwLowDateTime;
+    if (created != 0 && actualCreated != created)
+        return false;
+    if (!expectedExe.empty()) {
+        const std::wstring actualExe = detail::TaskProcessImagePath(proc.get());
+        if (!actualExe.empty() && _wcsicmp(actualExe.c_str(), expectedExe.c_str()) != 0)
+            return false;
+    }
+    return true;
 }
 
 bool InfoNeedsReidentify(const detail::TaskWinInfo& wi) { return NeedsTaskReidentify(!wi.aumid.empty(), !wi.exePath.empty()); }
@@ -83,6 +109,7 @@ TaskModel::Impl::Impl(HWND window, std::function<void()> changed, std::function<
       shellHooked(RegisterShellHookWindow(window) != FALSE)
 {
     g_self = this;
+    CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(desktops.put()));
     if (!shellHooked)
         Log(L"tasks: RegisterShellHookWindow failed (%lu); no flash notifications", GetLastError());
     iconWorker = std::make_unique<detail::TaskIconWorker>(window, readyMsg);
@@ -123,6 +150,7 @@ TaskModel::Impl::~Impl()
         KillTimer(ui, kReidentifyTimerId);
     fallback.reset();
     iconWorker.reset();
+    desktops = nullptr;
     if (comOwned)
         CoUninitialize();
     g_self = nullptr;
@@ -279,6 +307,8 @@ void TaskModel::Impl::Tick()
         dirty = false;
         Rescan();
         changed = Rebuild();
+        if (explorerFocus.previous)
+            FinishExplorerLaunch();
     }
     if (changed || notify) {
         notify = false;
@@ -316,9 +346,10 @@ void TaskModel::Impl::Rescan()
         DWORD pid = 0;
         wchar_t cls[256] = {};
         std::wstring title;
-        if (!detail::IsTaskAppWindow(h, pid, cls, ARRAYSIZE(cls), title))
-            continue;
         auto it = infos.find(h);
+        const DWORD previousPid = it == infos.end() ? 0 : it->second.pid;
+        if (!detail::IsTaskAppWindow(h, previousPid, desktops.get(), pid, cls, ARRAYSIZE(cls), title))
+            continue;
         if (it == infos.end() || it->second.pid != pid) {
             it = infos.insert_or_assign(h, detail::SeedTaskWinInfoFast(h, pid, cls, pidCache)).first;
             iconWorker->RequestIdentity(h, pid, cls);
@@ -367,8 +398,12 @@ int TaskModel::Impl::MatchPin(const detail::TaskWinInfo& info) const
     // is not its browser.
     if (!info.exePath.empty() && !info.webApp) {
         auto jt = pinByTarget.find(Lower(info.exePath));
-        if (jt != pinByTarget.end() && jt->second < pins.size())
+        if (jt != pinByTarget.end() && jt->second < pins.size()) {
+            // Control Panel has a separate shell identity, even though Explorer hosts it.
+            if (pins[jt->second].plainExplorer && !info.aumid.empty())
+                return -1;
             return static_cast<int>(jt->second);
+        }
     }
     // A window without an identity of its own, of a program its pinned launcher started.
     if (!info.launcher.empty()) {
@@ -394,6 +429,24 @@ int TaskModel::Impl::MatchPin(const detail::TaskWinInfo& info) const
     return -1;
 }
 
+void TaskModel::Impl::BindPinnedInstances()
+{
+    std::vector<bool> isMulti(pins.size(), false);
+    for (size_t i = 0; i < pins.size(); ++i)
+        isMulti[i] = IsPinMultiInstance(pins[i]);
+    std::vector<PinBindCandidate> candidates;
+    candidates.reserve(scan.size());
+    for (const TaskScanRec& r : scan) {
+        if (r.info.pid == 0)
+            continue;
+        const int pin = MatchPin(r.info);
+        if (pin >= 0 && isMulti[static_cast<size_t>(pin)])
+            candidates.push_back({pin, r.info.pid, r.info.created});
+    }
+    AssignMultiInstancePinSlots(isMulti, candidates, pinBoundPid, pinBoundCreated,
+                                [&](size_t idx, uint32_t pid, uint64_t created) { return IsBoundProcessAlive(pid, created, pins[idx].exe); });
+}
+
 void TaskModel::Impl::ApplyHiddenAttention(std::vector<TaskItem>& out, const std::unordered_map<std::wstring, TaskMeta>& newMeta) const
 {
     for (HWND h : attention) {
@@ -404,11 +457,31 @@ void TaskModel::Impl::ApplyHiddenAttention(std::vector<TaskItem>& out, const std
         const std::wstring exe = BestEffortProcessImagePath(pid);
         if (exe.empty())
             continue;
-        for (TaskItem& t : out)
-            if (const TaskMeta& m = newMeta.at(t.key); !m.source.exePath.empty() && _wcsicmp(m.source.exePath.c_str(), exe.c_str()) == 0) {
+        const bool multi = IsMultiInstanceMessenger(exe);
+        bool matchedByPid = false;
+        if (pid != 0) {
+            for (TaskItem& t : out) {
+                const TaskMeta& m = newMeta.at(t.key);
+                const uint32_t itemPid = t.pid ? t.pid : m.pid;
+                if (itemPid == pid && !m.source.exePath.empty() && _wcsicmp(m.source.exePath.c_str(), exe.c_str()) == 0) {
+                    t.attention = true;
+                    matchedByPid = true;
+                    break;
+                }
+            }
+        }
+        if (matchedByPid)
+            continue;
+        for (TaskItem& t : out) {
+            const TaskMeta& m = newMeta.at(t.key);
+            const uint32_t itemPid = t.pid ? t.pid : m.pid;
+            if (multi && pid != 0 && itemPid != 0 && itemPid != pid)
+                continue;
+            if (!m.source.exePath.empty() && _wcsicmp(m.source.exePath.c_str(), exe.c_str()) == 0) {
                 t.attention = true;
                 break;
             }
+        }
     }
 }
 
@@ -445,20 +518,27 @@ void TaskModel::Impl::SeedPinnedItems(std::vector<TaskItem>& out, std::unordered
 {
     for (size_t i = 0; i < pins.size(); ++i) {
         const detail::TaskPin& p = pins[i];
+        const uint32_t boundPid = i < pinBoundPid.size() ? pinBoundPid[i] : 0;
+        const uint64_t boundCreated = i < pinBoundCreated.size() ? pinBoundCreated[i] : 0;
         TaskItem t;
         t.key = p.key;
         t.name = p.app.name;
         t.pinned = true;
         t.pinIndex = static_cast<int>(i);
         t.multipleWindows = p.multipleWindows;
+        t.pid = boundPid;
         at[p.key] = out.size();
         out.push_back(std::move(t));
         TaskMeta& m = newMeta[p.key];
         m.webApp = p.webApp;
+        m.pid = boundPid;
         m.source.aumid = p.aumid;
         m.source.pinPath = p.app.path;
         m.source.exePath = p.exe;
         m.source.webApp = p.webApp;
+        m.source.installedWebApp = p.installedWebApp;
+        if (boundPid != 0 && (!p.exe.empty() || !p.aumid.empty()))
+            m.processTargets.push_back({p.exe, p.aumid, boundPid, boundCreated});
     }
 }
 
@@ -480,13 +560,54 @@ std::vector<const TaskScanRec*> TaskModel::Impl::SortScanByActivity() const
     return sorted;
 }
 
+namespace {
+
+void FillTaskMetaFromRecord(TaskMeta& m, const std::wstring& key, const TaskScanRec& r)
+{
+    if (m.pid == 0 && r.info.pid != 0)
+        m.pid = r.info.pid;
+    if (r.info.webApp) {
+        m.webApp = true;
+        m.source.webApp = true;
+    }
+    if (IsInstalledWebApp(r.info.aumid, r.info.relaunchCommand))
+        m.source.installedWebApp = true;
+    if (m.source.exePath.empty() ||
+        (m.source.exePath != r.info.exePath && !VersionedAppRoot(m.source.exePath).empty() && PinMatchesSubdirLauncherExe(m.source.exePath, r.info.exePath)))
+        m.source.exePath = r.info.exePath;
+    const bool pinned = UsePinnedIdentity(m.source.pinPath, m.source.webApp);
+    if (!pinned && m.source.aumid.empty())
+        m.source.aumid = r.info.aumid;
+    if (m.relaunchCommand.empty() && !r.info.relaunchCommand.empty())
+        m.relaunchCommand = r.info.relaunchCommand;
+    if (!pinned && m.source.relaunchIcon.empty() && !r.info.relaunchIcon.empty())
+        m.source.relaunchIcon = r.info.relaunchIcon;
+    if (m.source.relaunchName.empty() && !r.info.relaunchName.empty())
+        m.source.relaunchName = r.info.relaunchName;
+    m.source.windows.push_back({r.hwnd, r.info.pid});
+    const uint32_t targetPid = IsMultiInstanceMessenger(key) || IsMultiInstanceMessenger(r.info.exePath) ? r.info.pid : 0;
+    const uint64_t targetCreated = targetPid ? r.info.created : 0;
+    if (std::ranges::none_of(m.processTargets, [&](const AppProcessIdentity& target) {
+            return target.exePath == r.info.exePath && target.aumid == r.info.aumid && target.pid == targetPid;
+        }))
+        m.processTargets.push_back({r.info.exePath, r.info.aumid, targetPid, targetCreated});
+}
+
+} // namespace
+
 void TaskModel::Impl::RecordWindowInGroup(const TaskScanRec& r, size_t pinCount, HWND fg, std::vector<TaskItem>& out,
                                           std::unordered_map<std::wstring, TaskMeta>& newMeta, std::unordered_map<std::wstring, size_t>& at,
                                           std::unordered_map<std::wstring, ULONGLONG>& firstSeen, std::unordered_map<std::wstring, std::wstring>& firstTitle,
                                           std::unordered_set<std::wstring>& running) const
 {
     const int pin = MatchPin(r.info);
-    const std::wstring& key = pin >= 0 ? pins[static_cast<size_t>(pin)].key : r.info.key;
+    std::wstring key = InstanceTaskKey(r.info.key, r.info.pid);
+    if (pin >= 0) {
+        const size_t pinIdx = static_cast<size_t>(pin);
+        const uint32_t boundPid = pinIdx < pinBoundPid.size() ? pinBoundPid[pinIdx] : 0;
+        if ((!IsPinMultiInstance(pins[pinIdx]) && !IsMultiInstanceMessenger(r.info.key)) || (r.info.pid != 0 && r.info.pid == boundPid))
+            key = pins[pinIdx].key;
+    }
     auto it = at.find(key);
     if (it == at.end()) {
         TaskItem t;
@@ -497,30 +618,14 @@ void TaskModel::Impl::RecordWindowInGroup(const TaskScanRec& r, size_t pinCount,
     }
     TaskItem& t = out[it->second];
     t.windows.push_back(r.hwnd);
+    if (t.pid == 0 && r.info.pid != 0)
+        t.pid = r.info.pid;
     if (fg && (r.hwnd == fg || GetAncestor(r.hwnd, GA_ROOTOWNER) == fg))
         t.active = true;
     if (attention.contains(r.hwnd))
         t.attention = true;
     t.badge = std::max(t.badge, ParseTitleBadge(r.title, r.info.webApp, r.info.exePath, r.info.aumid));
-    TaskMeta& m = newMeta[key];
-    if (r.info.webApp) {
-        m.webApp = true;
-        m.source.webApp = true;
-    }
-    if (m.source.exePath.empty())
-        m.source.exePath = r.info.exePath;
-    if (m.source.aumid.empty())
-        m.source.aumid = r.info.aumid;
-    if (m.relaunchCommand.empty() && !r.info.relaunchCommand.empty())
-        m.relaunchCommand = r.info.relaunchCommand;
-    if (m.source.relaunchIcon.empty() && !r.info.relaunchIcon.empty())
-        m.source.relaunchIcon = r.info.relaunchIcon;
-    if (m.source.relaunchName.empty() && !r.info.relaunchName.empty())
-        m.source.relaunchName = r.info.relaunchName;
-    m.source.hwnds.push_back(r.hwnd);
-    if (std::ranges::none_of(m.processTargets,
-                             [&](const AppProcessIdentity& target) { return target.exePath == r.info.exePath && target.aumid == r.info.aumid; }))
-        m.processTargets.push_back({r.info.exePath, r.info.aumid});
+    FillTaskMetaFromRecord(newMeta[key], key, r);
     if (it->second >= pinCount) {
         running.insert(key);
         auto f = firstSeen.find(key);
@@ -534,7 +639,7 @@ void TaskModel::Impl::RetainHiddenProcessTargets(std::unordered_map<std::wstring
 {
     for (auto& [key, value] : newMeta) {
         const auto previous = meta.find(key);
-        if (value.processTargets.empty() && previous != meta.end())
+        if (value.processTargets.empty() && !IsMultiInstanceMessenger(key) && !IsMultiInstanceMessenger(value.source.exePath) && previous != meta.end())
             value.processTargets = previous->second.processTargets;
     }
 }
@@ -593,6 +698,7 @@ bool TaskModel::Impl::Rebuild()
     std::unordered_map<std::wstring, ULONGLONG> firstSeen;
     std::unordered_map<std::wstring, std::wstring> firstTitle;
 
+    BindPinnedInstances();
     SeedPinnedItems(out, newMeta, at);
     const size_t pinCount = out.size();
 
@@ -641,7 +747,13 @@ void TaskModel::Impl::SetPins(const std::vector<PinnedApp>& list)
         same = list[i] == pins[i].app;
     if (same)
         return;
+    std::unordered_map<std::wstring, std::pair<uint32_t, uint64_t>> prevBound;
+    for (size_t i = 0; i < pins.size() && i < pinBoundPid.size(); ++i)
+        if (pinBoundPid[i] != 0)
+            prevBound.try_emplace(pins[i].key, pinBoundPid[i], i < pinBoundCreated.size() ? pinBoundCreated[i] : 0ULL);
     pins.clear();
+    pinBoundPid.clear();
+    pinBoundCreated.clear();
     pinByKey.clear();
     pinByTarget.clear();
     for (const PinnedApp& app : list) {
@@ -663,6 +775,15 @@ void TaskModel::Impl::SetPins(const std::vector<PinnedApp>& list)
             addTarget(p.target);
             addTarget(Lower(p.exe));
         }
+        uint32_t restoredPid = 0;
+        uint64_t restoredCreated = 0;
+        if (auto found = prevBound.find(p.key); found != prevBound.end()) {
+            restoredPid = found->second.first;
+            restoredCreated = found->second.second;
+            prevBound.erase(found);
+        }
+        pinBoundPid.push_back(restoredPid);
+        pinBoundCreated.push_back(restoredCreated);
         pins.push_back(std::move(p));
     }
     if (Rebuild()) {

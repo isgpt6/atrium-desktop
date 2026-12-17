@@ -54,7 +54,8 @@ struct Job {
     int size = 0;
     std::wstring sig, aumid, pinPath, exePath, relaunchIcon, relaunchName;
     bool webApp = false;
-    std::vector<HWND> hwnds;
+    bool installedWebApp = false;
+    std::vector<TaskIconWindow> windows;
     size_t recheck = 0; // web window icon looks so far
     HWND hwnd = nullptr;
     DWORD pid = 0;
@@ -95,11 +96,11 @@ bool TryLoadPinOrCatalogIcon(const std::wstring& targetPath, int sizePx, IconIma
     return PinPathHasUsableIcon(targetPath) && LoadShellImage(targetPath, sizePx, out);
 }
 
-bool TryWindowIcons(const std::vector<HWND>& hwnds, int size, IconImage& out)
+bool TryWindowIcons(const std::vector<TaskIconWindow>& windows, int size, IconImage& out)
 {
-    for (HWND hwnd : hwnds) {
+    for (const auto& window : windows) {
         IconImage raw;
-        if (TaskWindowIcon(hwnd, size, raw)) {
+        if (window.StillOwned() && TaskWindowIcon(window.hwnd, size, raw)) {
             out = ApplySquircleMaskIfFullBleed(FitToSquare(raw, size));
             return true;
         }
@@ -112,7 +113,8 @@ bool TryWindowDiffIcon(const Job& job, const IconImage& exeImg, IconImage& out)
 {
     IconImage rawWin;
     const int minSide = job.webApp ? 16 : 24;
-    if (job.hwnds.empty() || !TaskWindowDirectIcon(job.hwnds[0], job.size, rawWin) || rawWin.width < minSide || rawWin.height < minSide)
+    if (job.windows.empty() || !job.windows.front().StillOwned() || !TaskWindowDirectIcon(job.windows.front().hwnd, job.size, rawWin) ||
+        rawWin.width < minSide || rawWin.height < minSide)
         return false;
     IconImage winImg = ApplySquircleMaskIfFullBleed(FitToSquare(rawWin, job.size));
     if (!ImagesVisuallyDifferent(winImg, exeImg))
@@ -138,14 +140,16 @@ bool LoadIconForJob(const Job& job, IconImage& img, bool& hostOnly)
     hostOnly = false;
     if (LoadAtriumIcon(job.exePath, job.size, img))
         return true;
-    const bool siteWindow = job.webApp && !job.hwnds.empty() && IsHostRelaunchIcon(job.relaunchIcon);
+    const std::wstring effectiveAumid = !job.aumid.empty() ? job.aumid : PackagedAumidForExe(job.exePath);
+    const bool installedPwa = job.installedWebApp || IsInstalledWebApp(effectiveAumid);
+    const bool siteWindow = !job.windows.empty() && ShouldUseSiteWindowLiveIcon(job.webApp, effectiveAumid, job.relaunchIcon, {}, installedPwa);
     if (siteWindow) {
         IconImage exeImg;
         if (LoadShellImage(job.exePath, job.size, exeImg) && TryWindowDiffIcon(job, exeImg, img))
             return true;
         hostOnly = true;
     }
-    if (!job.relaunchIcon.empty() && !siteWindow) {
+    if (!job.relaunchIcon.empty() && !siteWindow && (!job.webApp || !IsHostRelaunchIcon(job.relaunchIcon))) {
         std::wstring iconPath;
         int iconIndex = 0;
         if (ParseIconResource(job.relaunchIcon, iconPath, iconIndex) && LoadIconResourceImage(iconPath, iconIndex, job.size, img))
@@ -154,20 +158,23 @@ bool LoadIconForJob(const Job& job, IconImage& img, bool& hostOnly)
     // Shortcuts (.lnk) and non-exe pin targets may carry custom icons; bare .exe pins wait for AUMID first.
     if (!job.pinPath.empty() && !IsExePath(job.pinPath) && TryLoadPinOrCatalogIcon(job.pinPath, job.size, img))
         return true;
-    const std::wstring effectiveAumid = !job.aumid.empty() ? job.aumid : PackagedAumidForExe(job.exePath);
     if (!effectiveAumid.empty() && LoadShellImage(AppsFolderPath(effectiveAumid), job.size, img))
         return true;
     if (job.webApp && !effectiveAumid.empty()) {
-        const std::wstring webCatalogTarget = AppCatalog::IconTargetFor(effectiveAumid, L"", L"");
+        const std::wstring webCatalogTarget = AppCatalog::IconTargetFor(effectiveAumid, L"", job.pinPath);
         if (TryLoadPinOrCatalogIcon(webCatalogTarget, job.size, img))
             return true;
     }
     const bool exeIcon = HasEmbeddedExeIcon(job.exePath);
+    if (installedPwa && AppCatalog::HasPendingInitialRefresh()) {
+        IconImage exeImg;
+        return exeIcon && LoadShellImage(job.exePath, job.size, exeImg) && TryWindowDiffIcon(job, exeImg, img);
+    }
     if (exeIcon && TryExeOrWindowDiffIcon(job, img))
         return true;
     if (!job.pinPath.empty() && IsExePath(job.pinPath) && HasEmbeddedExeIcon(job.pinPath) && LoadShellImage(job.pinPath, job.size, img))
         return true;
-    if (TryWindowIcons(job.hwnds, job.size, img))
+    if (TryWindowIcons(job.windows, job.size, img))
         return true;
     const std::wstring catalogTarget = AppCatalog::IconTargetFor(effectiveAumid, job.exePath, job.pinPath);
     if (TryLoadPinOrCatalogIcon(catalogTarget, job.size, img))
@@ -179,11 +186,20 @@ bool LoadIconForJob(const Job& job, IconImage& img, bool& hostOnly)
 
 } // namespace
 
+// The worker can be several shell lookups behind the UI thread's window scan (#431).
+bool TaskIconWindow::StillOwned() const
+{
+    DWORD owner = 0;
+    return GetWindowThreadProcessId(hwnd, &owner) && owner == pid;
+}
+
 std::wstring TaskIconSource::Signature() const
 {
-    std::wstring sig = aumid + L"|" + pinPath + L"|" + exePath + L"|" + relaunchIcon + (webApp ? L"|web" : L"");
-    if ((pinPath.empty() || webApp) && !hwnds.empty())
-        sig += L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(*std::ranges::min_element(hwnds)));
+    std::wstring sig = aumid + L"|" + pinPath + L"|" + exePath + L"|" + relaunchIcon + (webApp ? L"|web" : L"") + (installedWebApp ? L"|pwa" : L"");
+    if ((pinPath.empty() || webApp) && !windows.empty()) {
+        const auto& window = *std::ranges::min_element(windows, std::less<HWND>{}, &TaskIconWindow::hwnd);
+        sig += L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(window.hwnd)) + L"|" + std::to_wstring(window.pid);
+    }
     return sig;
 }
 
@@ -215,6 +231,10 @@ public:
         PruneIcons();
         IconEntry& e = icons_[IconKey{key, px}];
         e.used = ++iconUse_;
+        if (e.have && e.lastSource && e.lastSource->exePath != source.exePath) {
+            e.have = false;
+            e.image = {};
+        }
         bool want = !e.requested;
         if (e.loading) {
             if (sig != e.sig) {
@@ -226,7 +246,7 @@ public:
             }
         } else {
             if (e.requested && e.sig != sig)
-                want = true; // identity changed (pinned, relaunched from elsewhere): refresh, keep showing the old one
+                want = true;
             if (e.requested && !e.have && e.sig == sig && GetTickCount64() - e.failedAt > kRetryFailedIconMs)
                 want = true;
         }
@@ -237,7 +257,7 @@ public:
             e.pendingSig.clear();
             e.pendingSource.reset();
             jobs_.push_back(Job{JobKind::Icon, key, px, sig, source.aumid, source.pinPath, source.exePath, source.relaunchIcon, source.relaunchName,
-                                source.webApp, source.hwnds});
+                                source.webApp, source.installedWebApp, source.windows});
             cv_.notify_one();
         }
         return e.have ? e.image : IconImage{};
@@ -297,7 +317,8 @@ public:
                 e.failedAt = 0;
                 e.loading = true;
                 jobs_.push_back(Job{JobKind::Icon, iconKey.key, iconKey.size, e.sig, e.lastSource->aumid, e.lastSource->pinPath, e.lastSource->exePath,
-                                    e.lastSource->relaunchIcon, e.lastSource->relaunchName, e.lastSource->webApp, e.lastSource->hwnds});
+                                    e.lastSource->relaunchIcon, e.lastSource->relaunchName, e.lastSource->webApp, e.lastSource->installedWebApp,
+                                    e.lastSource->windows});
                 woke = true;
             }
         }
@@ -452,7 +473,7 @@ private:
         bool hostOnly = false;
         bool ok = false;
         if (loader_) {
-            const TaskIconSource src{job.aumid, job.pinPath, job.exePath, job.relaunchIcon, job.relaunchName, job.webApp, job.hwnds};
+            const TaskIconSource src{job.aumid, job.pinPath, job.exePath, job.relaunchIcon, job.relaunchName, job.webApp, job.installedWebApp, job.windows};
             ok = loader_(src, job.size, img, hostOnly);
         } else {
             ok = LoadIconForJob(job, img, hostOnly);
@@ -460,7 +481,8 @@ private:
         QueryPerformanceCounter(&t1);
         QueryPerformanceFrequency(&f);
         if (!ok) {
-            const unsigned long long hwndVal = job.hwnds.empty() ? 0ULL : static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(job.hwnds.front()));
+            const unsigned long long hwndVal =
+                job.windows.empty() ? 0ULL : static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(job.windows.front().hwnd));
             Log(L"tasks: no icon for %s (hwnd=0x%llx exe=%d %.1f ms)", job.key.c_str(), hwndVal, !job.exePath.empty() ? 1 : 0,
                 static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart));
         }
@@ -480,7 +502,7 @@ private:
             if (e.sig != job.sig)
                 return;
             e.loading = false;
-            if (ok) {
+            if (ok && !e.pendingSource) {
                 changed = !e.have || (e.image.pixels != img.pixels && e.image.Bytes() != img.Bytes());
                 e.image = std::move(img);
                 e.have = true;
@@ -498,19 +520,8 @@ private:
                 e.failedAt = 0;
                 e.sig = std::move(nextSig);
                 e.lastSource = nextSource;
-                Job nextJob;
-                nextJob.kind = JobKind::Icon;
-                nextJob.key = job.key;
-                nextJob.size = job.size;
-                nextJob.sig = e.sig;
-                nextJob.aumid = nextSource.aumid;
-                nextJob.pinPath = nextSource.pinPath;
-                nextJob.exePath = nextSource.exePath;
-                nextJob.relaunchIcon = nextSource.relaunchIcon;
-                nextJob.relaunchName = nextSource.relaunchName;
-                nextJob.webApp = nextSource.webApp;
-                nextJob.hwnds = nextSource.hwnds;
-                jobs_.push_back(std::move(nextJob));
+                jobs_.push_back(Job{JobKind::Icon, job.key, job.size, e.sig, nextSource.aumid, nextSource.pinPath, nextSource.exePath, nextSource.relaunchIcon,
+                                    nextSource.relaunchName, nextSource.webApp, nextSource.installedWebApp, nextSource.windows});
                 notifyWorker = true;
             } else if (hostOnly && job.recheck < std::size(kWebIconRecheckMs)) {
                 Job again = job;

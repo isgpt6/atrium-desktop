@@ -3,7 +3,9 @@
 #include <dwmapi.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <string_view>
 
 namespace atrium {
 
@@ -26,13 +28,36 @@ bool IsRealDesktopHost(const StackWindow& w, const RECT& monitorRect)
            RectsIntersect(w.rect, monitorRect, ow, oh);
 }
 
-bool IsShellSurface(const std::wstring& cls) { return cls == L"Progman" || cls == L"WorkerW" || cls == L"Shell_TrayWnd" || cls == L"Shell_SecondaryTrayWnd"; }
+bool IsWidgetHelperWindow(std::wstring_view cls) { return cls == L"AtriumWidgetsLayerHelper" || cls == L"AtriumWidgetEditHost"; }
 
-bool IsTopmostAnchor(const StackWindow& w) { return w.visible && !w.cloaked && w.topmost && !w.widget && w.cls != L"Progman" && w.cls != L"WorkerW"; }
+bool IsShellSurface(std::wstring_view cls)
+{
+    static constexpr std::array<std::wstring_view, 13> kShellClasses = {
+        L"Progman",
+        L"WorkerW",
+        L"Shell_TrayWnd",
+        L"Shell_SecondaryTrayWnd",
+        L"NotifyIconOverflowWindow",
+        L"TopLevelWindowForOverflowXamlIsland",
+        L"Xaml_WindowedPopupClass",
+        L"XamlExplorerHostIslandWindow",
+        L"Windows.UI.Core.CoreWindow",
+        L"ApplicationFrameWindow",
+        L"ForegroundStaging",
+        L"MultitaskingViewFrame",
+        L"Shell_InputSwitchTopLevelWindow",
+    };
+    return std::ranges::find(kShellClasses, cls) != kShellClasses.end();
+}
+
+bool IsTopmostAnchor(const StackWindow& w)
+{
+    return w.visible && !w.cloaked && w.topmost && !w.widget && !w.sentinel && !IsWidgetHelperWindow(w.cls) && w.cls != L"Progman" && w.cls != L"WorkerW";
+}
 
 bool IsAppOnMonitor(const StackWindow& w, const RECT& monitorRect)
 {
-    if (!w.visible || w.cloaked || w.iconic || w.topmost || w.toolwindow || w.owned || w.clickThrough || w.ours || w.widget)
+    if (!w.visible || w.cloaked || w.iconic || w.topmost || w.toolwindow || w.owned || w.clickThrough || w.ours || w.widget || IsWidgetHelperWindow(w.cls))
         return false;
     if (w.cls == L"Progman" || w.cls == L"WorkerW" || w.cls == L"Shell_TrayWnd" || w.cls == L"Shell_SecondaryTrayWnd" || w.cls == L"Windows.UI.Core.CoreWindow")
         return false;
@@ -115,24 +140,15 @@ void ApplyTopmostFloor(const std::vector<HWND>& widgetHwnds, const WidgetStackPl
 {
     if (widgetHwnds.empty())
         return;
-    HWND resolvedAfter = ResolveTopmostFloorAfter(plan.topmostAnchors, topmostFloorHwnd);
-    if (resolvedAfter) {
-        for (HWND hw : widgetHwnds) {
-            bool ok = SetWindowPos(hw, resolvedAfter, 0, 0, 0, 0, kFlags) != FALSE;
-            if (ok && !(GetWindowLongPtrW(hw, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
-                SetWindowPos(hw, HWND_TOPMOST, 0, 0, 0, 0, kFlags);
-                ok = SetWindowPos(hw, resolvedAfter, 0, 0, 0, 0, kFlags) != FALSE;
-            }
-            if (ok)
-                resolvedAfter = hw;
-            else
-                swpErr = GetLastError();
-        }
-        return;
-    }
-    HWND after = HWND_TOPMOST;
+    // Enter the topmost band explicitly before ordering relative to another window.
+    // A non-topmost widget inserted after the last topmost window can otherwise stay below the desktop.
+    HWND after = ResolveTopmostFloorAfter(plan.topmostAnchors, topmostFloorHwnd);
     for (HWND hw : widgetHwnds) {
-        if (!SetWindowPos(hw, after, 0, 0, 0, 0, kFlags))
+        if (!(GetWindowLongPtrW(hw, GWL_EXSTYLE) & WS_EX_TOPMOST) && !SetWindowPos(hw, HWND_TOPMOST, 0, 0, 0, 0, kFlags)) {
+            swpErr = GetLastError();
+            continue;
+        }
+        if (after && (GetWindowLongPtrW(after, GWL_EXSTYLE) & WS_EX_TOPMOST) && !SetWindowPos(hw, after, 0, 0, 0, 0, kFlags))
             swpErr = GetLastError();
         after = hw;
     }
@@ -226,7 +242,7 @@ bool WidgetsAlreadyOrdered(const std::vector<StackWindow>& windows, const Widget
         if (plan.aboveDesktop.empty()) {
             // Only topmost windows sit above the desktop host; widgets must be below them all.
             for (size_t i = maxWidgetIdx; i-- > 0;)
-                if (!windows[i].widget && !windows[i].sentinel && windows[i].cls != L"AtriumWidgetsLayerHelper" && !windows[i].topmost)
+                if (!windows[i].widget && !windows[i].sentinel && !IsWidgetHelperWindow(windows[i].cls) && !windows[i].topmost)
                     return false;
             return true;
         }
@@ -239,9 +255,8 @@ bool WidgetsAlreadyOrdered(const std::vector<StackWindow>& windows, const Widget
     }
     if (lowestOverallIdx < windows.size())
         return minWidgetIdx > lowestOverallIdx;
-    return std::ranges::none_of(windows.begin() + ptrdiff_t(maxWidgetIdx + 1), windows.end(), [&](const StackWindow& w) {
-        return w.visible && !w.cloaked && !w.widget && !w.sentinel && w.cls != L"AtriumWidgetsLayerHelper";
-    });
+    return std::ranges::none_of(windows.begin() + ptrdiff_t(maxWidgetIdx + 1), windows.end(),
+                                [&](const StackWindow& w) { return w.visible && !w.cloaked && !w.widget && !w.sentinel && !IsWidgetHelperWindow(w.cls); });
 }
 
 } // namespace
@@ -282,7 +297,8 @@ WidgetStackPlan ComputeWidgetStackPlan(const std::vector<StackWindow>& windows, 
     for (size_t i = 0; fgRoot && i < windows.size(); ++i)
         if (windows[i].hwnd == fgRoot)
             fgIdx = i;
-    const bool fgIsApp = fgIdx < windows.size() && !fgIsHost && !fgIsOurs && !windows[fgIdx].ours && !IsShellSurface(windows[fgIdx].cls);
+    const bool fgIsHelper = fgIdx < windows.size() && IsWidgetHelperWindow(windows[fgIdx].cls);
+    const bool fgIsApp = fgIdx < windows.size() && !fgIsHost && !fgIsOurs && !windows[fgIdx].ours && !fgIsHelper && !IsShellSurface(windows[fgIdx].cls);
     plan.showDesktop = plan.desktopRaised && !scan.lowestAbove && !scan.fgIsAppOnMonitor && !fgIsApp;
     plan.topmostFloor = plan.showDesktop;
 
@@ -290,7 +306,7 @@ WidgetStackPlan ComputeWidgetStackPlan(const std::vector<StackWindow>& windows, 
     // whichever windows count as apps (#145, a window minimized or restoring).
     for (size_t i = desktopIdx < windows.size() ? desktopIdx : 0; i-- > 0;) {
         const StackWindow& w = windows[i];
-        if (w.widget || w.sentinel || w.cls == L"AtriumWidgetsLayerHelper")
+        if (w.widget || w.sentinel || IsWidgetHelperWindow(w.cls))
             continue;
         if (w.topmost) // the topmost band begins: nothing non-topmost above
             break;
@@ -328,6 +344,7 @@ std::vector<StackWindow> CollectStackSnapshot(const std::vector<HWND>& widgetHwn
         sw.cls = WindowClassOf(h);
         sw.visible = IsWindowVisible(h) != FALSE;
         sw.sentinel = sentinelHwnd && h == sentinelHwnd;
+        sw.widget = std::ranges::find(widgetHwnds, h) != widgetHwnds.end();
         // Hidden windows too: a widget placed below a topmost one would become topmost.
         sw.topmost = (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
         if (sw.visible) {
@@ -348,7 +365,6 @@ std::vector<StackWindow> CollectStackSnapshot(const std::vector<HWND>& widgetHwn
             sw.hasTitle = InternalGetWindowText(h, title, 2) > 0;
             sw.hasDefView = (sw.cls == L"Progman" || sw.cls == L"WorkerW") && FindWindowExW(h, nullptr, L"SHELLDLL_DefView", nullptr) != nullptr;
             sw.ours = pid == ownPid;
-            sw.widget = std::ranges::find(widgetHwnds, h) != widgetHwnds.end();
             GetWindowRect(h, &sw.rect);
         }
         windows.push_back(std::move(sw));

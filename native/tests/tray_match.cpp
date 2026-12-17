@@ -6,6 +6,9 @@
 
 #include <windows.h>
 
+#include <objbase.h>
+#include <wincodec.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -754,4 +757,246 @@ TEST(TrayMatchTest, SelectOpenExistingIconStrictPid)
     EXPECT_EQ(strictPicked->pid, 100u);
 }
 
+TEST(TrayMatchTest, CallbackZeroHostedIconDoesNotShadowExplorer)
+{
+    atrium::HostIcon hostIcon;
+    hostIcon.key = L"hwnd:0000000000001234:1";
+    hostIcon.hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(0x1234));
+    hostIcon.uid = 1;
+    hostIcon.callback = 0; // learned from NIM_MODIFY without NIF_MESSAGE
+    hostIcon.exe = L"c:\\apps\\chat.exe";
+    hostIcon.pid = 4242;
+    hostIcon.flashUntil = 999999;
+
+    atrium::TrayIcon expIcon;
+    expIcon.exe = L"c:\\apps\\chat.exe";
+    expIcon.tip = L"Chat";
+    expIcon.recordId = L"uid:4242:4660:1";
+    expIcon.shell = {900, 123456, 777};
+    expIcon.runtimeId = {42, 1, 2};
+    expIcon.promoted = true;
+    expIcon.matchMethod = L"geometry";
+
+    atrium::tray::HostedEntry entry{hostIcon.key, hostIcon.exe, L"Chat (Unread)", L"", L"", 1, true, 4242};
+    std::map<std::wstring, size_t> order;
+    std::map<uint64_t, std::pair<std::shared_ptr<const atrium::IconImage>, bool>> ink, newInk;
+    const atrium::TrayIcon built = atrium::tray_detail::BuildHostedIcon(hostIcon, entry, &expIcon, &expIcon, order, ink, newInk, 1000);
+    EXPECT_TRUE(built.hostKey.empty()) << "#317: callback==0 hosted icon must not route to SendHosted";
+    EXPECT_EQ(built.shell, expIcon.shell) << "#317: callback==0 icon keeps Explorer ShellSession instead of kHostShell{1,1,1}";
+    EXPECT_EQ(built.recordId, expIcon.recordId) << "#317: callback==0 icon keeps Explorer recordId";
+    EXPECT_EQ(built.runtimeId, expIcon.runtimeId) << "#317: callback==0 icon keeps Explorer runtimeId";
+    EXPECT_TRUE(built.flashing) << "#317: callback==0 icon still carries live flash state";
+    EXPECT_EQ(built.tip, L"Chat (Unread)");
+}
+
+TEST(TrayMatchTest, ResolveRecordArtworkSafeFallbackInElevatedSplit)
+{
+    using atrium::tray_detail::ResolveRecordArtworkForPrivilege;
+
+    // ElevatedSplit / DesktopAgent mode (allowAppIconResolve == false):
+    // never calls COM/shell app-icon resolution, falls back to privilege-safe PE extractor.
+    int appCalls = 0;
+    int safeCalls = 0;
+    EXPECT_EQ(ResolveRecordArtworkForPrivilege(
+                  false, [] { return false; },
+                  [&] {
+                      ++appCalls;
+                      return true;
+                  },
+                  [&] {
+                      ++safeCalls;
+                      return true;
+                  }),
+              Artwork::Application);
+    EXPECT_EQ(appCalls, 0);
+    EXPECT_EQ(safeCalls, 1);
+
+    appCalls = 0;
+    safeCalls = 0;
+    EXPECT_EQ(ResolveRecordArtworkForPrivilege(
+                  false, [] { return false; },
+                  [&] {
+                      ++appCalls;
+                      return true;
+                  },
+                  [&] {
+                      ++safeCalls;
+                      return false;
+                  }),
+              Artwork::Missing);
+    EXPECT_EQ(appCalls, 0);
+    EXPECT_EQ(safeCalls, 1);
+
+    // Snapshot present skips both COM and PE fallback.
+    appCalls = 0;
+    safeCalls = 0;
+    EXPECT_EQ(ResolveRecordArtworkForPrivilege(
+                  false, [] { return true; },
+                  [&] {
+                      ++appCalls;
+                      return true;
+                  },
+                  [&] {
+                      ++safeCalls;
+                      return true;
+                  }),
+              Artwork::Snapshot);
+    EXPECT_EQ(appCalls, 0);
+    EXPECT_EQ(safeCalls, 0);
+
+    // Allowed mode tries COM/shell app-icon first, only falling back to safe PE if it fails.
+    appCalls = 0;
+    safeCalls = 0;
+    EXPECT_EQ(ResolveRecordArtworkForPrivilege(
+                  true, [] { return false; },
+                  [&] {
+                      ++appCalls;
+                      return true;
+                  },
+                  [&] {
+                      ++safeCalls;
+                      return true;
+                  }),
+              Artwork::Application);
+    EXPECT_EQ(appCalls, 1);
+    EXPECT_EQ(safeCalls, 0);
+
+    appCalls = 0;
+    safeCalls = 0;
+    EXPECT_EQ(ResolveRecordArtworkForPrivilege(
+                  true, [] { return false; },
+                  [&] {
+                      ++appCalls;
+                      return false;
+                  },
+                  [&] {
+                      ++safeCalls;
+                      return true;
+                  }),
+              Artwork::Application);
+    EXPECT_EQ(appCalls, 1);
+    EXPECT_EQ(safeCalls, 1);
+}
+
+std::vector<BYTE> EncodeTestPng(UINT w, UINT h, uint8_t alpha)
+{
+    winrt::com_ptr<IWICImagingFactory> wic;
+    winrt::com_ptr<IStream> stream;
+    winrt::com_ptr<IWICBitmapEncoder> encoder;
+    winrt::com_ptr<IWICBitmapFrameEncode> frame;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put()))) ||
+        FAILED(CreateStreamOnHGlobal(nullptr, TRUE, stream.put())) || FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.put())) ||
+        FAILED(encoder->Initialize(stream.get(), WICBitmapEncoderNoCache)) || FAILED(encoder->CreateNewFrame(frame.put(), nullptr)) ||
+        FAILED(frame->Initialize(nullptr)) || FAILED(frame->SetSize(w, h)))
+        return {};
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    if (FAILED(frame->SetPixelFormat(&fmt)))
+        return {};
+    std::vector<BYTE> row(size_t(w) * 4, 0);
+    for (UINT x = 0; x < w; ++x) {
+        row[size_t(x) * 4 + 0] = 240;
+        row[size_t(x) * 4 + 1] = 128;
+        row[size_t(x) * 4 + 2] = 64;
+        row[size_t(x) * 4 + 3] = alpha;
+    }
+    for (UINT y = 0; y < h; ++y) {
+        if (FAILED(frame->WritePixels(1, UINT(row.size()), UINT(row.size()), row.data())))
+            return {};
+    }
+    if (FAILED(frame->Commit()) || FAILED(encoder->Commit()))
+        return {};
+    STATSTG stat{};
+    HGLOBAL mem = nullptr;
+    if (FAILED(stream->Stat(&stat, STATFLAG_NONAME)) || FAILED(GetHGlobalFromStream(stream.get(), &mem)) || !mem)
+        return {};
+    const size_t size = size_t(stat.cbSize.QuadPart);
+    const auto* ptr = static_cast<const BYTE*>(GlobalLock(mem));
+    if (!ptr)
+        return {};
+    std::vector<BYTE> out(ptr, ptr + size);
+    GlobalUnlock(mem);
+    return out;
+}
+
 } // namespace
+
+TEST(TrayMatchTest, DecodeIconSnapshotPngScalesOversizedAndRejectsInvalid)
+{
+    atrium::IconImage out;
+
+    const auto smallPng = EncodeTestPng(32, 32, 255);
+    ASSERT_FALSE(smallPng.empty());
+    EXPECT_TRUE(atrium::tray_detail::DecodeIconSnapshotPng(smallPng, out));
+    EXPECT_EQ(out.width, 32);
+    EXPECT_EQ(out.height, 32);
+    EXPECT_FALSE(out.Empty());
+
+    const auto squareOversized = EncodeTestPng(600, 600, 255);
+    ASSERT_FALSE(squareOversized.empty());
+    EXPECT_TRUE(atrium::tray_detail::DecodeIconSnapshotPng(squareOversized, out));
+    EXPECT_EQ(out.width, 256);
+    EXPECT_EQ(out.height, 256);
+    EXPECT_FALSE(out.Empty());
+
+    const auto rectOversized = EncodeTestPng(1000, 500, 255);
+    ASSERT_FALSE(rectOversized.empty());
+    EXPECT_TRUE(atrium::tray_detail::DecodeIconSnapshotPng(rectOversized, out));
+    EXPECT_EQ(out.width, 256);
+    EXPECT_EQ(out.height, 128);
+    EXPECT_FALSE(out.Empty());
+
+    const auto transparent = EncodeTestPng(32, 32, 0);
+    ASSERT_FALSE(transparent.empty());
+    EXPECT_FALSE(atrium::tray_detail::DecodeIconSnapshotPng(transparent, out));
+
+    const auto huge = EncodeTestPng(5000, 16, 255);
+    ASSERT_FALSE(huge.empty());
+    EXPECT_FALSE(atrium::tray_detail::DecodeIconSnapshotPng(huge, out));
+
+    EXPECT_FALSE(atrium::tray_detail::DecodeIconSnapshotPng({}, out));
+    const std::vector<BYTE> garbage = {0x89, 0x50, 0x4E, 0x47, 0x00, 0x01};
+    EXPECT_FALSE(atrium::tray_detail::DecodeIconSnapshotPng(garbage, out));
+}
+
+TEST(TrayMatchTest, FiltersBuiltInWin11StatusPlaceholders)
+{
+    const std::wstring explorer = L"C:\\Windows\\explorer.exe";
+    const std::wstring otherApp = L"C:\\Program Files\\Vendor\\app.exe";
+
+    EXPECT_TRUE(IsBuiltInShellStatusGuid(explorer, L"guid:{7820ae73-23e3-4229-82c1-e41cb67d5b9c}"));
+    EXPECT_TRUE(IsBuiltInShellStatusGuid(L"EXPLORER.EXE", L"{7820AE74-23E3-4229-82C1-E41CB67D5B9C}"));
+    EXPECT_TRUE(IsBuiltInShellStatusGuid(explorer, L" 7820ae77-23e3-4229-82c1-e41cb67d5b9c "));
+
+    EXPECT_FALSE(IsBuiltInShellStatusGuid(explorer, L"guid:{7820AE78-23E3-4229-82C1-E41CB67D5B9C}"))
+        << "#389: Safely Remove Hardware (7820AE78) must never be filtered";
+    EXPECT_FALSE(IsBuiltInShellStatusGuid(explorer, L"guid:{6DA68F06-00F1-4E6E-8158-7F1FFD4F9DB9}")) << "#389: Bluetooth (6DA68F06) must never be filtered";
+    EXPECT_FALSE(IsBuiltInShellStatusGuid(otherApp, L"guid:{7820AE73-23E3-4229-82C1-E41CB67D5B9C}")) << "#389: non-explorer executables must never be filtered";
+
+    auto makeExp = [&](size_t order, const std::wstring& guid, const std::wstring& tip) {
+        Record r;
+        r.id = std::to_wstring(order);
+        r.exe = explorer;
+        r.tip = tip;
+        r.identity = L"guid:" + guid;
+        r.live = true;
+        r.promoted = false;
+        r.order = order;
+        r.names = {tip};
+        return r;
+    };
+    Record nonExp = makeExp(4, L"{7820AE73-23E3-4229-82C1-E41CB67D5B9C}", L"ThirdParty");
+    nonExp.exe = otherApp;
+
+    const std::vector<Record> records{
+        makeExp(0, L"{7820AE73-23E3-4229-82C1-E41CB67D5B9C}", L"Network"),
+        makeExp(1, L"{7820AE74-23E3-4229-82C1-E41CB67D5B9C}", L"Volume"),
+        makeExp(2, L"{7820AE77-23E3-4229-82C1-E41CB67D5B9C}", L"Power"),
+        makeExp(3, L"{7820AE78-23E3-4229-82C1-E41CB67D5B9C}", L"Safely Remove Hardware"),
+        nonExp,
+    };
+
+    const Result res = Match({}, records);
+    ASSERT_EQ(res.items.size(), 2u) << "#389: live Network/Volume/Power explorer records filtered out";
+    EXPECT_EQ(res.items[0].record, 3u) << "Safely Remove Hardware remains visible";
+    EXPECT_EQ(res.items[1].record, 4u) << "non-explorer record remains visible";
+}

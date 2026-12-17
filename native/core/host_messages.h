@@ -29,11 +29,14 @@ constexpr UINT WM_ATRIUM_AGENT_DROP_FILES = WM_APP + 25;
 // Posted by the pipe thread (pick-apps): Launchpad chooses apps for the settings app. wParam: the pick's
 // id (SettingsServer::FinishPick), lParam: for what (PickPurpose).
 constexpr UINT WM_ATRIUM_PICK_APPS = WM_APP + 26;
-enum class PickPurpose { MenuBar, Stage };
+enum class PickPurpose { MenuBar, Stage, Dock };
 constexpr UINT WM_LISTENER_ACCESS = WM_APP + 27; // wParam 1: NotificationListener access is Allowed
 constexpr UINT WM_GAME_WATCH = WM_APP + 28;      // watched game process exited while paused/suppressed
-constexpr UINT WM_PERIPHERAL_BATTERIES = WM_APP + 29; // shared Bluetooth + 2.4 GHz HID batteries updated
-constexpr UINT WM_EARBUDS = WM_APP + 30;              // the earphones' session has a new reading
-constexpr UINT WM_PREVIEW_EARBUDS = WM_APP + 31;      // debug/preview trigger: show the earbuds card on screen
+constexpr UINT WM_JUMP_LIST_READY = WM_APP + 29; // lParam: async jump list payload ready for open GlassMenu
+constexpr UINT WM_OPEN_SETTINGS_QUEUED = WM_APP + 30; // host-owned queue wakeup for LifecycleServer open-settings
+constexpr UINT WM_TOAST_ACTIVATED = WM_APP + 31; // wParam: card ID, lParam: original toast action accepted
+constexpr UINT WM_PERIPHERAL_BATTERIES = WM_APP + 32; // shared Bluetooth + 2.4 GHz HID batteries updated
+constexpr UINT WM_EARBUDS = WM_APP + 33;              // the earphones' session has a new reading
+constexpr UINT WM_PREVIEW_EARBUDS = WM_APP + 34;      // debug/preview trigger: show the earbuds card on screen
 
 } // namespace atrium

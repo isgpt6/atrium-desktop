@@ -2,8 +2,11 @@
 #pragma once
 
 #include "icon_image.h"
+#include "shell/messengers.h"
 
 #include <windows.h>
+#include <dwmapi.h>
+#include <shlwapi.h>
 
 #include <algorithm>
 #include <array>
@@ -190,6 +193,145 @@ inline bool IsWebApp(const std::wstring& aumid, const std::wstring& command)
     return id.find(L"_crx_") != std::wstring::npos || cmd.find(L"--app-id=") != std::wstring::npos || cmd.find(L"--app=") != std::wstring::npos;
 }
 
+// An installed browser PWA (Chrome/Edge _crx_* or --app-id=), unlike a transient --app=<url> site window.
+inline bool IsInstalledWebApp(const std::wstring& aumid, const std::wstring& command = {})
+{
+    const std::wstring id = Lower(aumid), cmd = Lower(command);
+    return id.find(L"_crx_") != std::wstring::npos || cmd.find(L"--app-id=") != std::wstring::npos;
+}
+
+inline size_t TaskKeyPidSuffixPos(std::wstring_view key, uint32_t* pidOut = nullptr)
+{
+    const size_t pos = key.rfind(L"#pid:");
+    if (pos == std::wstring_view::npos)
+        return std::wstring_view::npos;
+    const std::wstring_view tail = key.substr(pos + 5);
+    if (tail.empty())
+        return std::wstring_view::npos;
+    uint64_t val = 0;
+    for (wchar_t ch : tail) {
+        if (ch < L'0' || ch > L'9')
+            return std::wstring_view::npos;
+        val = val * 10 + static_cast<uint64_t>(ch - L'0');
+        if (val > UINT32_MAX)
+            return std::wstring_view::npos;
+    }
+    if (pidOut)
+        *pidOut = static_cast<uint32_t>(val);
+    return pos;
+}
+
+inline std::wstring BaseTaskKey(std::wstring_view key)
+{
+    const size_t pos = TaskKeyPidSuffixPos(key);
+    return std::wstring(pos == std::wstring_view::npos ? key : key.substr(0, pos));
+}
+
+inline uint32_t TaskKeyPid(std::wstring_view key)
+{
+    uint32_t pid = 0;
+    return TaskKeyPidSuffixPos(key, &pid) != std::wstring_view::npos ? pid : 0;
+}
+
+inline std::wstring InstanceTaskKey(std::wstring_view baseKey, uint32_t pid)
+{
+    std::wstring base = BaseTaskKey(baseKey);
+    if (pid != 0 && IsMultiInstanceMessenger(base))
+        return base + L"#pid:" + std::to_wstring(pid);
+    return base;
+}
+
+struct PinBindCandidate {
+    int pinIndex = -1;
+    uint32_t pid = 0;
+    uint64_t created = 0;
+};
+
+namespace task_rules_detail {
+
+template<class AliveFn> inline void PreserveLiveBoundPinSlots(const std::vector<bool>& isMultiPin, const std::vector<PinBindCandidate>& candidates,
+                                                              std::vector<uint32_t>& boundPid, std::vector<uint64_t>& boundCreated, std::vector<bool>& claimed,
+                                                              AliveFn&& isAlive)
+{
+    for (size_t i = 0; i < isMultiPin.size(); ++i) {
+        if (!isMultiPin[i] || boundPid[i] == 0) {
+            boundPid[i] = 0;
+            boundCreated[i] = 0;
+            continue;
+        }
+        bool inScan = false;
+        bool createdMismatch = false;
+        for (const auto& c : candidates) {
+            if (c.pinIndex == static_cast<int>(i) && c.pid == boundPid[i]) {
+                if (boundCreated[i] != 0 && c.created != 0 && c.created != boundCreated[i]) {
+                    createdMismatch = true;
+                    break;
+                }
+                inScan = true;
+                if (boundCreated[i] == 0 && c.created != 0)
+                    boundCreated[i] = c.created;
+                break;
+            }
+        }
+        if (createdMismatch || (!inScan && !isAlive(i, boundPid[i], boundCreated[i]))) {
+            boundPid[i] = 0;
+            boundCreated[i] = 0;
+        } else {
+            claimed[i] = true;
+        }
+    }
+}
+
+inline bool TryAssignUnboundPinSlot(int pinIndex, const std::vector<PinBindCandidate>& candidates, const std::vector<uint32_t>& boundPid,
+                                    const std::vector<bool>& claimed, uint32_t& outPid, uint64_t& outCreated)
+{
+    auto pidTaken = [&](uint32_t pid) {
+        for (size_t j = 0; j < claimed.size(); ++j)
+            if (claimed[j] && boundPid[j] == pid)
+                return true;
+        return false;
+    };
+    bool found = false;
+    uint32_t bestPid = 0;
+    uint64_t bestCreated = 0;
+    for (const auto& c : candidates) {
+        if (c.pinIndex != pinIndex || c.pid == 0 || pidTaken(c.pid))
+            continue;
+        const uint64_t cOrder = c.created != 0 ? c.created : UINT64_MAX;
+        const uint64_t bOrder = bestCreated != 0 ? bestCreated : UINT64_MAX;
+        if (!found || cOrder < bOrder || (cOrder == bOrder && c.pid < bestPid)) {
+            found = true;
+            bestPid = c.pid;
+            bestCreated = c.created;
+        }
+    }
+    if (!found)
+        return false;
+    outPid = bestPid;
+    outCreated = bestCreated;
+    return true;
+}
+
+} // namespace task_rules_detail
+
+// Pre-pass for multi-instance messengers (WeChat / QQ): preserves live bound PIDs (even when
+// hidden in the tray), clears dead ones, and deterministically assigns unbound pinned slots
+// to remaining running instances by (created, pid).
+template<class AliveFn> inline void AssignMultiInstancePinSlots(const std::vector<bool>& isMultiPin, const std::vector<PinBindCandidate>& candidates,
+                                                                std::vector<uint32_t>& boundPid, std::vector<uint64_t>& boundCreated, AliveFn&& isAlive)
+{
+    const size_t n = isMultiPin.size();
+    boundPid.resize(n, 0);
+    boundCreated.resize(n, 0);
+    std::vector<bool> claimed(n, false);
+    task_rules_detail::PreserveLiveBoundPinSlots(isMultiPin, candidates, boundPid, boundCreated, claimed, std::forward<AliveFn>(isAlive));
+    for (size_t i = 0; i < n; ++i) {
+        if (isMultiPin[i] && boundPid[i] == 0 &&
+            task_rules_detail::TryAssignUnboundPinSlot(static_cast<int>(i), candidates, boundPid, claimed, boundPid[i], boundCreated[i]))
+            claimed[i] = true;
+    }
+}
+
 inline std::wstring TrimWs(std::wstring_view s)
 {
     size_t start = 0;
@@ -280,6 +422,14 @@ inline bool IsHostRelaunchIcon(const std::wstring& relaunchIcon)
     return file.ends_with(L".exe") || file.ends_with(L"profile.ico");
 }
 
+// True only for transient --app=<url> browser site windows (not installed _crx_ / --app-id= PWAs)
+// whose relaunch icon still names the browser host or profile icon.
+inline bool ShouldUseSiteWindowLiveIcon(bool webApp, const std::wstring& aumid, const std::wstring& relaunchIcon, const std::wstring& relaunchCommand = {},
+                                        bool installedWebApp = false)
+{
+    return webApp && !installedWebApp && !IsInstalledWebApp(aumid, relaunchCommand) && IsHostRelaunchIcon(relaunchIcon);
+}
+
 inline std::wstring NormalizePathLower(std::wstring s)
 {
     for (wchar_t& ch : s) {
@@ -350,6 +500,27 @@ inline bool StemsSharePrefix(std::wstring_view stemA, std::wstring_view stemB, s
     return (stemA.size() >= minPrefixLen && stemB.starts_with(stemA)) || (stemB.size() >= minPrefixLen && stemA.starts_with(stemB));
 }
 
+// Squirrel installs each update under the same application's app-<version> folder.
+inline std::wstring_view VersionedAppRoot(std::wstring_view path)
+{
+    const auto end = path.rfind(L'\\');
+    const auto dir = path.rfind(L"\\app-");
+    if (dir == std::wstring_view::npos || end == std::wstring_view::npos || end <= dir + 5)
+        return {};
+    const auto version = path.substr(dir + 5, end - dir - 5);
+    if (version.find(L'.') == std::wstring_view::npos || version.find_first_not_of(L"0123456789.") != std::wstring_view::npos)
+        return {};
+    return path.substr(0, dir);
+}
+
+inline bool UsePinnedIdentity(const std::wstring& path, bool webApp)
+{
+    if (webApp || path.empty())
+        return false;
+    const wchar_t* name = PathFindFileNameW(path.c_str());
+    return _wcsicmp(name, L"chrome.exe") == 0 || _wcsicmp(name, L"msedge.exe") == 0 || _wcsicmp(name, L"explorer.exe") == 0;
+}
+
 inline bool PinMatchesSubdirLauncherExe(const std::wstring& pinExePath, const std::wstring& winExePath)
 {
     if (pinExePath.empty() || winExePath.empty())
@@ -378,9 +549,20 @@ inline bool PinMatchesSubdirLauncherExe(const std::wstring& pinExePath, const st
                 return true;
         }
     }
+    if (pinStem == winStem) {
+        const auto root = VersionedAppRoot(pinLower);
+        if (!root.empty() && root == VersionedAppRoot(winLower))
+            return true;
+    }
     const std::wstring pinRoot = WpsVersionRoot(pinLower, pinStem);
     const std::wstring winRoot = WpsVersionRoot(winLower, winStem);
     return !pinRoot.empty() && pinRoot == winRoot;
+}
+
+// Win+D can cloak a full-screen player without minimizing it. Never admit a prelaunched app or a window from another desktop.
+inline bool KeepCloakedTask(DWORD cloak, bool knownWindow, bool iconic, bool currentDesktop)
+{
+    return cloak == DWM_CLOAKED_SHELL && (knownWindow || iconic) && currentDesktop;
 }
 
 inline bool IsTaskbarWindowCandidate(LONG_PTR style, LONG_PTR exStyle, bool hasOwner, bool iconic, LONG width, LONG height)
@@ -404,6 +586,19 @@ inline bool IsTaskbarWindowCandidate(LONG_PTR style, LONG_PTR exStyle, bool hasO
 inline bool IsValidIconImage(const IconImage& img)
 {
     return img.width > 0 && img.height > 0 && img.ByteSize() >= static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4;
+}
+
+inline bool HasVisibleIconPixels(const IconImage& img)
+{
+    if (!IsValidIconImage(img))
+        return false;
+    const uint8_t* data = img.Data();
+    const size_t totalBytes = static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4;
+    for (size_t i = 3; i < totalBytes; i += 4) {
+        if (data[i] != 0)
+            return true;
+    }
+    return false;
 }
 
 inline std::array<double, 4> SampleIconCell(const IconImage& img, int gx, int gy, int grid)
@@ -703,6 +898,23 @@ inline std::string SelectPackagedAppIdFromManifest(std::string_view xml, std::st
     return bestAny;
 }
 
+// Explorer can show its first folder behind the window that was active at the click.
+// Consume the request once, and never follow the user to another foreground window.
+struct ExplorerLaunchFocus {
+    HWND previous = nullptr;
+    ULONGLONG deadline = 0;
+
+    bool Take(HWND foreground, HWND folder, ULONGLONG now)
+    {
+        if (foreground != previous || now >= deadline)
+            previous = nullptr;
+        if (!previous || !folder)
+            return false;
+        previous = nullptr;
+        return true;
+    }
+};
+
 // Bounded exponential backoff for re-identifying live top-level windows whose
 // initial process/app-id lookup returned empty (startup race / transient block).
 struct TaskReidentifyPolicy {
@@ -737,5 +949,17 @@ struct TaskReidentifyPolicy {
 };
 
 inline bool NeedsTaskReidentify(bool hasAumid, bool hasExePath) { return !hasAumid && !hasExePath; }
+
+// When WM_SYSCOMMAND(SC_MINIMIZE) times out or is ignored by a custom-frame app (e.g. ChatGPT/Codex),
+// fall back to ShowWindowAsync(SW_MINIMIZE) unless the window already minimized, hid to tray, or is
+// blocked by a modal dialog.
+inline bool ShouldFallbackMinimizeAfterSysCommand(bool sent, bool validWindow, bool visible, bool iconic, bool enabled, bool sameActivePopup)
+{
+    if (!validWindow || !visible || iconic)
+        return false;
+    if (!sent)
+        return true;
+    return enabled && sameActivePopup;
+}
 
 } // namespace atrium

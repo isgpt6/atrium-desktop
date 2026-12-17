@@ -2,9 +2,11 @@
 #include "shell/tray_model.h"
 
 #include "log.h"
+#include "shell/messengers.h"
 #include "shell/shell_icon.h"
 #include "shell/shell_taskbar.h"
 #include "shell/task_model.h"
+#include "shell/tray_host_wire.h"
 #include "shell/tray_image.h"
 #include "shell/tray_match.h"
 #include "win32_path.h"
@@ -18,6 +20,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <set>
@@ -28,8 +31,7 @@ namespace atrium {
 namespace {
 
 constexpr int kIconPx = 64;
-constexpr size_t kMaxHostNames = 128;
-constexpr size_t kMaxHostNamesAttempted = 512;
+constexpr size_t kMaxHostNames = 256;
 using InkCache = std::map<uint64_t, std::pair<std::shared_ptr<const IconImage>, bool>>;
 using HostNameMap = std::map<std::wstring, std::pair<std::wstring, std::wstring>>;
 
@@ -63,30 +65,6 @@ std::wstring ResolveKnownFolder(const std::wstring& path)
         return path;
     std::wstring out = SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &base)) ? std::wstring(base) + path.substr(38) : path;
     return CoTaskMemFree(base), out;
-}
-
-bool DecodePng(const std::vector<BYTE>& bytes, IconImage& out)
-{
-    winrt::com_ptr<IWICImagingFactory> wic;
-    winrt::com_ptr<IWICBitmapDecoder> decoder;
-    winrt::com_ptr<IWICBitmapFrameDecode> frame;
-    winrt::com_ptr<IWICFormatConverter> conv;
-    winrt::com_ptr<IStream> stream;
-    stream.attach(SHCreateMemStream(bytes.data(), UINT(bytes.size())));
-    if (!stream || FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put()))) ||
-        FAILED(wic->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.put())) || FAILED(decoder->GetFrame(0, frame.put())) ||
-        FAILED(wic->CreateFormatConverter(conv.put())) ||
-        FAILED(conv->Initialize(frame.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
-        return false;
-    UINT w = 0, h = 0;
-    conv->GetSize(&w, &h);
-    std::vector<uint8_t> px(w && h && w <= 512 && h <= 512 ? size_t(w) * h * 4 : 0);
-    if (px.empty() || FAILED(conv->CopyPixels(nullptr, w * 4, UINT(px.size()), px.data())))
-        return false;
-    for (size_t i = 3; i < px.size(); i += 4)
-        if (px[i])
-            return (out = IconImage::FromBgra(int(w), int(h), std::move(px))), true;
-    return false;
 }
 
 std::vector<tray_detail::Record> ReadRecords(bool& ordered)
@@ -201,14 +179,31 @@ std::map<std::wstring, Program> RunningPrograms()
     return out;
 }
 
+bool QueryExplorerIconRect(HWND h, UINT uid, const GUID* guid, RECT& rect, ShellProbe& probe)
+{
+    const ULONGLONG now = GetTickCount64();
+    const bool reprobe = now - probe.lastProbeMs >= 500;
+    if (!probe.responsive || !probe.shell || IsHungAppWindow(probe.shell) || (reprobe && !ShellResponsive(probe.shell, 500))) {
+        probe.responsive = false;
+        return false;
+    }
+    if (reprobe)
+        probe.lastProbeMs = now;
+    bool timedOut = false;
+    if (tray_wire::QueryShellIconRect(probe.shell, h, uid, guid, rect, 500, &timedOut))
+        return true;
+    if (timedOut || IsHungAppWindow(probe.shell))
+        probe.responsive = false;
+    return false;
+}
+
 bool HasIcon(const std::vector<HWND>& windows, UINT uid, RECT& bounds, std::wstring& identity, ShellProbe& probe, std::set<std::pair<HWND, UINT>>& claimed)
 {
     for (HWND h : windows) {
         if (!probe.responsive)
             return false;
-        NOTIFYICONIDENTIFIER id{sizeof(id), h, uid, GUID_NULL};
         RECT r{};
-        if (claimed.contains({h, uid}) || FAILED(ShellNotifyIconRect(id, r, probe)))
+        if (claimed.contains({h, uid}) || !QueryExplorerIconRect(h, uid, nullptr, r, probe))
             continue;
         bounds = r;
         DWORD pid = 0;
@@ -226,9 +221,8 @@ const Program* ProbeLiveIcon(const tray_detail::Record& record, const std::map<s
     const auto exact = running.find(record.exe);
     const Program& primary = exact == running.end() ? kEmpty : exact->second;
     if (record.guid != GUID_NULL) {
-        NOTIFYICONIDENTIFIER id{sizeof(id), nullptr, 0, record.guid};
         wchar_t guid[40]{};
-        if (FAILED(ShellNotifyIconRect(id, bounds, probe)) || !StringFromGUID2(record.guid, guid, 40))
+        if (!QueryExplorerIconRect(nullptr, 0, &record.guid, bounds, probe) || !StringFromGUID2(record.guid, guid, 40))
             return nullptr;
         return (identity = L"guid:" + std::wstring(guid)), &primary;
     }
@@ -252,7 +246,8 @@ std::pair<std::wstring, std::wstring> ExeVersionNames(const std::wstring& path, 
 {
     if (path.empty() || tray::IsShellExplorerExe(path))
         return {};
-    if (cache.size() > 512)
+    constexpr size_t kMaxVersionCache = 256;
+    if (cache.size() >= kMaxVersionCache)
         cache.clear();
     auto [it, fresh] = cache.try_emplace(path);
     if (fresh)
@@ -311,15 +306,17 @@ void ResolveRecordPicture(const tray_detail::Record& r, const std::wstring& reco
         return;
     IconImage img;
     const auto art = tray_detail::ResolveRecordArtworkForPrivilege(
-        allowAppIconResolve, [&] { return !r.png.empty() && DecodePng(r.png, img); }, [&] { return ResolveRecordAppIcon(r, recordId, img); });
+        allowAppIconResolve, [&] { return tray_detail::DecodeIconSnapshotPng(r.png, img); }, [&] { return ResolveRecordAppIcon(r, recordId, img); },
+        [&] { return !tray::IsShellExplorerExe(r.exe) && LoadEmbeddedExeIconSafe(r.exe, kIconPx, img); });
     if (art == tray::Artwork::Missing)
         img = {};
     pic.version = ++nextImageVersion, pic.exe = r.exe, pic.snapshot = r.png, pic.allowAppIcon = allowAppIconResolve;
-    Log(L"tray: artwork identity=%s source=%s version=%llu bytes=%zu", recordId.c_str(),
+    const wchar_t* const logId = recordId.empty() ? r.id.c_str() : recordId.c_str();
+    Log(L"tray: artwork identity=%s source=%s version=%llu bytes=%zu allowApp=%d", logId,
         art == tray::Artwork::Snapshot    ? L"snapshot" :
         art == tray::Artwork::Application ? L"application" :
                                             L"missing",
-        pic.version, r.png.size());
+        pic.version, r.png.size(), allowAppIconResolve ? 1 : 0);
     std::tie(pic.inked, pic.inkedOnLight) = tray_detail::MakeInked(img);
     if (pic.inked)
         Log(L"tray: %s draws a %s glyph: it follows the ink", PathFindFileNameW(r.exe.c_str()), pic.inkedOnLight ? L"white" : L"black");
@@ -397,6 +394,52 @@ std::vector<TrayIcon> MergeSnapshotIcons(const std::vector<TrayIcon>& explorer, 
 } // namespace
 
 namespace tray_detail {
+namespace {
+
+void CollectExtraMultiInstanceRecords(const Record& r, const tray::Record& value, const std::map<std::wstring, Program>& running,
+                                      const std::map<std::wstring, std::vector<std::wstring>>& labels, HostNameMap& version, ShellProbe& probe,
+                                      std::set<std::pair<HWND, UINT>>& claimed, std::vector<Record>& extraRecords, std::vector<tray::Record>& extraRs)
+{
+    if (r.guid != GUID_NULL || !r.hasUid || !IsMultiInstanceMessenger(r.exe))
+        return;
+    std::set<DWORD> seenPids;
+    if (const DWORD firstPid = tray::RecordPid(value.identity))
+        seenPids.insert(firstPid);
+    for (;;) {
+        RECT extraBounds{};
+        std::wstring extraIdentity;
+        const Program* extraMatched = ProbeLiveIcon(r, running, extraBounds, extraIdentity, probe, claimed);
+        if (!extraMatched)
+            break;
+        const DWORD extraPid = tray::RecordPid(extraIdentity);
+        if (extraPid == 0 || !seenPids.insert(extraPid).second)
+            continue;
+        Record extraRec = r;
+        extraRec.id = r.id + L"#pid:" + std::to_wstring(extraPid);
+        tray::Record extraVal{
+            extraRec.id, extraRec.exe,      extraRec.tip,   extraIdentity,
+            true,        extraRec.promoted, extraRec.order, tray::Rect{extraBounds.left, extraBounds.top, extraBounds.right, extraBounds.bottom}};
+        FillRecordNames(extraRec.exe, *extraMatched, extraRec.tip, extraRec.id, labels, version, extraVal.names, extraVal.firstTitle);
+        extraRecords.push_back(std::move(extraRec));
+        extraRs.push_back(std::move(extraVal));
+    }
+}
+
+void AppendUnmatchedButtonPrograms(const std::vector<tray::Record>& rs, const tray::Result& initial, const std::map<std::wstring, Program>& running,
+                                   const std::map<std::wstring, std::vector<std::wstring>>& labels, HostNameMap& version, std::vector<tray::Program>& ps)
+{
+    if (std::ranges::none_of(initial.items, [](const auto& item) { return item.button != tray::kNone && item.record == tray::kNone; }))
+        return;
+    for (const auto& [path, program] : running) {
+        if (path.empty() || path[0] == L'|' || tray::IsShellExplorerExe(path) || program.windows.empty() || tray_detail::HasUnmatchedLive(rs, initial, path))
+            continue;
+        tray::Program value{path};
+        FillRecordNames(path, program, {}, {}, labels, version, value.names, value.firstTitle);
+        ps.push_back(std::move(value));
+    }
+}
+
+} // namespace
 
 std::vector<int> MatchButtons(std::vector<Found>& buttons, std::vector<Record>& records, bool& ordered, const std::vector<PinnedApp>& apps,
                               ReadDiagnostics* diagnostics)
@@ -416,30 +459,33 @@ std::vector<int> MatchButtons(std::vector<Found>& buttons, std::vector<Record>& 
     std::vector<tray::Record> rs;
     ShellProbe probe;
     std::set<std::pair<HWND, UINT>> claimed;
-    for (auto& r : records) {
+    const size_t initialRecords = records.size();
+    std::vector<Record> extraRecords;
+    std::vector<tray::Record> extraRs;
+    for (size_t ri = 0; ri < initialRecords; ++ri) {
+        auto& r = records[ri];
         tray::Record value{r.id, r.exe, r.tip, {}, false, r.promoted, r.order};
+        const std::wstring guid = GuidString(r.guid);
+        if (tray::IsBuiltInShellStatusGuid(r.exe, guid.empty() ? r.id : guid)) {
+            rs.push_back(std::move(value));
+            continue;
+        }
         RECT bounds{};
         const Program* matched = ProbeLiveIcon(r, running, bounds, value.identity, probe, claimed);
         value.live = matched != nullptr, value.bounds = rect(bounds);
         if (matched) {
             if (r.packageFamily.empty() && !matched->packageFamily.empty())
                 r.packageFamily = matched->packageFamily;
-            const std::wstring guid = GuidString(r.guid);
             FillRecordNames(r.exe, *matched, r.tip, guid.empty() ? r.id : guid, labels, version, value.names, value.firstTitle);
+            CollectExtraMultiInstanceRecords(r, value, running, labels, version, probe, claimed, extraRecords, extraRs);
         }
         rs.push_back(std::move(value));
     }
+    records.insert(records.end(), std::make_move_iterator(extraRecords.begin()), std::make_move_iterator(extraRecords.end()));
+    rs.insert(rs.end(), std::make_move_iterator(extraRs.begin()), std::make_move_iterator(extraRs.end()));
     std::vector<tray::Program> ps;
     const auto initial = tray::Match(bs, rs);
-    const bool needPrograms = std::ranges::any_of(initial.items, [](const auto& item) { return item.button != tray::kNone && item.record == tray::kNone; });
-    for (const auto& [path, program] : running) {
-        if (!needPrograms || path.empty() || path[0] == L'|' || tray::IsShellExplorerExe(path) || program.windows.empty() ||
-            tray_detail::HasUnmatchedLive(rs, initial, path))
-            continue;
-        tray::Program value{path};
-        FillRecordNames(path, program, {}, {}, labels, version, value.names, value.firstTitle);
-        ps.push_back(std::move(value));
-    }
+    AppendUnmatchedButtonPrograms(rs, initial, running, labels, version, ps);
     const auto result = tray::Match(bs, rs, ps);
     tray_detail::FillDiagnostics(rs, result, diagnostics);
     std::vector<int> match;
@@ -471,6 +517,52 @@ std::vector<int> MatchButtons(std::vector<Found>& buttons, std::vector<Record>& 
     return match;
 }
 
+bool DecodeIconSnapshotPng(const std::vector<BYTE>& bytes, IconImage& out)
+{
+    constexpr UINT kMaxPngInputDim = 4096;
+    constexpr UINT kMaxPngDirectDim = 512;
+    constexpr UINT kDownscalePngDim = 256;
+    if (bytes.empty() || bytes.size() > (1u << 20))
+        return false;
+    winrt::com_ptr<IWICImagingFactory> wic;
+    winrt::com_ptr<IWICBitmapDecoder> decoder;
+    winrt::com_ptr<IWICBitmapFrameDecode> frame;
+    winrt::com_ptr<IWICFormatConverter> conv;
+    winrt::com_ptr<IStream> stream;
+    stream.attach(SHCreateMemStream(bytes.data(), UINT(bytes.size())));
+    if (!stream || FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put()))) ||
+        FAILED(wic->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.put())) || FAILED(decoder->GetFrame(0, frame.put())))
+        return false;
+    UINT w = 0, h = 0;
+    if (FAILED(frame->GetSize(&w, &h)) || !w || !h || w > kMaxPngInputDim || h > kMaxPngInputDim)
+        return false;
+    winrt::com_ptr<IWICBitmapSource> source = frame;
+    if (w > kMaxPngDirectDim || h > kMaxPngDirectDim) {
+        const double scale = double(kDownscalePngDim) / double((std::max)(w, h));
+        const UINT outW = (std::max)(1u, UINT(std::lround(double(w) * scale)));
+        const UINT outH = (std::max)(1u, UINT(std::lround(double(h) * scale)));
+        winrt::com_ptr<IWICBitmapScaler> scaler;
+        if (FAILED(wic->CreateBitmapScaler(scaler.put())) || FAILED(scaler->Initialize(source.get(), outW, outH, WICBitmapInterpolationModeHighQualityCubic)))
+            return false;
+        source = scaler;
+        w = outW;
+        h = outH;
+    }
+    if (FAILED(wic->CreateFormatConverter(conv.put())) ||
+        FAILED(conv->Initialize(source.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        return false;
+    std::vector<uint8_t> px(size_t(w) * h * 4);
+    if (px.empty() || FAILED(conv->CopyPixels(nullptr, w * 4, UINT(px.size()), px.data())))
+        return false;
+    for (size_t i = 3; i < px.size(); i += 4) {
+        if (px[i]) {
+            out = IconImage::FromBgra(int(w), int(h), std::move(px));
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace tray_detail
 
 TrayModel::TrayModel(HWND notify, UINT msg, std::function<std::vector<PinnedApp>()> appNames)
@@ -478,9 +570,9 @@ TrayModel::TrayModel(HWND notify, UINT msg, std::function<std::vector<PinnedApp>
       msg_(msg),
       appNames_(std::move(appNames)),
       stopEvent_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
-      snapshot_(std::make_shared<const std::vector<TrayIcon>>()),
-      thread_([this] { Worker(); })
+      snapshot_(std::make_shared<const std::vector<TrayIcon>>())
 {
+    thread_ = std::thread([this] { Worker(); });
 }
 
 TrayModel::~TrayModel()
@@ -556,18 +648,10 @@ void TrayModel::RunMetaJob(const std::vector<std::wstring>& exes)
         return;
     {
         std::lock_guard g(mutex_);
-        for (auto& [exe, meta] : resolved) {
-            if (hostNamesAttempted_.insert(exe).second) {
-                hostNamesAttemptedOrder_.push_back(exe);
-                if (hostNamesAttemptedOrder_.size() > kMaxHostNamesAttempted)
-                    hostNamesAttempted_.erase(hostNamesAttemptedOrder_.front()), hostNamesAttemptedOrder_.pop_front();
-            }
-            hostNames_[exe] = std::move(meta), hostNameTouch_[exe] = ++hostNameGen_;
-        }
-        while (hostNames_.size() > kMaxHostNames) {
-            auto oldest = std::ranges::min_element(hostNames_, [&](const auto& a, const auto& b) { return hostNameTouch_[a.first] < hostNameTouch_[b.first]; });
-            hostNameTouch_.erase(oldest->first), hostNames_.erase(oldest);
-        }
+        if (hostNames_.size() >= kMaxHostNames)
+            hostNames_.clear();
+        for (auto& [exe, meta] : resolved)
+            hostNames_[exe] = std::move(meta);
     }
     RebuildSnapshot(false);
 }
@@ -604,10 +688,7 @@ void TrayModel::RebuildSnapshot(bool forceNotify)
     bool changed = false;
     {
         std::lock_guard g(mutex_);
-        for (const auto& h : hosted)
-            if (!h.exe.empty() && hostNames_.contains(h.exe))
-                hostNameTouch_[h.exe] = ++hostNameGen_;
-        std::erase_if(missingMetaExes, [&](const std::wstring& exe) { return hostNames_.contains(exe) || hostNamesAttempted_.contains(exe); });
+        std::erase_if(missingMetaExes, [&](const std::wstring& exe) { return hostNames_.contains(exe); });
         if (!missingMetaExes.empty())
             EnqueueMetaJobLocked(std::move(missingMetaExes));
         if ((agent ? (desktopAgent_.load() == agent) : (host_.get() == hostPtr)) && !newInk.empty()) {
@@ -714,6 +795,8 @@ void TrayModel::Worker()
         Job job;
         if (!DequeueWorkerJob(ws, job))
             break;
+        if (job.remote && DispatchRemote(job))
+            continue;
         if (job.resolveMeta) {
             RunMetaJob(job.metaExes);
             continue;

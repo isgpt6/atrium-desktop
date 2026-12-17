@@ -51,8 +51,12 @@ void TaskModel::Impl::Launch(const std::wstring& key)
                 return;
             }
         auto m = meta.find(key);
-        if (m != meta.end() && openExisting && Lower(PathFindFileNameW(m->second.source.exePath.c_str())) != L"explorer.exe" &&
-            openExisting(m->second.source.exePath)) {
+        const uint32_t targetPid = task && task->pid ? task->pid : (m != meta.end() ? m->second.pid : 0);
+        const std::wstring openTarget =
+            (m != meta.end() && targetPid != 0 && (IsMultiInstanceMessenger(m->second.source.exePath) || IsMultiInstanceMessenger(m->second.source.aumid))) ?
+                InstanceTaskKey(m->second.source.exePath, targetPid) :
+                (m != meta.end() ? m->second.source.exePath : std::wstring{});
+        if (m != meta.end() && openExisting && Lower(PathFindFileNameW(m->second.source.exePath.c_str())) != L"explorer.exe" && openExisting(openTarget)) {
             // Its tray icon was clicked (an app running in the background). Most open their
             // window then; one that does not within a moment is started as its pin starts it
             // (a single-instance app then shows its window) instead of the click doing nothing (#15).
@@ -73,7 +77,7 @@ void TaskModel::Impl::Launch(const std::wstring& key)
         auto m = meta.find(key);
         const std::wstring exe = m != meta.end() ? m->second.source.exePath : std::wstring{};
         const bool wasRunning = !exe.empty() && detail::ProcessRuns(exe);
-        if (detail::ExecTaskLaunch(plan->file, plan->args, plan->dir) && wasRunning && MessengerOfProgram(exe) == Messenger::None)
+        if (detail::ExecTaskLaunch(plan->file, plan->args, plan->dir, false) && wasRunning && MessengerOfProgram(exe) == Messenger::None)
             fallback->Queue(std::nullopt, exe);
     }
 }
@@ -215,13 +219,28 @@ void TaskModel::Impl::Raise(HWND h)
         [self](HWND target) { return self && std::ranges::any_of(self->pendingRestores, [target](const PendingRestore& p) { return p.window == target; }); });
 }
 
+void TaskModel::Impl::FinishExplorerLaunch()
+{
+    const TaskItem* task = Find(L"microsoft.windows.explorer");
+    const HWND folder = task && task->windows.size() == 1 ? task->windows.front() : nullptr;
+    if (!explorerFocus.Take(ForegroundRoot(), folder, GetTickCount64()))
+        return;
+    wchar_t cls[64]{};
+    if (GetClassNameW(folder, cls, ARRAYSIZE(cls)) && wcscmp(cls, L"CabinetWClass") == 0 && !IsIconic(folder))
+        BringToFront(folder);
+}
+
 void TaskModel::Impl::Activate(const std::wstring& key, HMONITOR monitor)
 {
+    explorerFocus = {};
     const TaskItem* t = Find(key);
     auto windows = t ? t->windows : std::vector<HWND>{};
     std::erase_if(windows, [](HWND h) { return !IsWindowVisible(h); });
     FilterWindowsToMonitor(windows, monitor);
     if (windows.empty()) {
+        // Only an ordinary click with no existing folder on any monitor (#418).
+        if (t && t->pinned && t->windows.empty() && key == L"microsoft.windows.explorer" && pins[static_cast<size_t>(t->pinIndex)].plainExplorer)
+            explorerFocus = {ForegroundRoot(), GetTickCount64() + kRestoreWaitMs};
         Launch(key);
         return;
     }
@@ -249,8 +268,12 @@ std::vector<AppProcessIdentity> TaskModel::Impl::TerminationTargets(const std::w
         return {};
     if (!found->second.processTargets.empty())
         return found->second.processTargets;
+    const bool isMulti =
+        IsMultiInstanceMessenger(key) || IsMultiInstanceMessenger(found->second.source.exePath) || IsMultiInstanceMessenger(found->second.source.aumid);
+    if (found->second.pid == 0 && isMulti)
+        return {};
     // Pinned apps can keep running in the tray after their last window closes.
-    return {{found->second.source.exePath, found->second.source.aumid}};
+    return {{found->second.source.exePath, found->second.source.aumid, found->second.pid}};
 }
 
 std::vector<AppProcessIdentity> TaskModel::AudioTargets(const std::wstring& key) const
@@ -302,13 +325,23 @@ std::wstring TaskModel::Impl::Aumid(const std::wstring& key) const
 bool TaskModel::Impl::Show(const std::wstring& key, DWORD pid)
 {
     const TaskItem* t = Find(key);
-    if (!t || t->windows.empty())
-        return false;
-    if (pid == 0)
-        return t->active ? true : (BringToFront(t->windows.front()), true);
-    for (DWORD winPid = 0; HWND h : t->windows)
-        if (GetWindowThreadProcessId(h, &winPid) && winPid == pid)
-            return BringToFront(h), true;
+    if (t && !t->windows.empty()) {
+        if (pid == 0)
+            return t->active ? true : (BringToFront(t->windows.front()), true);
+        for (DWORD winPid = 0; HWND h : t->windows)
+            if (GetWindowThreadProcessId(h, &winPid) && winPid == pid)
+                return BringToFront(h), true;
+    }
+    if (pid != 0) {
+        const std::wstring base = BaseTaskKey(key);
+        for (const TaskItem& item : items) {
+            if (BaseTaskKey(item.key) != base)
+                continue;
+            for (DWORD winPid = 0; HWND h : item.windows)
+                if (GetWindowThreadProcessId(h, &winPid) && winPid == pid)
+                    return BringToFront(h), true;
+        }
+    }
     return false;
 }
 

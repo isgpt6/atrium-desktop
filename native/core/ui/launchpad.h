@@ -15,6 +15,7 @@
 #include "shell/app_catalog.h"
 #include "shell/launchpad_order.h"
 #include "ui/glass_menu.h"
+#include "ui/kit.h"
 #include "ui/launchpad_model.h"
 #include "ui/surface.h"
 
@@ -69,7 +70,8 @@ private:
     static constexpr UINT kAddAppMsg = WM_APP + 0x4D;       // opens File Explorer picker for portable/custom apps
     static constexpr const wchar_t* kAllCategoryId = L"#all";
     static constexpr const wchar_t* kExternalPick = L"#pick"; // pickCategory_ while Pick() chooses
-    static constexpr int kSearch = -1, kCatAdd = -500, kCatBase = -501, kCatEditBox = -600, kAddApps = -700, kPickCancel = -701, kPickDone = -702;
+    static constexpr int kSearch = -1, kCatAdd = -500, kCatBase = -501, kCatEditBox = -600, kAddApps = -700, kPickCancel = -701, kPickDone = -702,
+                         kSearchClear = -703;
     static constexpr int kFolderTitle = -900, kGlass = -1000;
     static constexpr int kEdgeLeftAnim = -20001, kEdgeRightAnim = -20002;
     static constexpr float kDragEdgeMargin = 40.f;
@@ -89,7 +91,6 @@ private:
     void PaintRevealedSheet(Canvas& c, const Theme& t);
     void PaintSearch(Canvas& c, const Theme& t, float shown);
     void PaintFolderHeader(Canvas& c, const Theme& t, float shown);
-    void PaintInlineText(Canvas& c, const Theme& t, D2D1_RECT_F rect, float fontSize, const wchar_t* placeholder, float shown) const;
     void PaintPage(Canvas& c, const Theme& t, int page, float dx);
     void PaintTile(Canvas& c, const Theme& t, const CatalogApp& app, int index, D2D1_RECT_F cell);
     void PaintDots(Canvas& c, const Theme& t);
@@ -101,6 +102,10 @@ private:
     const std::vector<CatalogApp>* FolderApps(std::wstring_view id) const;
     std::wstring FolderTitle(std::wstring_view id) const;
     static bool IsCustomFolder(std::wstring_view id) { return id.starts_with(L"folder:"); }
+    // System apps and Microsoft apps: gathered by kind until arranged, then as the user left them.
+    static bool IsBuiltInFolder(std::wstring_view id) { return id == kFolderId || id == kMicrosoftFolderId; }
+    static bool IsArrangeableFolder(std::wstring_view id) { return IsCustomFolder(id) || IsBuiltInFolder(id); }
+    LaunchpadFolder& BuiltInFolderEntry(const std::wstring& id); // its saved members, written down as shown when first arranged
     bool Hidden(const std::wstring& id) const;
     void BuildStartFolderMap();
     std::wstring_view StartFolderFor(const std::wstring& id) const;
@@ -110,6 +115,7 @@ private:
     std::vector<LaunchpadFolder>& ActiveFolders();
     void SaveLayout(bool categoryMutation);
     void Split(); // tiles_, customFolders_, microsoft_ and system_ from apps_
+    void SplitBuiltInFolders(const std::map<std::wstring, const CatalogApp*>& byId, std::set<std::wstring>& grouped);
     void SplitCustomFolders(const std::map<std::wstring, const CatalogApp*>& byId, const std::vector<LaunchpadFolder>& folders,
                             std::set<std::wstring>& grouped);
     void ShowFolder(const std::wstring& id);
@@ -117,7 +123,6 @@ private:
     void UpdatePageTargets(bool prioritize);
     int IconPx(RECT work) const;
     void PublishGlass(double now);
-    float Hover(Canvas& c, int id, bool on);
     D2D1_RECT_F Cell(int slot) const; // a slot of a page, its page at x 0
     D2D1_RECT_F SearchRect() const;
     float OpenAmount(double now) const; // 0 hidden .. 1 open, through the opening and the closing
@@ -133,6 +138,7 @@ private:
     void Press(POINT pt);
     void Drag(POINT pt);
     void Release(POINT pt);
+    void AbortActiveDrag();
     void AppMenu(POINT pt); // a right click
     void OpenFolderMenu(const std::wstring& folderId, POINT screen);
     void OpenBackgroundMenu(POINT screen);
@@ -180,7 +186,7 @@ private:
     int EditCategoryHitId() const;
 
     // Arranging & custom folders (launchpad_drag.cpp).
-    bool Arranging() const { return !Picking() && query_.empty() && (openFolder_.empty() || IsCustomFolder(openFolder_)); }
+    bool Arranging() const { return !Picking() && query_.empty() && (openFolder_.empty() || IsArrangeableFolder(openFolder_)); }
     std::vector<int> DragOrder() const;
     void Lift();
     void MoveLifted(POINT pt);
@@ -189,14 +195,15 @@ private:
     void UpdateDragEdge(double now);
     void DragTick();
     void DropLifted();
+    void CancelDrag();
     void DropIntoCategory(int catTarget, const std::wstring& movedId);
     void MergeDroppedTile(int mergeIdx, bool fromFolder, const std::wstring& folderId, const std::wstring& movedId);
     void DropIntoActiveFolder(const std::vector<int>& order, const std::wstring& folderId, const std::wstring& movedId, D2D1_POINT_2F dropAt);
     void DropIntoRootOrder(const std::vector<int>& order, bool fromFolder, const std::wstring& folderId, const std::wstring& movedId, D2D1_POINT_2F dropAt);
     void HideApp(const CatalogApp& app);
-    void RestoreApp(const std::wstring& id);
+    void RestoreApp(std::wstring id);
     void RestoreAllHidden();
-    void RemoveAppFromFolder(const std::wstring& folderId, const std::wstring& appId);
+    void RemoveAppFromFolder(const std::wstring& folderId, std::wstring appId);
     void UngroupFolder(const std::wstring& folderId);
     void StartFolderNaming();
     void FinishFolderNaming(bool commit);
@@ -262,6 +269,7 @@ private:
     int sel_ = -1, hover_ = -1, hoverHit_ = kGlass, pressed_ = -1;
     // A press: on a tile (moved, it lifts) or the glass (dragged sideways past a few DIP, it turns the pages).
     bool down_ = false, dragging_ = false;
+    bool touchPress_ = false; // finger drag turns pages, never lifts an icon
     POINT downPt_{};
     float dragFrom_ = 0;     // pageShown_ when the drag began
     float dragSpeed_ = 0;    // pages/s, of the last moves
@@ -284,7 +292,7 @@ private:
     std::vector<std::pair<std::wstring, int>> visibleIcons_, askedIcons_;
     std::wstring tipText_;
     D2D1_RECT_F tipRect_{};
-    std::map<int, motion::Follow> hoverAnim_;
+    kit::States states_;
     int lifted_ = -1; // index inside liftedFromFolder_ ? *FolderApps(dragFolderId_) : tiles_
     bool liftedFromFolder_ = false, dragInFolder_ = false;
     std::wstring dragFolderId_, liftedId_;

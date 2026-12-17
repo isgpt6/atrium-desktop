@@ -1,4 +1,6 @@
+#include "render/capture.h"
 #include "render/capture_policy.h"
+#include "render/panel_glass_host.h"
 
 #include <gtest/gtest.h>
 
@@ -231,6 +233,18 @@ TEST(CapturePolicyTest, ElsewhereMonitorCaptureBlackEscalation)
     EXPECT_FALSE(policy.ShouldProbeDuplication(true, false, false, kMonA, 1, 100000)) << "Elsewhere MonitorCapture still suppresses Duplication probes";
 }
 
+TEST(CapturePolicyTest, UnlockRetriesDuplicationOnUnchangedMonitor)
+{
+    CapturePolicy policy;
+    policy.BeginSession(42, 1);
+    policy.OnDuplicationUnavailable(1000, CapturePolicy::DuplicationFailure::Transient, 42, 1);
+    policy.BeginSession(42, 1);
+    EXPECT_EQ(policy.ChooseInitialSource(false, 2000), CapturePolicy::InitialSource::MonitorCapture);
+    policy.BeginSession(42, 2);
+    EXPECT_EQ(policy.ChooseInitialSource(false, 2000), CapturePolicy::InitialSource::Duplication);
+    EXPECT_EQ(policy.ChooseInitialSource(true, 2000), CapturePolicy::InitialSource::Wallpaper);
+}
+
 TEST(CapturePolicyTest, TransientBackoffProgression)
 {
     constexpr uintptr_t kMonA = 0x1001;
@@ -308,6 +322,55 @@ TEST(CapturePolicyTest, DefersBlackoutExitWhileScreenHidden)
     EXPECT_FALSE(policy.ShouldExitBlackoutWallpaper(false, true, 17000)) << "defers blackout exit when needScreen is false";
     EXPECT_TRUE(policy.ShouldExitBlackoutWallpaper(true, true, 17000)) << "exits blackout once screen demand returns";
     EXPECT_FALSE(policy.ShouldExitBlackoutWallpaper(true, false, 17000)) << "no blackout exit when not in blackout wallpaper";
+}
+
+TEST(CapturePolicyTest, DesktopBackdropRenderWaitPolicy)
+{
+    EXPECT_TRUE(atrium::ShouldWaitDesktopFrameHandle(false, false));
+    EXPECT_TRUE(atrium::ShouldWaitDesktopFrameHandle(false, true));
+    EXPECT_FALSE(atrium::ShouldWaitDesktopFrameHandle(true, false)) << "drops frame handle only when screen paused and no active desktop panels";
+    EXPECT_TRUE(atrium::ShouldWaitDesktopFrameHandle(true, true)) << "keeps frame handle when active desktop panels exist";
+
+    EXPECT_EQ(atrium::ComputeIdleWaitTimeoutMs(false, false), 1000u);
+    EXPECT_EQ(atrium::ComputeIdleWaitTimeoutMs(false, true), 1000u);
+    EXPECT_EQ(atrium::ComputeIdleWaitTimeoutMs(true, false), INFINITE) << "sleeps INFINITE only when no desktop backdrop work is pending";
+    EXPECT_NE(atrium::ComputeIdleWaitTimeoutMs(true, true), INFINITE) << "never sleeps INFINITE while desktop backdrop is pending";
+}
+
+TEST(CapturePolicyTest, ResolveMonitorColorInfoSdrAcmAndHdr)
+{
+    const atrium::MonitorColorInfo sdr = atrium::ResolveMonitorColorInfo(false, false, 0);
+    EXPECT_FALSE(sdr.advancedColor);
+    EXPECT_FALSE(sdr.hdr);
+    EXPECT_FLOAT_EQ(sdr.sdrWhiteScale, 1.0f);
+
+    // Windows 11 ACM (wideColorEnforced=1): capture FP16, keep SDR white scale at 1.0 (not HDR).
+    const atrium::MonitorColorInfo acm = atrium::ResolveMonitorColorInfo(true, true, 3000);
+    EXPECT_TRUE(acm.advancedColor);
+    EXPECT_FALSE(acm.hdr);
+    EXPECT_FLOAT_EQ(acm.sdrWhiteScale, 1.0f);
+
+    // HDR at default (0 -> 1.0 fallback), 80 nits (1000), 240 nits (3000), 480 nits (6000).
+    const atrium::MonitorColorInfo hdrDefault = atrium::ResolveMonitorColorInfo(true, false, 0);
+    EXPECT_TRUE(hdrDefault.advancedColor);
+    EXPECT_TRUE(hdrDefault.hdr);
+    EXPECT_FLOAT_EQ(hdrDefault.sdrWhiteScale, 1.0f);
+
+    const atrium::MonitorColorInfo hdr80 = atrium::ResolveMonitorColorInfo(true, false, 1000);
+    EXPECT_TRUE(hdr80.hdr);
+    EXPECT_FLOAT_EQ(hdr80.sdrWhiteScale, 1.0f);
+
+    const atrium::MonitorColorInfo hdr240 = atrium::ResolveMonitorColorInfo(true, false, 3000);
+    EXPECT_TRUE(hdr240.hdr);
+    EXPECT_FLOAT_EQ(hdr240.sdrWhiteScale, 3.0f);
+
+    const atrium::MonitorColorInfo hdr480 = atrium::ResolveMonitorColorInfo(true, false, 6000);
+    EXPECT_TRUE(hdr480.hdr);
+    EXPECT_FLOAT_EQ(hdr480.sdrWhiteScale, 6.0f);
+
+    // Clamping lower and upper bounds against malformed DisplayConfig values.
+    EXPECT_FLOAT_EQ(atrium::ResolveMonitorColorInfo(true, false, 100).sdrWhiteScale, 0.5f);
+    EXPECT_FLOAT_EQ(atrium::ResolveMonitorColorInfo(true, false, 30000).sdrWhiteScale, 16.0f);
 }
 
 } // namespace

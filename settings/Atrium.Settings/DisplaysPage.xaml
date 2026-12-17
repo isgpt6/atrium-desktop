@@ -16,8 +16,8 @@
         <ItemsControl x:Name="ConnectedDisplayList">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <Border Style="{StaticResource TileStyle}" Margin="0,0,0,10">
-                        <StackPanel Spacing="6">
+                    <Border Style="{StaticResource TileStyle}" Margin="0,0,0,8">
+                        <StackPanel Spacing="8">
                             <TextBlock Text="{Binding Name}" Style="{StaticResource RowTitleStyle}" />
                             <TextBlock Text="{Binding Details}" Style="{StaticResource RowNoteStyle}" />
                         </StackPanel>
@@ -59,6 +59,15 @@
                 <TextBlock Text="Desktop display" Style="{StaticResource SectionStyle}" />
                 <ComboBox x:Name="DesktopDisplayPicker" DisplayMemberPath="Name" HorizontalAlignment="Stretch"
                           AutomationProperties.Name="Widgets and desktop display" SelectionChanged="OnDesktopDisplay" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource TileStyle}">
+            <StackPanel Spacing="16">
+                <TextBlock Text="Widgets display mode" Style="{StaticResource SectionStyle}" />
+                <RadioButton x:Name="WidgetsDisplayAll" Content="On every display" Tag="all" GroupName="widgetsdisplay"
+                             Checked="OnWidgetDisplayMode" />
+                <RadioButton x:Name="WidgetsDisplayDesktop" Content="Only on the desktop display" Tag="desktop" GroupName="widgetsdisplay"
+                             Checked="OnWidgetDisplayMode" />
             </StackPanel>
         </Border>
         <Border Style="{StaticResource TileStyle}">

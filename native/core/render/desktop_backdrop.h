@@ -28,8 +28,6 @@
 
 namespace atrium {
 
-class AsyncWorkSlot;
-
 // Backoff delay (ms) for repeated Progman WGC capture failures: 2 s -> 10 s -> 60 s -> 300 s cap.
 inline double ComputeDesktopBackdropRetryDelayMs(int consecutiveFailures)
 {
@@ -53,6 +51,10 @@ public:
     // "desktop", "wallpaper" or "off" (no widgets: nothing runs); takes the
     // newest frame or picture. Cheap when nothing changed.
     void Update(const std::wstring& mode);
+    // Pauses or resumes active WGC/wallpaper capture while preserving any cached texture.
+    void SetPaused(bool paused);
+    bool Paused() const { return paused_; }
+    bool Pending() const;
     // The desktop, screen px from Origin(); null until the first frame.
     ID3D11Texture2D* Texture() const { return texture_.get(); }
     POINT Origin() const { return origin_; }
@@ -77,10 +79,8 @@ private:
         Starting(const Starting&) = delete;
         Starting& operator=(const Starting&) = delete;
         ~Starting();
-        HANDLE wake = nullptr;      // the frame event, its own copy: the bar may close its handle before the thread ends
-        HANDLE doneEvent = nullptr; // signaled once the worker has finished touching shared state
+        HANDLE wake = nullptr; // the frame event, its own copy: the bar may close its handle before the thread ends
         std::atomic<bool> stop{false};
-        std::atomic<bool> finished{false};
         std::mutex lock;
         bool done = false, ok = false, abandoned = false, isProgman = true;
         HRESULT error = S_OK;
@@ -89,17 +89,9 @@ private:
         winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool pool{nullptr};
         winrt::Windows::Graphics::Capture::GraphicsCaptureSession session{nullptr};
         winrt::Windows::Graphics::SizeInt32 size{};
-        std::shared_ptr<AsyncWorkSlot> retirement;
     };
     static void RunCaptureStart(const std::shared_ptr<Starting>& start, const winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice& device);
-    static bool SubmitCaptureStart(const std::shared_ptr<Starting>& start, const winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice& device);
-    void RetireCaptureObjects(std::shared_ptr<AsyncWorkSlot> slot, winrt::Windows::Graphics::Capture::GraphicsCaptureItem item,
-                              winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool pool,
-                              winrt::Windows::Graphics::Capture::GraphicsCaptureSession session);
     std::shared_ptr<Starting> starting_;
-    std::vector<std::shared_ptr<Starting>> retiredStarting_;
-    std::vector<std::shared_ptr<AsyncWorkSlot>> retiredCleanups_;
-    std::shared_ptr<AsyncWorkSlot> activeRetirement_;
     double startingSince_ = 0;
     void StartWallpaper();
     void StopWallpaper();
@@ -108,6 +100,7 @@ private:
     const Gpu& gpu_;
     HANDLE frameEvent_;
     std::wstring mode_;
+    bool paused_ = false;
     winrt::com_ptr<ID3D11Texture2D> texture_;
     POINT origin_{};
     unsigned version_ = 0;
@@ -168,7 +161,6 @@ private:
     void ReclaimRetired();
     std::unique_ptr<Picture> TakePicture(); // the worker's newest, if there is one
     void UploadWallpaperPicture(std::unique_ptr<Picture> pic);
-    static std::unique_ptr<Picture> ComposeWallpaper(const Wallpaper& work, std::wstring& composed, bool& composedOnce);
     static void WallpaperLoop(Wallpaper& work); // worker
     std::shared_ptr<Wallpaper> wallpaper_;
     std::vector<std::shared_ptr<Wallpaper>> retired_;

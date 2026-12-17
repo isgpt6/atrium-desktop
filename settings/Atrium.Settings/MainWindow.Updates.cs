@@ -13,7 +13,7 @@ public sealed partial class MainWindow
     private ReleaseInstaller.Prepared? _preparedRelease, _restartUpdate;
     private ReleaseInstaller.TransferStatus? _transferStatus;
     private DispatcherTimer? _downloadTimer;
-    private bool _downloadRefreshBusy, _queueingDownload, _updatesClosed, _startupUpdateChecked;
+    private bool _downloadRefreshBusy, _queueingDownload, _startupUpdateChecked;
 
     private void InitUpdates()
     {
@@ -52,18 +52,19 @@ public sealed partial class MainWindow
 
     private async Task RefreshDownloadAsync()
     {
-        if (_downloadRefreshBusy || _updatesClosed) return;
+        if (_downloadRefreshBusy || _session.Closed) return;
         _downloadRefreshBusy = true;
         try
         {
             var state = await Task.Run(() => (Transfer: ReleaseInstaller.ReadTransferStatus(),
                 Ready: ReleaseInstaller.ReadPreparedRecovering(typeof(MainWindow).Assembly.GetName().Version!)));
-            if (_updatesClosed) return;
+            if (_session.Closed) return;
             _preparedRelease = state.Ready;
             _transferStatus = state.Transfer;
             if (_preparedRelease != null)
             {
                 MainAbout.UpdateStatusText.Text = Loc.T("Update ready; restart to install");
+                MainAbout.SetDownloadProgress(null);
                 UpdateAvailableButton.Visibility = MainAbout.ReleaseLinksPanel.Visibility = Visibility.Visible;
                 MainAbout.ReleaseNotesLink.NavigateUri ??= new Uri("https://github.com/isgpt6/atrium-desktop/releases/latest");
                 _downloadTimer?.Stop();
@@ -71,6 +72,7 @@ public sealed partial class MainWindow
             else if (_transferStatus != null)
             {
                 MainAbout.UpdateStatusText.Text = _transferStatus.Text;
+                MainAbout.SetDownloadProgress(_transferStatus.Progress);
                 UpdateAvailableButton.Visibility = MainAbout.ReleaseLinksPanel.Visibility = Visibility.Visible;
                 MainAbout.ReleaseNotesLink.NavigateUri ??= new Uri("https://github.com/isgpt6/atrium-desktop/releases/latest");
                 if (_transferStatus.CanRetry) _downloadTimer?.Stop();
@@ -78,6 +80,7 @@ public sealed partial class MainWindow
             }
             else
             {
+                MainAbout.SetDownloadProgress(null);
                 _downloadTimer?.Stop();
             }
 
@@ -85,7 +88,7 @@ public sealed partial class MainWindow
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException or JsonException)
         {
-            if (!_updatesClosed) MainAbout.UpdateStatusText.Text = Loc.F("Could not read download progress: {0}", error.Message);
+            if (!_session.Closed) MainAbout.UpdateStatusText.Text = Loc.F("Could not read download progress: {0}", error.Message);
             _downloadTimer?.Stop();
         }
         finally { _downloadRefreshBusy = false; }
@@ -94,7 +97,7 @@ public sealed partial class MainWindow
     private async Task QueueDownloadAsync(ReleaseInfo? release, bool isAuto = false)
     {
         if (_queueingDownload) return;
-        if (isAuto && (!_session.Saved.AutoUpdate || _updatesClosed)) return;
+        if (isAuto && (!_session.Saved.AutoUpdate || _session.Closed)) return;
         _queueingDownload = true;
         ShowInstallAction();
         try
@@ -102,17 +105,18 @@ public sealed partial class MainWindow
             using var worker = release != null ? ReleaseInstaller.StartBackgroundDownload(release) : ReleaseInstaller.ResumeBackgroundDownload();
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             await worker.WaitForExitAsync(cts.Token); // closing this window never cancels the transfer
-            if (_updatesClosed) return;
+            if (_session.Closed) return;
             await RefreshDownloadAsync();
-            if (worker.ExitCode != 0 && _transferStatus == null) MainAbout.UpdateStatusText.Text = Loc.T("Could not start the background download. Try again.");
+            if (!_session.Closed && worker.ExitCode != 0 && _transferStatus == null)
+                MainAbout.UpdateStatusText.Text = Loc.T("Could not start the background download. Try again.");
         }
         catch (OperationCanceledException)
         {
-            if (!_updatesClosed) MainAbout.UpdateStatusText.Text = Loc.T("Could not start the background download. Try again.");
+            if (!_session.Closed) MainAbout.UpdateStatusText.Text = Loc.T("Could not start the background download. Try again.");
         }
         catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception)
-        { if (!_updatesClosed) MainAbout.UpdateStatusText.Text = Loc.F("Could not start the background download: {0}", error.Message); }
-        finally { _queueingDownload = false; if (!_updatesClosed) ShowInstallAction(); }
+        { if (!_session.Closed) MainAbout.UpdateStatusText.Text = Loc.F("Could not start the background download: {0}", error.Message); }
+        finally { _queueingDownload = false; if (!_session.Closed) ShowInstallAction(); }
     }
 
     private async void OnInstallRelease(object sender, RoutedEventArgs e)
@@ -138,8 +142,7 @@ public sealed partial class MainWindow
         using var cancel = new CancellationTokenSource();
         _updateCheck = cancel;
         MainAbout.CheckButton.IsEnabled = false;
-        MainAbout.UpdateProgressRing.Visibility = Visibility.Visible;
-        MainAbout.UpdateProgressRing.IsActive = true;
+        MainAbout.SetActivity(true);
         MainAbout.ReleaseLinksPanel.Visibility = Visibility.Collapsed;
         MainAbout.UpdateStatusText.Text = Loc.T("Checking…");
         string? failText = null;
@@ -158,6 +161,7 @@ public sealed partial class MainWindow
             }
             if (failText != null) UpdateAvailableButton.Visibility = Visibility.Visible;
             else if (_transferStatus is { CanRetry: false }) await QueueDownloadAsync(null, isAuto);
+            if (cancel.IsCancellationRequested) return;
             var release = await ReleaseInfo.FetchLatestAsync(cancel.Token);
             if (cancel.IsCancellationRequested) return;
             if (release == null)
@@ -197,8 +201,7 @@ public sealed partial class MainWindow
             _updateCheck = null;
             if (!cancel.IsCancellationRequested)
             {
-                MainAbout.UpdateProgressRing.IsActive = false;
-                MainAbout.UpdateProgressRing.Visibility = Visibility.Collapsed;
+                MainAbout.SetActivity(false);
                 MainAbout.CheckButton.IsEnabled = true;
                 ShowInstallAction();
             }
