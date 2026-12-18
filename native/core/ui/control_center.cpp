@@ -19,6 +19,7 @@ namespace atrium {
 namespace {
 
 using control::kGap;
+using control::kPeriphH;
 using control::kRowH;
 using control::kTopH;
 using control::kW;
@@ -117,7 +118,9 @@ ControlCenter::~ControlCenter()
         CloseHandle(stopEvent_);
 }
 
-float ControlCenter::MainHeight() const { return kTopH + kGap + ModulesHeight() + kSliderH + kGap + kSliderH; }
+float ControlCenter::PeriphOffset() const { return peripherals_.empty() ? 0.f : kPeriphH + kGap; }
+
+float ControlCenter::MainHeight() const { return PeriphOffset() + kTopH + kGap + ModulesHeight() + kSliderH + kGap + kSliderH; }
 
 float ControlCenter::PageHeight(Page page) const
 {
@@ -164,12 +167,15 @@ std::vector<ShapeDip> ControlCenter::MainShapes() const
 {
     const float modR = std::min(radius_, design::kRadiusXl), colW = (kW - kGap) / 2;
     std::vector<ShapeDip> s;
-    s.push_back({D2D1::RectF(0, 0, colW, kTopH), modR});
-    s.push_back({D2D1::RectF(colW + kGap, 0, kW, (kTopH - kGap) / 2), modR});
-    s.push_back({D2D1::RectF(colW + kGap, (kTopH - kGap) / 2 + kGap, kW, kTopH), modR});
+    if (!peripherals_.empty())
+        s.push_back({D2D1::RectF(0, 0, kW, kPeriphH), modR});
+    const float topY = PeriphOffset();
+    s.push_back({D2D1::RectF(0, topY, colW, topY + kTopH), modR});
+    s.push_back({D2D1::RectF(colW + kGap, topY, kW, topY + (kTopH - kGap) / 2), modR});
+    s.push_back({D2D1::RectF(colW + kGap, topY + (kTopH - kGap) / 2 + kGap, kW, topY + kTopH), modR});
     for (const ShapeDip& m : ModuleShapes())
         s.push_back(m);
-    float y = kTopH + kGap + ModulesHeight();
+    float y = topY + kTopH + kGap + ModulesHeight();
     s.push_back({D2D1::RectF(0, y, kW, y + kSliderH), modR});
     y += kSliderH + kGap;
     s.push_back({D2D1::RectF(0, y, kW, y + kSliderH), modR});
@@ -221,6 +227,8 @@ void ControlCenter::Open(RECT anchor, RECT bar, Panel panel)
         Scan(panel == Panel::Wifi); // what the adapter already knows, ready for the Wi-Fi page (asked anew when it is all there is)
         SetTimer(surface_.Hwnd(), kStatusTimer, 1500, nullptr);
     }
+    if (onActiveChanged)
+        onActiveChanged(true);
     Log(alone_ ? L"control: opened on one page" : L"control: opened");
 }
 
@@ -246,6 +254,8 @@ void ControlCenter::Close()
     radioPending_ = audioPending_ = scanPending_ = false;
     radioDevices_ = audioIcons_ = scanRescan_ = false;
     finder_.Stop();
+    if (onActiveChanged)
+        onActiveChanged(false);
     surface_.Hide();
     lastClosed_ = GetTickCount64();
 }
@@ -615,6 +625,9 @@ void ControlCenter::Activate(const std::wstring& id)
         brightRead_ = false;
         ReadRadios(false);
         surface_.Invalidate();
+    } else if (id == L"peripherals") {
+        if (onPeripheralRefresh)
+            onPeripheralRefresh();
     }
     Log(L"control: %s", id.starts_with(L"net:") ? L"network" : id.starts_with(L"bt:") ? L"device" : id.starts_with(L"disp:") ? L"project" : id.c_str());
 }
@@ -627,6 +640,26 @@ void ControlCenter::SetStage(bool on, bool onRight)
     stageRight_ = onRight;
     if (surface_.Visible())
         surface_.Invalidate();
+}
+
+void ControlCenter::SetPeripherals(std::vector<BluetoothBattery> devices)
+{
+    const bool same = devices.size() == peripherals_.size() &&
+                      std::equal(devices.begin(), devices.end(), peripherals_.begin(), [](const BluetoothBattery& a, const BluetoothBattery& b) {
+                          return a.name == b.name && a.kind == b.kind && a.percent == b.percent && a.charging == b.charging && a.asleep == b.asleep;
+                      });
+    if (same)
+        return;
+    const bool countChanged = devices.empty() != peripherals_.empty();
+    peripherals_ = std::move(devices);
+    if (!surface_.Visible())
+        return;
+    if (countChanged && !alone_ && page_ == Page::Main) {
+        shownH_ = fromH_ = toH_ = MainHeight();
+        heightMs_ = 0;
+        Place();
+    }
+    surface_.Invalidate();
 }
 
 void ControlCenter::BrightnessChanged(int percent)

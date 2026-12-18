@@ -22,6 +22,7 @@ using control::kGap;
 using control::kLeadW;
 using control::kLeadX;
 using control::kPad;
+using control::kPeriphH;
 using control::kRowH;
 using control::kTextX;
 using control::kTopH;
@@ -33,6 +34,20 @@ using kit::Alpha;
 
 // Signal as the bar's three-step Wi-Fi symbol, in the 18 DIP from x.
 void Bars(Canvas& c, float x, float cy, int signal, D2D1_COLOR_F ink) { c.WifiFan(x + 8, cy, 12, WifiSteps(signal), ink); }
+
+// The peripherals bar's device symbol: the same icons the Bluetooth widget draws with.
+Icon PeripheralIcon(BluetoothKind k)
+{
+    switch (k) {
+    case BluetoothKind::Headset: return Icon::Headphones;
+    case BluetoothKind::Gamepad: return Icon::DeviceGamepad2;
+    case BluetoothKind::Keyboard: return Icon::Keyboard;
+    case BluetoothKind::Mouse: return Icon::Mouse;
+    case BluetoothKind::Pen: return Icon::Pencil;
+    case BluetoothKind::Phone: return Icon::DeviceMobile;
+    default: return Icon::Bluetooth;
+    }
+}
 
 // Win+P's pictures: two screens, which of them shows the desktop and how.
 void ModePicture(Canvas& c, ProjectionMode m, float cx, float cy, D2D1_COLOR_F ink, D2D1_COLOR_F off)
@@ -286,13 +301,48 @@ void ControlCenter::PaintMainCast(Canvas& c, const Theme& t, D2D1_RECT_F cast, f
     hits_.push_back({cast, L"cast"});
 }
 
+void ControlCenter::PaintMainPeripherals(Canvas& c, const Theme& t, D2D1_RECT_F card, float modR)
+{
+    const kit::State ps = states_.Of(c, L"peripherals", hover_ == L"peripherals", pressed_ == L"peripherals");
+    c.Fill(card, modR, kit::Plate(t, ps));
+    hits_.push_back({card, L"peripherals"});
+
+    const size_t n = std::min<size_t>(peripherals_.size(), 4);
+    if (n == 0)
+        return;
+    const float slotW = std::min(100.f, (kW - 2 * kPad) / float(n));
+    const float startX = (kW - slotW * float(n)) / 2.f;
+    for (size_t i = 0; i < n; ++i) {
+        const BluetoothBattery& d = peripherals_[i];
+        const float cx = startX + slotW * (float(i) + 0.5f);
+        const float cy = card.top + 25.f;
+        const float rad = 16.5f;
+        const int pct = std::clamp(d.percent, 0, 100);
+        const D2D1_COLOR_F levelCol = pct <= 20 && !d.charging ? kit::Red(t) : kit::Argb(design::kColorGreen);
+        const D2D1_COLOR_F arcCol = d.asleep ? Alpha(levelCol, 0.72f) : levelCol;
+        const D2D1_COLOR_F glyphCol = d.asleep ? Alpha(t.text, 0.72f) : t.text;
+        kit::Ring(c, t, D2D1::Point2F(cx, cy), rad, float(pct) / 100.f, arcCol);
+        c.Icon(PeripheralIcon(d.kind), D2D1::RectF(cx - rad, cy - rad, cx + rad, cy + rad), kIconSm, glyphCol);
+        c.Text(ShortPeripheralName(d.name), D2D1::RectF(cx - slotW / 2 + 2, card.top + 45, cx + slotW / 2 - 2, card.top + 60), design::kTypeFootnote, t.subtext,
+               DWRITE_FONT_WEIGHT_NORMAL, 1);
+        const std::wstring pctText = std::to_wstring(pct) + L"%";
+        const float tw = c.TextWidth(pctText, design::kTypeBody, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        const float boltW = d.charging ? 11.f : 0.f;
+        const float px = cx - (tw + boltW) / 2.f;
+        if (d.charging)
+            c.Icon(Icon::Bolt, D2D1::RectF(px - 1, card.top + 60, px + boltW, card.top + 76), kIconXs, arcCol);
+        c.Text(pctText, D2D1::RectF(px + boltW, card.top + 60, px + boltW + tw + 4, card.top + 76), design::kTypeBody, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    }
+}
+
 void ControlCenter::PaintMain(Canvas& c, const Theme& t)
 {
+    const float topY = PeriphOffset();
     const float colW = (kW - kGap) / 2;
-    const D2D1_RECT_F conn = D2D1::RectF(0, 0, colW, kTopH);
-    const D2D1_RECT_F batt = D2D1::RectF(colW + kGap, 0, kW, (kTopH - kGap) / 2);
-    const D2D1_RECT_F cast = D2D1::RectF(colW + kGap, batt.bottom + kGap, kW, kTopH);
-    float y = kTopH + kGap + ModulesHeight();
+    const D2D1_RECT_F conn = D2D1::RectF(0, topY, colW, topY + kTopH);
+    const D2D1_RECT_F batt = D2D1::RectF(colW + kGap, topY, kW, topY + (kTopH - kGap) / 2);
+    const D2D1_RECT_F cast = D2D1::RectF(colW + kGap, batt.bottom + kGap, kW, topY + kTopH);
+    float y = topY + kTopH + kGap + ModulesHeight();
     const D2D1_RECT_F bright = D2D1::RectF(0, y, kW, y + kSliderH);
     y = bright.bottom + kGap;
     const D2D1_RECT_F sound = D2D1::RectF(0, y, kW, y + kSliderH);
@@ -301,6 +351,8 @@ void ControlCenter::PaintMain(Canvas& c, const Theme& t)
         for (const ShapeDip& s : MainShapes())
             c.Fill(s.rect, s.radius, t.panel);
 
+    if (!peripherals_.empty())
+        PaintMainPeripherals(c, t, D2D1::RectF(0, 0, kW, kPeriphH), modR);
     PaintMainConnections(c, t, conn, modR);
     PaintMainBattery(c, t, batt, modR);
     PaintMainCast(c, t, cast, modR);

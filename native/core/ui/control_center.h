@@ -16,6 +16,7 @@
 #include "control_rows.h"
 #include "motion.h"
 #include "shell/audio_devices.h"
+#include "shell/bluetooth_batteries.h"
 #include "shell/monitor_brightness.h"
 #include "shell/network_monitor.h"
 #include "shell/projection.h"
@@ -78,6 +79,7 @@ public:
     void AudioChanged();
     // Stage Manager's state, for its switch.
     void SetStage(bool on, bool onRight);
+    void SetPeripherals(std::vector<BluetoothBattery> devices);
     void SetDoNotDisturb(bool on);
     // The optional modules under the connections, in their rows (controlRows, control_rows.h): Stage
     // Manager's switch, the system's (energy saver, dark mode, mobile hotspot, Do Not Disturb, airplane
@@ -89,6 +91,8 @@ public:
     std::function<void(bool)> onStage; // Stage Manager's switch was pressed: on or off
     std::function<void(bool)> onDnd;   // Do Not Disturb switch was pressed: on or off
     std::function<bool()> quietIsOurs; // True when Windows DND is held by Atrium's hideBanners setting
+    std::function<void()> onPeripheralRefresh; // the peripherals bar was pressed: read the batteries again
+    std::function<void(bool)> onActiveChanged; // the panel opened or closed: refresh what it shows
 
 private:
     friend struct ControlCenterAudioProbe;
@@ -159,6 +163,7 @@ private:
     void Paint(Canvas& c);
     std::vector<ShapeDip> BuildMorphShapes(D2D1_RECT_F card, float e) const;
     void PaintMain(Canvas& c, const Theme& t);
+    void PaintMainPeripherals(Canvas& c, const Theme& t, D2D1_RECT_F card, float modR);
     void PaintMainConnections(Canvas& c, const Theme& t, D2D1_RECT_F conn, float modR);
     void PaintMainBattery(Canvas& c, const Theme& t, D2D1_RECT_F batt, float modR);
     void PaintMainCast(Canvas& c, const Theme& t, D2D1_RECT_F cast, float modR);
@@ -277,6 +282,7 @@ private:
         ++castGen_;
         connecting_.clear();
     }
+    float PeriphOffset() const; // the peripherals bar's room at the main page's top, zero when nothing is connected
     float MainHeight() const;
     float PageHeight(Page page) const;
     float HeightOf(Page page) const
@@ -307,6 +313,7 @@ private:
     bool radiosRead_ = false;
     bool brightRead_ = false; // the brightness, once per opening (WMI is slow)
     std::vector<BluetoothDevice> devices_;
+    std::vector<BluetoothBattery> peripherals_; // the wireless peripherals' batteries, sans the earphones' pair
     bool devicesRead_ = false;
     int brightness_ = -2; // -1: not adjustable (no built-in screen), -2: not read yet
     // The display's slider: read, or (before the first reading) a laptop's built-in screen, so the

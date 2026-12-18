@@ -48,6 +48,25 @@ namespace atrium {
 
 namespace {
 
+// The earphones have a card of their own once they are connected; a headset entry under the same
+// name would put the same three readings one row lower. Only an exact name and kind is dropped, so
+// a pair the RFCOMM side never named is left where it was.
+std::vector<BluetoothBattery> WithoutThePair(std::vector<BluetoothBattery> devices)
+{
+    if (!g_app.earbuds)
+        return devices;
+    const earbuds::View pair = g_app.earbuds->Snapshot();
+    if (!pair.connected || pair.name.empty())
+        return devices;
+    // The two names are the same pair seen from two sides: the RFCOMM service reports the model,
+    // the device property adds what Windows calls the endpoint ("Stereo", "Hands-Free AG Audio").
+    // One is a prefix of the other, so that is what is compared rather than the whole string.
+    std::erase_if(devices, [&pair](const BluetoothBattery& device) {
+        return device.kind == BluetoothKind::Headset && (device.name.starts_with(pair.name) || pair.name.starts_with(device.name));
+    });
+    return devices;
+}
+
 // A settled change also shows in the bottom bubble, but only while the bar on
 // that display is hidden — its input method entry already shows the glyph
 // otherwise. A fullscreen window in front (a game, a video: it covers the
@@ -956,6 +975,8 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
         if (g_app.batteries) {
             const std::vector<BluetoothBattery> devices = g_app.batteries->Latest();
             const bool ready = g_app.batteries->Read();
+            if (g_app.control)
+                g_app.control->SetPeripherals(WithoutThePair(devices));
             if (g_app.widgets)
                 g_app.widgets->SetPeripherals(devices, ready);
         }

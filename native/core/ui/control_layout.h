@@ -10,6 +10,7 @@ namespace atrium::control {
 constexpr float kW = design::kPopupWidth, kGap = design::kPopupGap, kPad = design::kPopupPadModule;
 constexpr float kModuleH = design::kRowXl; // a module's tile (Stage Manager, the system's switches): as tall as the sliders
 constexpr float kTopH = 2 * kModuleH + kGap; // Wi-Fi and Bluetooth beside the battery over the cast
+constexpr float kPeriphH = 84;               // the top peripheral batteries bar when wireless devices are connected
 constexpr float kRowH = design::kRowM;
 // Every module's leading column: 36 wide (the Wi-Fi and Bluetooth discs), the module padding in. The discs, the
 // battery's ring and every symbol are centred on its middle; the words start 12 past it, in one line down the panel.

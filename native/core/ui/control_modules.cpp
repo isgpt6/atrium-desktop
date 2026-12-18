@@ -165,7 +165,7 @@ std::vector<ShapeDip> ControlCenter::ModuleShapes() const
     const float cellW = (kW - 3 * kGap) / 4, modR = std::min(radius_, design::kRadiusXl), d = buttonSize_;
     std::vector<ShapeDip> shapes;
     for (const ControlPlace& p : places_) {
-        const float left = float(p.cell) * (cellW + kGap), top = kTopH + kGap + float(p.row) * (kModuleH + kGap);
+        const float left = float(p.cell) * (cellW + kGap), top = PeriphOffset() + kTopH + kGap + float(p.row) * (kModuleH + kGap);
         if (p.form == ModuleForm::Circle) {
             const float x = left + (cellW - d) / 2, y = top + (kModuleH - d) / 2;
             shapes.push_back({D2D1::RectF(x, y, x + d, y + d), d / 2});

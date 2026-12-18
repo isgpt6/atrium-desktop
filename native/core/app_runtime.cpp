@@ -658,6 +658,11 @@ void BindPeripheralBatteries()
         if (g_app.batteries)
             g_app.batteries->RefreshNow();
     };
+    g_app.control->onPeripheralRefresh = refresh;
+    g_app.control->onActiveChanged = [refresh](bool open) {
+        if (open)
+            refresh();
+    };
     g_app.widgets->onPeripheralRefresh = std::move(refresh);
     g_app.batteries->SetActive(true);
 }
