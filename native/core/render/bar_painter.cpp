@@ -24,6 +24,12 @@ namespace {
 
 // Positions (items, the bar's edges) ease towards new places at this rate per second (about 0.3 s).
 constexpr float kSlideRate = 14;
+// The in-ear capsule's bloom: the same damping at half the rate, so the glass grows into place more
+// slowly than every slide on the bar instead of popping.
+constexpr float kCapsuleBloomRate = 6.5f;
+// The Frosted material preset's tint (DESIGN.md §4: #F5F5FA at 0.80 transparency) at a whisper of
+// its opacity: a sheet of frost laid on the bar's glass, not a coat of paint.
+constexpr unsigned kCapsuleFrost = 0x2EF5F5FA; // 0x2E ≈ 0.18 opacity
 // An app asking for attention: its plate pulses kAlertPulseMs (once each kAlertPeriodMs), then stays lit.
 constexpr double kAlertPulseMs = 4000, kAlertPeriodMs = 1000;
 // One hop: launch feedback, and kAlertHops of them for an app asking for attention.
@@ -511,14 +517,14 @@ BarAnimation BarPainter::Animate(const BarScene& scene, double nowMs, uint64_t s
     anim.body |= PruneLeavingItems(scene, dt, snap, rebuildLastApps);
     anim.body |= StepStatusRing(statusMotion_, scene.status, nowMs, dt);
 
-    // The in-ear capsule blooms open and folds back on a spring, so it visibly grows out of the
-    // entry's middle rather than snapping between the two widths.
+    // The in-ear capsule blooms open and folds back on the bar's own slide damping at half its rate:
+    // it grows out of the entry's middle like a door swinging wide — unhurried, never snapping.
     {
         const float target = scene.earbudsCapsule ? 1.f : 0.f;
         if (snap)
             earbudsCapsuleOpen_ = target;
         else
-            motion::kSmooth.Step(earbudsCapsuleOpen_, earbudsCapsuleV_, target, float(dt) / 1000.f);
+            earbudsCapsuleOpen_ = motion::Approach(earbudsCapsuleOpen_, target, dt, kCapsuleBloomRate);
         anim.body |= std::fabs(earbudsCapsuleOpen_ - target) > 0.002f;
     }
 
@@ -924,10 +930,10 @@ void BarPainter::DrawItem(ID2D1DeviceContext2* d2d, const BarScene& scene, const
 
 void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, D2D1_COLOR_F ink)
 {
-    // A region of the bar's own glass holding the pair's charge: it blooms out of the #earbuds entry's
-    // middle as the capsule's spring `earbudsCapsuleOpen_` rises from 0 to 1. Nothing is painted over
-    // the glass — the bar's refraction of the desktop shows through untouched — so the capsule is
-    // defined the way the design system defines every element on glass: a faint ink wash, an ink border.
+    // A sheet of frosted glass laid on the bar's own: it blooms out of the #earbuds entry's middle as
+    // `earbudsCapsuleOpen_` rises from 0 to 1. The frost is the Frosted preset's tint at a whisper —
+    // the region turns a step lighter and hazier than the glass around it — while the desktop's
+    // refraction still shows through, and a catch-light along the top edge reads as glass on glass.
     const float open = motion::EaseOut(earbudsCapsuleOpen_); // 0..1, eased like the neighbours' slide
 
     // Dark ink on bright glass, light ink on dark glass: the tokens follow the bar's own ink.
@@ -956,15 +962,34 @@ void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& sc
     const D2D1_RECT_F pill = D2D1::RectF(cx - growW / 2, (plate.top + plate.bottom) / 2 - h / 2, cx + growW / 2, (plate.top + plate.bottom) / 2 + h / 2);
     const float radius = h / 2;
 
-    // The glass stays glass: only a faint ink wash marks the region, at the hover plate's own opacity,
-    // so the bar's refraction of the desktop shows through the capsule untouched.
-    brush->SetColor(kit::Alpha(ink, (brightGlass ? design::kInkHover.dark : design::kInkHover.light) * open));
+    // The frost: the Frosted preset's tint at a whisper of its 0.20 opacity. The region turns a step
+    // lighter and hazier than the glass around it — a surface of its own — while the bar's refraction
+    // of the desktop stays visible through it.
+    D2D1_COLOR_F frost = kit::Argb(kCapsuleFrost);
+    frost.a *= open;
+    brush->SetColor(frost);
     d2d->FillRoundedRectangle(D2D1::RoundedRect(pill, radius, radius), brush.get());
 
-    // The border is the capsule's edge: the bar's own ink, a token stronger than the wash, so the
-    // shape reads without any paint of its own.
+    // The ink rim keeps the shape legible on busy wallpapers.
     brush->SetColor(kit::Alpha(ink, (brightGlass ? design::kInkBorder.dark : design::kInkBorder.light) * open));
     d2d->DrawRoundedRectangle(D2D1::RoundedRect(pill, radius, radius), brush.get(), std::max(1.f, h * 0.018f), RoundStroke(d2d, &roundStroke_));
+
+    // The catch-light: glass takes its light from above, so the edge stroke is brightest along the
+    // top and fades out by mid-height — white and strong over bright glass, softer over dark.
+    const D2D1_GRADIENT_STOP specStops[] = {
+        {0.f, D2D1::ColorF(1, 1, 1, (brightGlass ? 0.5f : 0.34f) * open)},
+        {0.38f, D2D1::ColorF(1, 1, 1, (brightGlass ? 0.12f : 0.09f) * open)},
+        {0.62f, D2D1::ColorF(1, 1, 1, 0.f)},
+        {1.f, D2D1::ColorF(1, 1, 1, 0.f)},
+    };
+    winrt::com_ptr<ID2D1GradientStopCollection> stopColl;
+    winrt::com_ptr<ID2D1LinearGradientBrush> catchLight;
+    const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES gradProps =
+        D2D1::LinearGradientBrushProperties(D2D1::Point2F(0.f, pill.top), D2D1::Point2F(0.f, pill.bottom));
+    if (SUCCEEDED(d2d->CreateGradientStopCollection(specStops, static_cast<UINT32>(std::size(specStops)), stopColl.put())) &&
+        SUCCEEDED(d2d->CreateLinearGradientBrush(gradProps, stopColl.get(), catchLight.put()))) {
+        d2d->DrawRoundedRectangle(D2D1::RoundedRect(pill, radius, radius), catchLight.get(), std::max(1.f, h * 0.02f), RoundStroke(d2d, &roundStroke_));
+    }
 
     // The charge cells: a battery reads as a battery (a real outline with its level, coloured by the
     // design system's red, orange and green), with a restrained percentage after it. They fade in once

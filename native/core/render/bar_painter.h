@@ -172,9 +172,9 @@ private:
     void DrawStatusIcons(ID2D1DeviceContext2* d2d, const SystemStatus& st, D2D1_RECT_F r, float pitch, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink);
     void DrawStatusSpeakerIcon(ID2D1DeviceContext2* d2d, ID2D1Factory* factory, ID2D1StrokeStyle* round, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink, float l,
                                float mid, float h, float stroke, const SystemStatus& st);
-    // The in-ear capsule (the #earbuds entry grown wide): a region of the bar's own glass over `plate`
-    // (window px), marked by a faint ink wash and border so the refraction shows through untouched.
-    // It blooms out of the entry's middle as the capsule spring `earbudsCapsuleOpen_` rises.
+    // The in-ear capsule (the #earbuds entry grown wide): a sheet of frosted glass laid on the bar's
+    // own over `plate` (window px) — frost, ink rim and a top catch-light — blooming out of the
+    // entry's middle as `earbudsCapsuleOpen_` rises.
     void DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, D2D1_COLOR_F ink);
     float MapX(float u) const; // base x -> displayed x under the magnification
 
@@ -260,9 +260,9 @@ private:
     float imeFade_ = 1; // the input method glyph's crossfade, 0..1
     bool slideDown_ = false;
     double slideStartMs_ = 0;
-    // The in-ear capsule's bloom: 0..1, sprung toward scene.earbudsCapsule each frame so the entry
-    // visibly opens out of its middle and folds back, instead of snapping between the two widths.
-    float earbudsCapsuleOpen_ = 0, earbudsCapsuleV_ = 0;
+    // The in-ear capsule's bloom: 0..1, approached toward scene.earbudsCapsule each frame on the
+    // bar's own slide damping, so the entry visibly opens out of its middle and folds back.
+    float earbudsCapsuleOpen_ = 0;
     BarFrame frame_;
     winrt::com_ptr<ID2D1Bitmap1> layer_;
     std::wstring layerKey_;
