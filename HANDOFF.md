@@ -74,6 +74,11 @@ curl -s -x socks5h://127.0.0.1:10808 -H "Authorization: Bearer $TOKEN" \
 4. **OPPO 蓝牙耳机模块** — §2.4。纯矢量绘制、`ATRIUM_EARBUDS_TRACE=1` 抓包、`ATRIUM_EARBUDS_DEMO=1` 假数据调试。机型常量已从真机抓包确认（降噪 `0` 关 / `5` 降噪 / `2` 通透），仅剩 `ParseWear` 一处 `stage0-air4pro:` 占位。2026-12-17 起：入耳胶囊已作为任务栏布局条目入库（`db566ba`），开盖卡片 / 胶囊 / 面板 / 设置页预览全套保留。
 5. **设置窗口前台激活修复（`220c51e`）** — 见 §8。2026-12-17 同步时并入上游新的 `ActivateExistingWindow`（AttachThreadInput 挂接保留在函数内）。
 6. **外设电量** — 数据层（`bluetooth_batteries` 融合 2.4 GHz HID，`hid_batteries`）保留；桌面「外设电量」小组件保留，但 `Peripherals`  kind 现在直接用上游 `PaintBluetooth` 的面绘制（与蓝牙小组件同一视觉），设置画廊的独立「外设」预览已删（`fe129d6`）；控制中心的外设顶栏随 v3.3.0 重做退役（上游蓝牙页原生显示电量）。
+7. **菜单栏截图按钮（`291b55f`）** — 菜单栏右侧新增相机条目，点击后让 Atrium 短暂出现在截图/录屏里（几秒后自动恢复隐藏）。**背景**：Atrium 用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 把自己排除出截图，DXGI Desktop Duplication 不可用（`0x887A0002`，混合显卡独显直连的 DXGI 枚举怪象）时会回退到 Windows.Graphics.Capture，导致所有截图工具都看不到 Atrium。**实现**：新增运行时「截图模式」`SetScreenshotVisible`（`render/capture.h/.cpp`），与既有 `debugCapturable` 做「或」；经 `CaptureSourceChanged` 会话重建触发 `ShowOwnWindowsToCapture` 强制窗口可见 + 玻璃背景 `freeze`（避免采样自己）；菜单栏 `#screenshot` 条目（`Icon::Camera`）+ `onScreenshot` 回调 → 进截图模式 → 唤起 `ms-screenclip:` → `kScreenshotTimer` 到期 `EndScreenshot`。**时长**：`screenshotDwellMs` 设置项（默认 10s，clamp 3–60s），设置页 System 下拉（5/10/15/30s）。**迁移**：`kVersion` 2→3，pre-3 的 settings.json 因 `menuBarItems` 显式列出条目而缺 `screenshot`，读取时一次性补入（用户之后删了则保持删除）。**同步冲突点**：上游 `90ffb5b`、`7dc8f41`、`cf93578` 也改了 `capture.cpp`/`bar_render.cpp` 附近，merge 时这两处有小范围冲突，需手动核对「截图模式」的 `freeze` 与 `CaptureSourceChanged` 逻辑是否仍成立。
+8. **隐藏桌面（`032faeb`）** — `hideDesktop` 开关隐藏桌面图标窗口（`SysListView32`），白名单 `desktopWhitelist` 里的项目由专用 organizer 保持可见；图标位置原样不动，关闭或退出 Atrium 即恢复。另附带一个前台窗口修复（taskbar 点击在 `SetForegroundWindow`/`SwitchToThisWindow` 都被拒时回退到 minimize-then-restore）。
+9. **菜单栏左侧标题（`ab79f1f`）** — `menuBarTitle` 在菜单栏最左端（macOS 苹果菜单位置）显示自定义文字，点击打开设置；`NormalizeMenuBarTitle` 规范化（去首尾空白、连续空白并为一个、最多 20 字符、空回 `Atrium`），设置页可编辑、预览随键实时刷新。
+
+> 注：7/8/9 三项的 `settings.h`/`settings.cpp` 字段（`screenshotDwellMs`、`hideDesktop`/`desktopWhitelist`、`menuBarTitle`）因三功能共用该文件，统一随 `291b55f`（截图）提交。
 
 ---
 
