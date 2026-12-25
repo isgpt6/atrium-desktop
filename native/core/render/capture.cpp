@@ -119,6 +119,11 @@ std::atomic<bool> g_remoteVisible{false};
 void SetRemoteVisible(bool on) { g_remoteVisible = on; }
 bool RemoteVisible() { return g_remoteVisible; }
 
+std::atomic<bool> g_screenshotVisible{false};
+
+void SetScreenshotVisible(bool on) { g_screenshotVisible = on; }
+bool ScreenshotVisible() { return g_screenshotVisible.load(std::memory_order_acquire); }
+
 void SetCaptureExclusion(HWND hwnd, bool visible)
 {
     if (!hwnd)

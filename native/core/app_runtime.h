@@ -38,6 +38,7 @@ class CalendarPanel;
 class ControlCenter;
 class DesktopAgentClient;
 class DesktopIconAvoider;
+class DesktopIconHider;
 class DesktopWidgets;
 class EarbudsCard;
 class EarbudsPanel;
@@ -75,6 +76,7 @@ inline constexpr UINT_PTR kUuTimer = 0x5a;
 inline constexpr UINT_PTR kCaptureResumeTimer = 0x59;
 inline constexpr UINT_PTR kMessengerTimer = 0x57;     // a chat app's flash: did a card with its text follow?
 inline constexpr UINT_PTR kShellReadyTimer = 0x58;    // signing in: is Explorer's taskbar up yet (WaitForShell)
+inline constexpr UINT_PTR kScreenshotTimer = 0x5b;    // the screenshot dwell: Atrium stays visible to capture until it fires
 inline constexpr ULONGLONG kShellSettledMs = 15000, kShellWaitMs = 60000; // Explorer's taskbar up that long: settled; at most
 inline constexpr UINT kStatusMs = 3000;
 inline constexpr UINT kTrayId = 1;
@@ -144,6 +146,7 @@ struct AppState {
     std::unique_ptr<earbuds::Host> earbuds;     // the session with the earphones, on a thread of its own
     std::unique_ptr<DesktopWidgets> widgets;
     std::unique_ptr<DesktopIconAvoider> desktopIcons; // desktopIconsAvoid; made when first turned on
+    std::unique_ptr<DesktopIconHider> desktopHider;   // hideDesktop; made when first turned on
     std::unique_ptr<SystemChrome> chrome;
     std::unique_ptr<GlassMenu> menu;
     std::unique_ptr<MenuBar> menuBar; // the primary (or fixed) display's menu bar, owning shared weather/radio sources
@@ -186,6 +189,7 @@ struct AppState {
     bool earbudsInEar = false;       // detects earbuds transitioning to in-ear state
     ULONGLONG earbudsCapsuleHiddenAt = 0; // when the in-ear capsule last folded back (its 4 s re-arm)
     ULONGLONG earbudsPreviewUntil = 0; // the settings page's preview capsule stands until this tick
+    bool screenshotMode = false;       // the screenshot dwell: Atrium shows in captures for a short while
     int brightness = -1;       // the built-in screen's, from GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS
     HPOWERNOTIFY brightnessNotify = nullptr;
     HDEVNOTIFY usbNotify = nullptr; // volume interface events, for the USB card
@@ -268,6 +272,9 @@ void InvalidateCachedDisplays();
 std::wstring_view StripTaskKeyPid(std::wstring_view key);
 DWORD ParseTaskKeyPid(std::wstring_view key);
 void ToggleIme();
+// The menu bar's screenshot entry: for a short dwell Atrium shows in captures, then hides again.
+void BeginScreenshot();
+void EndScreenshot();
 std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks = nullptr);
 void SyncDisplayBars(const Settings& settings, bool refresh = false, bool workAreaOnly = false);
 void SyncDesktopDropBars();

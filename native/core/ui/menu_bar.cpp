@@ -127,6 +127,19 @@ bool MenuBar::SetDisplayOverride(std::wstring display)
     return true;
 }
 
+void MenuBar::SetTitle(std::wstring title)
+{
+    if (title.empty())
+        title = L"Atrium";
+    if (title == title_)
+        return;
+    title_ = std::move(title);
+    if (on_) {
+        Layout();
+        surface_.Invalidate();
+    }
+}
+
 void MenuBar::Apply(bool on, MenuBarStyle style, const std::vector<std::wstring>& items, const std::vector<PinnedApp>& apps, bool monochrome)
 {
     const bool iconsChanged = monochrome_ != monochrome;

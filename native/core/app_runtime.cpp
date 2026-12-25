@@ -430,6 +430,33 @@ void OpenSystem(const std::wstring& what)
     Log(L"start: system entry %s", what.c_str());
 }
 
+void BeginScreenshot()
+{
+    if (g_app.screenshotMode)
+        return; // already dwelling; the timer is running
+    g_app.screenshotMode = true;
+    SetScreenshotVisible(true);
+    Log(L"screenshot: Atrium shows in captures");
+    // Windows' Snipping Tool (Win+Shift+S), started once Atrium's windows are capturable.
+    LaunchRequest req;
+    req.target = L"ms-screenclip:";
+    req.verb = L"open";
+    req.kind = LaunchTargetKind::Uri;
+    req.privilege = LaunchPrivilege::ShellDefault;
+    ShellLaunchAsync(std::move(req));
+    SetTimer(g_app.host, kScreenshotTimer, static_cast<UINT>(g_app.userSettings.screenshotDwellMs), nullptr);
+}
+
+void EndScreenshot()
+{
+    KillTimer(g_app.host, kScreenshotTimer);
+    if (!g_app.screenshotMode)
+        return;
+    g_app.screenshotMode = false;
+    SetScreenshotVisible(false);
+    Log(L"screenshot: Atrium is kept out of captures again");
+}
+
 void UpdateStatus()
 {
     if (g_app.gamePause.paused)

@@ -637,7 +637,7 @@ struct BarRender {
     bool CaptureSourceChanged() const
     {
         return snap.hmonitor != captureMonitor || snap.displayGeneration != captureGeneration || RemoteVisible() != remote ||
-               (remote && RemoteBackdropMode(snap.settings) != remoteBackdropMode);
+               (remote && RemoteBackdropMode(snap.settings) != remoteBackdropMode) || ScreenshotVisible() != screenshotMode;
     }
 
     bool RenderPanelsAndCheckLost(const Gpu& gpu, BackdropSource& capture, PanelGlassHost& panelHost, ID3D11Texture2D* frame,
@@ -708,7 +708,7 @@ struct BarRender {
                 return deferred;
             }
             paused = false;
-            freeze = bar.debugCapturable_ && !capture->KeepsOwnWindowsOut();
+            freeze = (bar.debugCapturable_ || screenshotMode) && !capture->KeepsOwnWindowsOut();
             if (!freeze)
                 frozen = nullptr;
             panelHost.NoteOwnWindowsVisible(bar.OwnWindowsVisibleInCapture());
@@ -800,6 +800,7 @@ struct BarRender {
         captureGeneration = snap.displayGeneration;
         remote = RemoteVisible();
         remoteBackdropMode = RemoteBackdropMode(snap.settings);
+        screenshotMode = ScreenshotVisible();
         Bar::SessionEnd stop = Bar::SessionEnd::Switch;
         bool deferred = false;
         std::unique_ptr<BackdropSource> capture = SelectInitialCapture(gpu, deferred, stop);
@@ -809,11 +810,11 @@ struct BarRender {
         paused = !capture;
         if (!capture)
             Log(L"render: starting hidden, waiting to open screen capture");
-        freeze = bar.debugCapturable_ && capture && !capture->KeepsOwnWindowsOut();
+        freeze = (bar.debugCapturable_ || screenshotMode) && capture && !capture->KeepsOwnWindowsOut();
         GlassRenderer renderer(gpu, bar.visual_, snap.window.right - snap.window.left, snap.window.bottom - snap.window.top);
         BarPainter painter(renderer.D2D(), renderer.DWrite());
         PanelGlassHost panelHost(
-            gpu, captureMonitor, bar.wake_, bar.frame_, remote, bar.debugCapturable_, bar.OwnWindowsVisibleInCapture(),
+            gpu, captureMonitor, bar.wake_, bar.frame_, remote, bar.debugCapturable_ || screenshotMode, bar.OwnWindowsVisibleInCapture(),
             [this](const Gpu& g, HWND hwnd, int width, int height, bool desktop) { return bar.TryCreatePanelGlass(g, hwnd, width, height, desktop); },
             [this](bool visible) { return bar.ShowOwnWindowsToCapture(visible); });
         panelHost.SetDesktopPaused(bar.DesktopBackdropPaused());
@@ -892,6 +893,7 @@ struct BarRender {
     std::wstring remoteBackdropMode = L"desktop";
     bool blackOut = false;
     bool freeze = false;
+    bool screenshotMode = false; // the screenshot dwell, mirrored from ScreenshotVisible()
 
     unsigned drawnGeneration = 0, keyGen = 0;
     float backdropBrightest = 1; // the brightest cell of the last backdrop read back

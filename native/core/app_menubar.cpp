@@ -283,6 +283,7 @@ void ConfigureMenuBar(MenuBar& bar)
         if (g_app.extras)
             g_app.extras->ToggleSpotlight();
     };
+    bar.onScreenshot = [] { BeginScreenshot(); };
     bar.onFiles = [] { // File Explorer, a new window
         LaunchRequest req;
         req.target = L"explorer.exe";
@@ -359,6 +360,7 @@ void SyncMenuBars(const Settings& settings, bool refresh)
     auto items = settings.menuBarItems;
     if (!settings.spotlight)
         std::erase(items, L"spotlight");
+    g_app.menuBar->SetTitle(settings.menuBarTitle);
     g_app.menuBar->Apply(on, style, items, settings.menuBarApps, settings.menuBarMonochrome);
     if (!on && g_app.activeMenuBar == g_app.menuBar.get())
         g_app.activeMenuBar = nullptr;
@@ -387,6 +389,7 @@ void SyncMenuBars(const Settings& settings, bool refresh)
         bar->SetWeatherLocation(weatherLoc);
         if (refresh)
             bar->RefreshDisplays();
+        bar->SetTitle(settings.menuBarTitle);
         bar->Apply(on, style, items, settings.menuBarApps, settings.menuBarMonochrome);
     }
 }

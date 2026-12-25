@@ -1000,7 +1000,7 @@ bool Bar::ShowOwnWindowsToCapture(bool visible)
 {
     if (WaitForSingleObject(quit_, 0) != WAIT_TIMEOUT)
         return false;
-    if (debugCapturable_)
+    if (debugCapturable_ || ScreenshotVisible())
         visible = true;
     if (visible == captureVisible_ && !captureDesynced_)
         return true;

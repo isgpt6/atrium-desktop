@@ -114,6 +114,8 @@ public:
 
     // On or off, its look, its entries (kMenuBarItems ids) and the apps kept on it. UI thread.
     void Apply(bool on, MenuBarStyle style, const std::vector<std::wstring>& items, const std::vector<PinnedApp>& apps, bool monochrome);
+    // The title at its left (menuBarTitle); empty is "Atrium". UI thread.
+    void SetTitle(std::wstring title);
     bool On() const { return on_; }
     const std::wstring& DisplayOverride() const { return displayOverride_; }
     bool SetDisplayOverride(std::wstring display);
@@ -145,7 +147,7 @@ public:
 
     // The control centre, or its Wi-Fi, Bluetooth, weather or network page alone.
     std::function<void(RECT anchor, RECT bar)> onControl, onWifi, onBluetooth, onWeather, onNetSpeed, onClock, onTray, onNowPlaying;
-    std::function<void()> onIme, onAtrium, onSettings, onFiles, onSpotlight;
+    std::function<void()> onIme, onAtrium, onSettings, onFiles, onSpotlight, onScreenshot;
     // The weather the entry shows, and when it changes (the weather page follows it).
     const Weather& CurrentWeather() const { return weather_; }
     std::function<void(const Weather& weather)> onWeatherChanged;
@@ -277,6 +279,7 @@ private:
     bool systemLight_ = true;                  // Windows' theme, for MenuBarStyle::System
     MenuBarStyle Look() const { return style_ != MenuBarStyle::System ? style_ : systemLight_ ? MenuBarStyle::Light : MenuBarStyle::Dark; }
     std::vector<std::wstring> shownItems_;
+    std::wstring title_ = L"Atrium"; // the entry at the left (menuBarTitle)
     AppBarStrip appBar_;
     RECT rect_{};    // screen px
     HMONITOR monitor_ = nullptr;

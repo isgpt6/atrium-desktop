@@ -70,11 +70,13 @@ internal sealed partial class BarSettings
             ["barReserve"] = BarReserve,
             ["barFullscreenHide"] = BarFullscreenHide,
             ["desktopIconsAvoid"] = DesktopIconsAvoid,
+            ["hideDesktop"] = HideDesktop,
             ["barEdge"] = BarEdge,
             ["statusStyle"] = StatusStyle,
             ["menuBar"] = MenuBar,
             ["menuBarMonochrome"] = MenuBarMonochrome,
             ["menuBarStyle"] = MenuBarStyle,
+            ["menuBarTitle"] = NormalizeMenuBarTitle(MenuBarTitle),
             ["dockDisplayMode"] = DockDisplayMode,
             ["dockDisplayDelay"] = DockDisplayDelay,
             ["dockDisplay"] = DockDisplay,
@@ -142,6 +144,7 @@ internal sealed partial class BarSettings
             ["hideBanners"] = HideBanners,
             ["remoteVisible"] = RemoteVisible,
             ["remoteAuto"] = RemoteAuto,
+            ["screenshotDwellMs"] = ScreenshotDwellMs,
             ["pauseDuringGames"] = PauseDuringGames,
             ["winKeyStart"] = WinKeyStart,
             ["winNumbers"] = WinNumbers,
@@ -160,6 +163,7 @@ internal sealed partial class BarSettings
         o["nowPlayingApps"] = ToStringArray(NowPlayingApps);
         o["folderStacks"] = ToStringArray(FolderStacks);
         o["folderStackFiles"] = ToStringArray(FolderStackFiles);
+        o["desktopWhitelist"] = ToStringArray(DesktopWhitelist);
         o["controlRows"] = ToStringArray(ControlRows);
         o["controlButtonSize"] = (double)ControlButtonSize; // as the other numbers: read back as a double in memory too
         o["menuBarItems"] = ToStringArray(MenuBarItems);
@@ -366,6 +370,7 @@ internal sealed partial class BarSettings
         s.RemoteVisible = Flag("remoteVisible", f.RemoteVisible);
         s.RemoteAuto = o != null && !o.ContainsKey("remoteAuto") && (o.ContainsKey("rustDeskAuto") || o.ContainsKey("uuAuto"))
             ? Flag("rustDeskAuto", false) || Flag("uuAuto", false) : Flag("remoteAuto", f.RemoteAuto);
+        s.ScreenshotDwellMs = (int)Math.Clamp(Num("screenshotDwellMs", f.ScreenshotDwellMs), 3000, 60000);
         s.PauseDuringGames = Flag("pauseDuringGames", f.PauseDuringGames);
         s.WinKeyStart = Flag("winKeyStart", f.WinKeyStart);
         s.WinNumbers = Flag("winNumbers", f.WinNumbers);
@@ -395,6 +400,8 @@ internal sealed partial class BarSettings
         s.BarReserve = Flag("barReserve", f.BarReserve);
         s.BarFullscreenHide = Flag("barFullscreenHide", f.BarFullscreenHide);
         s.DesktopIconsAvoid = Flag("desktopIconsAvoid", f.DesktopIconsAvoid);
+        s.HideDesktop = Flag("hideDesktop", f.HideDesktop);
+        s.DesktopWhitelist = ReadStringArray(o, "desktopWhitelist", f.DesktopWhitelist, 256);
         string barEdge = Str("barEdge", f.BarEdge);
         s.BarEdge = barEdge is "top" or "left" or "right" ? barEdge : "bottom";
         string language = Str("language", f.Language);
@@ -405,6 +412,7 @@ internal sealed partial class BarSettings
         s.MenuBarMonochrome = Flag("menuBarMonochrome", f.MenuBarMonochrome);
         string menuBarStyle = Str("menuBarStyle", f.MenuBarStyle);
         s.MenuBarStyle = menuBarStyle is "dark" or "transparent" or "system" ? menuBarStyle : "light";
+        s.MenuBarTitle = NormalizeMenuBarTitle(Str("menuBarTitle", f.MenuBarTitle));
         var menuBarItems = ReadStringArray(o, "menuBarItems", f.MenuBarItems);
         s.MenuBarItems = [.. MenuBarItemIds.Where(id => MenuBarFixedItemIds.Contains(id) || menuBarItems.Contains(id))];
         double rawButton = o?["controlButtonSize"] is JsonValue bv && bv.TryGetValue(out double bx) && double.IsFinite(bx) ? bx : f.ControlButtonSize;

@@ -57,6 +57,7 @@ public sealed partial class SystemPage : UserControl
         PauseDuringGamesSwitch.IsOn = s.PauseDuringGames;
         StartupSwitch.IsOn = s.StartOnLogin;
         UpdateStartupMethodState(s);
+        SelectScreenshotDwell(s.ScreenshotDwellMs);
 
         string currentLanguage = s.Language == "zh" ? "zh-Hans" : s.Language;
         LanguagePicker.SelectedIndex = 0;
@@ -146,6 +147,27 @@ public sealed partial class SystemPage : UserControl
             s.RemoteAuto = RemoteAuto.IsChecked == true;
             RefreshRemoteNote(s.TrayHost);
         });
+    }
+    private void SelectScreenshotDwell(int dwellMs)
+    {
+        _populating = true;
+        ScreenshotDwellPicker.SelectedIndex = 1; // 10 s
+        for (int i = 0; i < ScreenshotDwellPicker.Items.Count; i++)
+        {
+            if (ScreenshotDwellPicker.Items[i] is ComboBoxItem item && item.Tag is string tag && int.TryParse(tag, out int ms) && ms == dwellMs)
+            {
+                ScreenshotDwellPicker.SelectedIndex = i;
+                break;
+            }
+        }
+        _populating = false;
+    }
+    private void OnScreenshotDwellChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_populating || _isLoading?.Invoke() != false || _settings == null) return;
+        if (ScreenshotDwellPicker.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        if (!int.TryParse(tag, out int ms)) return;
+        Apply(s => s.ScreenshotDwellMs = ms);
     }
     private void OnPauseDuringGamesToggled(object sender, RoutedEventArgs e) => Apply(s => s.PauseDuringGames = PauseDuringGamesSwitch.IsOn);
     private void OnAdminActionClicked(object sender, RoutedEventArgs e) => AdminActionClicked?.Invoke(sender, e);

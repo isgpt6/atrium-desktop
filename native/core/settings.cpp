@@ -250,6 +250,8 @@ void ReadModuleSettingsJson(const json::JsonObject& o, Settings& s)
     flag(L"barReserve", s.barReserve);
     flag(L"barFullscreenHide", s.barFullscreenHide);
     flag(L"desktopIconsAvoid", s.desktopIconsAvoid);
+    flag(L"hideDesktop", s.hideDesktop);
+    ReadStringArrayJson(o, L"desktopWhitelist", s.desktopWhitelist);
     flag(L"hideBanners", s.hideBanners);
     flag(L"trayHost", s.trayHost);
     ReadStringArrayJson(o, L"stageExcluded", s.stageExcluded);
@@ -261,6 +263,11 @@ void ReadModuleSettingsJson(const json::JsonObject& o, Settings& s)
         s.remoteAuto = rust || uu;
     } else {
         flag(L"remoteAuto", s.remoteAuto);
+    }
+    if (o.HasKey(L"screenshotDwellMs") && o.GetNamedValue(L"screenshotDwellMs").ValueType() == json::JsonValueType::Number) {
+        const double raw = o.GetNamedNumber(L"screenshotDwellMs");
+        if (raw == raw)
+            s.screenshotDwellMs = static_cast<int>(std::lround(std::clamp(raw, 3000.0, 60000.0)));
     }
     flag(L"pauseDuringGames", s.pauseDuringGames);
     flag(L"winKeyStart", s.winKeyStart);
@@ -349,6 +356,32 @@ void NormalizeStringList(std::vector<std::wstring>& list, size_t maxCount = SIZE
     std::erase_if(list, [](const std::wstring& entry) { return entry.empty(); });
     if (list.size() > maxCount)
         list.resize(maxCount);
+}
+
+// The menu bar's title (menuBarTitle): trimmed, whitespace runs collapsed to one space, at most 20 characters.
+// Empty is "Atrium", so the entry never shows nothing.
+void NormalizeMenuBarTitle(std::wstring& title)
+{
+    std::wstring out;
+    bool space = false;
+    for (const wchar_t ch : title) {
+        if (std::iswspace(static_cast<wint_t>(ch))) {
+            space = !out.empty();
+            continue;
+        }
+        if (space) {
+            out.push_back(L' ');
+            space = false;
+        }
+        out.push_back(ch);
+    }
+    if (out.size() > 20)
+        out.resize(20);
+    while (!out.empty() && out.back() == L' ')
+        out.pop_back();
+    if (out.empty())
+        out = L"Atrium";
+    title = std::move(out);
 }
 
 // The menu bar's look (light unless known), its known entries only (and those always on it), each once,
@@ -505,6 +538,7 @@ void WriteSystemJson(const json::JsonObject& o, const Settings& s)
     flag(L"menuBar", s.menuBar);
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
     str(L"menuBarStyle", s.menuBarStyle);
+    str(L"menuBarTitle", s.menuBarTitle);
     WriteStringArrayJson(o, L"menuBarItems", s.menuBarItems);
     WriteStringArrayJson(o, L"controlRows", s.controlRows);
     o.SetNamedValue(L"controlButtonSize", json::JsonValue::CreateNumberValue(s.controlButtonSize));
@@ -579,10 +613,13 @@ void WriteSystemJson(const json::JsonObject& o, const Settings& s)
     flag(L"barReserve", s.barReserve);
     flag(L"barFullscreenHide", s.barFullscreenHide);
     flag(L"desktopIconsAvoid", s.desktopIconsAvoid);
+    flag(L"hideDesktop", s.hideDesktop);
+    WriteStringArrayJson(o, L"desktopWhitelist", s.desktopWhitelist);
     flag(L"hideBanners", s.hideBanners);
     flag(L"trayHost", s.trayHost);
     flag(L"remoteVisible", s.remoteVisible);
     flag(L"remoteAuto", s.remoteAuto);
+    o.SetNamedValue(L"screenshotDwellMs", json::JsonValue::CreateNumberValue(s.screenshotDwellMs));
     flag(L"pauseDuringGames", s.pauseDuringGames);
     flag(L"winKeyStart", s.winKeyStart);
     flag(L"winNumbers", s.winNumbers);
@@ -722,9 +759,12 @@ void Settings::Clamp()
     NormalizeStringList(nowPlayingApps, 64);
     NormalizeFolderStacks(folderStacks, 32, true);
     NormalizeFolderStacks(folderStackFiles, 32, false);
+    NormalizeStringList(desktopWhitelist, 256);
     NormalizeControlRows(controlRows);
     controlButtonSize = std::clamp(controlButtonSize, 56, 72);
+    screenshotDwellMs = std::clamp(screenshotDwellMs, 3000, 60000);
     NormalizeMenuBar(menuBarStyle, menuBarItems, menuBarApps);
+    NormalizeMenuBarTitle(menuBarTitle);
     if (pins && pins->size() > 64)
         pins->resize(64);
     if (preset != L"liquid" && preset != L"frosted")
@@ -785,7 +825,14 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
     flag(L"menuBar", s.menuBar);
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
     str(L"menuBarStyle", s.menuBarStyle);
+    str(L"menuBarTitle", s.menuBarTitle);
     ReadStringArrayJson(o, L"menuBarItems", s.menuBarItems);
+    // The screenshot entry (the menu bar's camera) is new as of v3.3.1: settings.json files saved
+    // before it list menuBarItems explicitly without it, so the camera never shows. Bring it in
+    // once, when migrating those older files; from v3 onward a user who removes it keeps it removed.
+    bool preScreenshot = o.HasKey(L"version") && o.GetNamedValue(L"version").ValueType() == json::JsonValueType::Number && o.GetNamedNumber(L"version") < 3;
+    if (preScreenshot && o.HasKey(L"menuBarItems") && std::ranges::find(s.menuBarItems, L"screenshot") == s.menuBarItems.end())
+        s.menuBarItems.push_back(L"screenshot");
     if (o.HasKey(L"controlButtonSize") && o.GetNamedValue(L"controlButtonSize").ValueType() == json::JsonValueType::Number) {
         const double raw = o.GetNamedNumber(L"controlButtonSize");
         if (raw == raw)

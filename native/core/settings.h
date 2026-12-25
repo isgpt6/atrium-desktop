@@ -19,9 +19,9 @@ namespace atrium {
 // The menu bar's entries (menuBarItems): Atrium at its left, then those on its right, from the left, in
 // the bar's order where the bar has them (optional monitors, the tray, the input method, the status, now playing, the clock).
 inline constexpr const wchar_t* kMenuBarItems[] = {L"atrium",    L"settings", L"files",   L"sysmon",    L"netspeed", L"tray",       L"ime",  L"weather",
-                                                   L"bluetooth", L"battery",  L"network", L"spotlight", L"control",  L"nowplaying", L"clock"};
+                                                   L"bluetooth", L"battery",  L"network", L"spotlight", L"control",  L"nowplaying", L"screenshot", L"clock"};
 inline constexpr const wchar_t* kMenuBarDefaultItems[] = {L"atrium",  L"settings", L"files",     L"tray",    L"ime",        L"weather", L"bluetooth",
-                                                          L"battery", L"network",  L"spotlight", L"control", L"nowplaying", L"clock"};
+                                                          L"battery", L"network",  L"spotlight", L"control", L"nowplaying", L"screenshot", L"clock"};
 // Always on it: the system's own state (no switch for them).
 inline constexpr const wchar_t* kMenuBarFixedItems[] = {L"weather", L"bluetooth", L"battery", L"network"};
 
@@ -48,7 +48,7 @@ inline constexpr const wchar_t* kMaterialKeys[kMaterialSurfaces] = {
     nullptr, L"materialTaskbar", L"materialStart", L"materialLaunchpad", L"materialSpotlight", L"materialWidgets"};
 
 struct Settings {
-    static constexpr int kVersion = 2; // 2: Windows notifications on by default (v1 files are migrated)
+    static constexpr int kVersion = 3; // 3: the menu bar's screenshot entry is added to pre-3 menuBarItems
 
     // Material (presets change only these). Liquid follows macOS Liquid Glass:
     // nearly clear centre, strong lensing over a wide rim, visible dispersion.
@@ -131,12 +131,21 @@ struct Settings {
     bool barReserve = true;          // always shown: the bar keeps its strip of the screen, maximized windows end before it (#40, #129)
     bool barFullscreenHide = true;   // always shown: a full-screen app in front (a video, F11) has the screen, the bar goes (#134)
     bool desktopIconsAvoid = false;  // desktop icons where the bar may be move to the next free places (shell/desktop_icons.h)
+    // Hide Desktop: while on, every desktop icon (and folder) is hidden except the ones ticked in the
+    // organizers; the desktop shows again, exactly as it was, when this is off or Atrium exits.
+    bool hideDesktop = false;
+    // The Desktop module's whitelist: the files, folders and apps that stay visible while the desktop
+    // is hidden (their full paths). They are shown again by a desktop organizer, not by the desktop's
+    // own icon window (which is hidden), so nothing is moved or scrambled. Max 256 entries.
+    std::vector<std::wstring> desktopWhitelist;
     std::wstring barEdge = L"bottom"; // bottom | top | left | right
     std::wstring statusStyle = L"ring"; // the status entry: ring (a ring round the Wi-Fi fan) | icons (network, volume, battery)
     // The menu bar at the top of the main display (ui/menu_bar.h), as macOS's: light | dark (acrylic) | transparent.
     bool menuBar = false;
     bool menuBarMonochrome = true; // single-colour app icons on the top bar only
     std::wstring menuBarStyle = L"light";
+    // The title at the menu bar's left (where macOS has its Apple menu): the user's own word, "Atrium" by default.
+    std::wstring menuBarTitle = L"Atrium";
     std::vector<std::wstring> menuBarItems{std::begin(kMenuBarDefaultItems), std::end(kMenuBarDefaultItems)}; // shown on its right (kMenuBarItems)
     std::vector<PinnedApp> menuBarApps; // apps kept on the menu bar, left of its entries (max 16)
     std::vector<std::wstring> controlRows{L"wide:stage"}; // the control centre's optional modules in rows (control_rows.h)
@@ -229,6 +238,7 @@ struct Settings {
     bool trayHost = true;            // Atrium receives the apps' tray icons itself (shell/tray_host.h)
     bool remoteVisible = false;      // remote-control apps see Atrium; the glass shows the wallpaper
     bool remoteAuto = true; // recognize RustDesk and UU unless forced on
+    int screenshotDwellMs = 10000;   // the screenshot entry keeps Atrium capturable for this long (ms)
     bool pauseDuringGames = false;   // suspend Atrium while a game runs; resume when it exits
     bool startOnLogin = true;        // independent of starting/stopping the current session
     std::wstring startupMode = L"run"; // run (HKCU Run entry) | task (Task Scheduler logon task)

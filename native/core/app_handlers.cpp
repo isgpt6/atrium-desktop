@@ -700,6 +700,8 @@ bool HandleHostTimer(HWND h, WPARAM w)
     }
     if (w == kStatusTimer)
         return HandleStatusTimer(), true;
+    if (w == kScreenshotTimer)
+        return EndScreenshot(), true;
     if (w == kMessengerTimer) {
         KillTimer(h, kMessengerTimer);
         bool waiting = false;

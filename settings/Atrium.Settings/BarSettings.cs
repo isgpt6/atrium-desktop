@@ -104,11 +104,15 @@ internal sealed partial class BarSettings
     public bool BarReserve { get; set; } = true;        // always shown: the bar keeps its strip, maximized windows end before it
     public bool BarFullscreenHide { get; set; } = true; // always shown: a full-screen app in front (a video, F11) has the screen
     public bool DesktopIconsAvoid { get; set; }         // desktop icons where the bar may be move to the next free places
+    public bool HideDesktop { get; set; }               // hide every desktop icon/folder except the ones ticked in the organizers
+    public List<string> DesktopWhitelist { get; set; } = []; // files/folders/apps kept visible while the desktop is hidden
     public string BarEdge { get; set; } = "bottom"; // bottom | top | left | right
     public string StatusStyle { get; set; } = "ring"; // ring | icons (network, volume, battery as on the Windows taskbar)
     public bool MenuBar { get; set; }                        // the menu bar at the top of the main display
     public bool MenuBarMonochrome { get; set; } = true;
     public string MenuBarStyle { get; set; } = "light";      // light | dark | transparent | system (Windows' light or dark)
+    public const int MaxMenuBarTitleLength = 20;
+    public string MenuBarTitle { get; set; } = "Atrium"; // the title at the menu bar's left; empty is "Atrium"
     // The menu bar's entries, in this order; kMenuBarItems in native/core/settings.h. The fixed ones are always on it; optional monitors default off.
     public static readonly string[] MenuBarItemIds =
     [
@@ -203,6 +207,7 @@ internal sealed partial class BarSettings
     public bool HideBanners { get; set; }              // Do Not Disturb: no system banners, notifications still become cards
     public bool RemoteVisible { get; set; }            // remote-control apps see Atrium; the glass shows the wallpaper
     public bool RemoteAuto { get; set; } = true;
+    public int ScreenshotDwellMs { get; set; } = 10000; // the screenshot entry keeps Atrium capturable for this long (ms)
     public bool PauseDuringGames { get; set; }         // suspend Atrium while a game runs; resume when it exits
     public bool WinKeyStart { get; set; }              // the Windows key alone opens Atrium's start menu
     public bool WinNumbers { get; set; }               // Win + 1..9, 0 open the bar's apps
@@ -285,7 +290,21 @@ internal sealed partial class BarSettings
     public static string NormalizeGenieSpeed(string? speed) =>
         speed is "fastest" or "fast" or "normal" or "slow" ? speed : "normal";
 
-    public void Clamp() => GenieSpeed = NormalizeGenieSpeed(GenieSpeed);
+    // As native/core/settings.cpp NormalizeMenuBarTitle: whitespace runs collapsed to one space, trimmed, at most 20
+    // characters; empty is "Atrium".
+    public static string NormalizeMenuBarTitle(string? title)
+    {
+        string text = string.Join(' ', (title ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (text.Length > MaxMenuBarTitleLength) text = text[..MaxMenuBarTitleLength].TrimEnd();
+        return text.Length == 0 ? "Atrium" : text;
+    }
+
+    public void Clamp()
+    {
+        GenieSpeed = NormalizeGenieSpeed(GenieSpeed);
+        MenuBarTitle = NormalizeMenuBarTitle(MenuBarTitle);
+        ScreenshotDwellMs = Math.Clamp(ScreenshotDwellMs, 3000, 60000);
+    }
 
     public bool SameAs(BarSettings o) =>
         SameMaterial(o) && Preset == o.Preset && Materials.SequenceEqual(o.Materials) &&
@@ -311,8 +330,10 @@ internal sealed partial class BarSettings
         FolderStackFiles.SequenceEqual(o.FolderStackFiles, StringComparer.OrdinalIgnoreCase) &&
         TextColor == o.TextColor && Language == o.Language && AutoHide == o.AutoHide &&
         BarDodge == o.BarDodge && BarReserve == o.BarReserve && BarFullscreenHide == o.BarFullscreenHide &&
-        DesktopIconsAvoid == o.DesktopIconsAvoid &&
+        DesktopIconsAvoid == o.DesktopIconsAvoid && HideDesktop == o.HideDesktop &&
+        DesktopWhitelist.SequenceEqual(o.DesktopWhitelist, StringComparer.OrdinalIgnoreCase) &&
         BarEdge == o.BarEdge && StatusStyle == o.StatusStyle && MenuBar == o.MenuBar && MenuBarStyle == o.MenuBarStyle &&
+        MenuBarTitle == o.MenuBarTitle &&
         MenuBarMonochrome == o.MenuBarMonochrome && MenuBarItems.SequenceEqual(o.MenuBarItems) && MenuBarApps.SequenceEqual(o.MenuBarApps) &&
         ControlRows.SequenceEqual(o.ControlRows) && ControlButtonSize == o.ControlButtonSize && NotifyTimeout == o.NotifyTimeout &&
         NotifyAlways == o.NotifyAlways &&
@@ -338,7 +359,7 @@ internal sealed partial class BarSettings
         WidgetLocationCoords == o.WidgetLocationCoords && WidgetLocationTimezone == o.WidgetLocationTimezone &&
         HideTaskbar == o.HideTaskbar && HideTaskbarKeepWindow == o.HideTaskbarKeepWindow && GenieMinimize == o.GenieMinimize && GenieSpeed == o.GenieSpeed &&
         WindowPeek == o.WindowPeek && HideBanners == o.HideBanners &&
-        RemoteVisible == o.RemoteVisible && RemoteAuto == o.RemoteAuto && PauseDuringGames == o.PauseDuringGames &&
+        RemoteVisible == o.RemoteVisible && RemoteAuto == o.RemoteAuto && ScreenshotDwellMs == o.ScreenshotDwellMs && PauseDuringGames == o.PauseDuringGames &&
         WinKeyStart == o.WinKeyStart && WinNumbers == o.WinNumbers &&
         StartOnLogin == o.StartOnLogin && StartupMode == o.StartupMode && AutoUpdate == o.AutoUpdate &&
         DockDisplayMode == o.DockDisplayMode && DockDisplayDelay == o.DockDisplayDelay && DockDisplay == o.DockDisplay && DesktopDisplay == o.DesktopDisplay &&

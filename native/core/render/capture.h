@@ -158,4 +158,11 @@ void SetCaptureExclusion(HWND hwnd, bool visible);
 void SetRemoteVisible(bool on);
 bool RemoteVisible();
 
+// Screenshot mode (the menu bar's screenshot entry): for a short dwell Atrium's
+// windows may show in every capture so a screenshot is what the user sees, and
+// the glass freezes its backdrop (on the WGC fallback) so it never samples
+// itself. Runtime-switchable, unlike the --debug-capturable launch flag.
+void SetScreenshotVisible(bool on);
+bool ScreenshotVisible();
+
 } // namespace atrium

@@ -373,7 +373,7 @@ void MenuBar::Layout()
         items_.push_back({std::wstring(L"#") + id, x, x + tw + 2 * kPad, tw});
         x += tw + 2 * kPad;
     };
-    title(L"atrium", L"Atrium", true);
+    title(L"atrium", title_, true);
     title(L"settings", Tr(L"Settings"), false);
     title(L"files", Tr(L"Files"), false);
     titleCount_ = items_.size();
@@ -391,6 +391,8 @@ void MenuBar::Layout()
         PlaceEntry(r, L"#control", kControlInk);
     if (Shows(L"spotlight"))
         PlaceEntry(r, L"#spotlight", InkWidth(Icon::Search));
+    if (Shows(L"screenshot"))
+        PlaceEntry(r, L"#screenshot", InkWidth(Icon::Camera));
     if (Shows(L"network"))
         PlaceEntry(r, L"#network", status_.airplane ? InkWidth(Icon::Plane) : status_.connected && !status_.wifi ? InkWidth(Icon::Ethernet) : kFanInk);
     if (status_.battery && Shows(L"battery")) { // the charge, then the symbol
@@ -734,7 +736,7 @@ void MenuBar::PaintEntry(Canvas& c, const Item& it, D2D1_COLOR_F ink)
     if (it.key.starts_with(L"#app:"))
         PaintApp(c, std::stoul(it.key.substr(5)), cx, kMid, ink);
     else if (it.key == L"#atrium") // where macOS has its apple: the name, in bold
-        text(L"Atrium", left, it.text, ink, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        text(title_, left, it.text, ink, 0, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     else if (it.key == L"#settings")
         text(Tr(L"Settings"), left, it.text, ink);
     else if (it.key == L"#files")
@@ -770,6 +772,8 @@ void MenuBar::PaintEntry(Canvas& c, const Item& it, D2D1_COLOR_F ink)
         PaintMusicMark(c, musicBars_, cx, ink);
     } else if (it.key == L"#spotlight") { // a magnifier, as macOS's
         PaintIcon(c, Icon::Search, cx, ink);
+    } else if (it.key == L"#screenshot") { // a camera: the screenshot entry
+        PaintIcon(c, Icon::Camera, cx, ink);
     } else if (it.key == L"#control") {
         PaintControlMark(c, cx, ink);
     }
@@ -986,6 +990,8 @@ void MenuBar::Press(int index)
         onNowPlaying(anchor, rect_);
     else if (key == L"#spotlight" && onSpotlight)
         onSpotlight();
+    else if (key == L"#screenshot" && onScreenshot)
+        onScreenshot();
     else if (key == L"#weather" && onWeather)
         onWeather(anchor, rect_);
     else if (key == L"#netspeed" && onNetSpeed)
