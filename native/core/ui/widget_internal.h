@@ -18,6 +18,7 @@ struct DesktopWidgets::Widget {
     int col = 0, row = 0, downCol = 0;
     int savedCol = 0, savedRow = 0;
     bool overflowHidden = false;
+    bool whitelist = false;    // the desktop whitelist's organizer (SetWhitelist), not in the saved layout
     std::wstring display;
     bool displayActive = true;
     std::unique_ptr<Surface> surface;

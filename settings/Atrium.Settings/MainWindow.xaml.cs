@@ -70,7 +70,7 @@ public sealed partial class MainWindow : Window, IDisposable
         Loc.T("Material"), Loc.T("Shape"), Loc.T("Taskbar"), Loc.T("Notifications"), Loc.T("Widgets"),
         Loc.T("Stage Manager"), Loc.T("Displays"), Loc.T("System"), Loc.T("Design language"), Loc.T("About"),
         Loc.T("Start menu"), Loc.T("Tray"), Loc.T("Status bar"), Loc.T("Time"), Loc.T("Input method"), Loc.T("Now Playing"), Loc.T("File Stacks"),
-        Loc.T("Launchpad"), Loc.T("Menu bar"), Loc.T("Spotlight"),
+        Loc.T("Launchpad"), Loc.T("Menu bar"), Loc.T("Spotlight"), Loc.T("Desktop"),
     ];
 
     private readonly CoreClient _client = new();
@@ -194,13 +194,13 @@ public sealed partial class MainWindow : Window, IDisposable
         [
             MainMaterial, MainShape, MainDock, MainNotify, MainWidgets, MainStage, MainDisplays, MainSystem, DesignStack, MainAbout,
             MainStart, MainTray, MainStatus, MainClock, MainIme, ExtrasPage(NowPlayingPage), ExtrasPage(StacksPage), ExtrasPage(LaunchpadPage), MainMenuBar,
-            ExtrasPage(SpotlightPage),
+            ExtrasPage(SpotlightPage), MainDesktop,
         ];
         _sides =
         [
             SideMaterial, SideShape, SideDock, SideNotify, SideWidgets, SideStage, null, null, null, null,
             SideStart, SideTray, SideStatus, SideClock, SideIme, ExtrasSide(NowPlayingPage), ExtrasSide(StacksPage), ExtrasSide(LaunchpadPage), SideMenuBar,
-            ExtrasSide(SpotlightPage),
+            ExtrasSide(SpotlightPage), null,
         ];
         InitDisplays();
         InitUpdates();
@@ -210,6 +210,7 @@ public sealed partial class MainWindow : Window, IDisposable
         InitPins();
         InitSources();
         InitHero();
+        InitDesktopPage();
         PhotoChanged += () =>
         {
             if (!_windowLoaded) return;
@@ -468,6 +469,8 @@ public sealed partial class MainWindow : Window, IDisposable
         BarReserveSwitch.IsOn = CurrentSettings.BarReserve;
         BarFullscreenHideSwitch.IsOn = CurrentSettings.BarFullscreenHide;
         DesktopIconsAvoidSwitch.IsOn = CurrentSettings.DesktopIconsAvoid;
+        HideDesktopSwitch.IsOn = CurrentSettings.HideDesktop;
+        LoadDesktopWhitelist();
         VisibleOptions.Visibility = CurrentSettings.AutoHide == "never" ? Visibility.Visible : Visibility.Collapsed;
         (CurrentSettings.BarEdge switch { "top" => EdgeTop, "left" => EdgeLeft, "right" => EdgeRight, _ => EdgeBottom }).IsChecked = true;
         LoadDisplayControls();
@@ -670,6 +673,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private void OnBarReserveToggled(object s, RoutedEventArgs e) => Set(x => x.BarReserve = BarReserveSwitch.IsOn);
     private void OnBarFullscreenHideToggled(object s, RoutedEventArgs e) => Set(x => x.BarFullscreenHide = BarFullscreenHideSwitch.IsOn);
     private void OnDesktopIconsAvoidToggled(object s, RoutedEventArgs e) => Set(x => x.DesktopIconsAvoid = DesktopIconsAvoidSwitch.IsOn);
+    private void OnHideDesktopToggled(object s, RoutedEventArgs e) => Set(x => x.HideDesktop = HideDesktopSwitch.IsOn);
     private void OnStatusStyleChecked(object s, RoutedEventArgs e) { if (s is RadioButton { Tag: string t }) Set(x => x.StatusStyle = t); }
     private void OnButtonSizeChecked(object s, RoutedEventArgs e)
     {

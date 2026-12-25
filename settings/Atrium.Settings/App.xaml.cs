@@ -17,7 +17,11 @@ public partial class App : Application
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd, string name);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
-    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern void SwitchToThisWindow(IntPtr hwnd, bool altTab);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, UIntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
@@ -73,6 +77,17 @@ public partial class App : Application
         catch (UnauthorizedAccessException) { }
     }
 
+    internal static void LogLine(string message)
+    {
+        try
+        {
+            string dir = Path.Combine(CoreClient.DataDirectory, "logs");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "settings.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}\n");
+        }
+        catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException) { }
+    }
+
     internal static void SyncWinUiLanguage()
     {
         try
@@ -92,7 +107,7 @@ public partial class App : Application
         for (int attempt = 0; !TryAcquireInstanceMutex(mutexName, out _instance); ++attempt)
         {
             nint other = FindSettingsWindow();
-            if (other == IntPtr.Zero && attempt < 40)
+            if (other == IntPtr.Zero && attempt < 160)
             {
                 // The first instance owns the mutex before WinUI creates its window.
                 // It can also be replacing the window during a language change.
@@ -111,6 +126,7 @@ public partial class App : Application
             CurrentWindow = new MainWindow();
             AttachWindowLifecycle(CurrentWindow);
             CurrentWindow.Activate();
+            BringToForeground(WinRT.Interop.WindowNative.GetWindowHandle(CurrentWindow));
         }
         catch (Exception e)
         {
@@ -185,26 +201,59 @@ public partial class App : Application
                 "Atrium", 0x40);
             return;
         }
-        // A plain SetForegroundWindow from this background process is refused without an error:
-        // the window stays behind everything and the click looks like it did nothing. Sharing
-        // the input state with the foreground thread for the length of the call is the
-        // documented way around that; the detach in finally keeps the queues separate after.
+        BringToForeground(other);
+        if (PageFromArgs(Environment.GetCommandLineArgs()) is int page)
+            PostMessage(other, OpenPageMessage, (UIntPtr)page, IntPtr.Zero);
+    }
+
+    // Brings the window to the front even when Windows would refuse a background process the foreground:
+    // a refused SetForegroundWindow fails silently and the click looks like it did nothing. First raise it
+    // through the topmost band and settle it back (visible at least), then activate it; a still-refused
+    // activation is retried with the minimize-and-restore Windows itself uses for a taskbar click.
+    private static void BringToForeground(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+        if (IsIconic(hwnd)) ShowWindow(hwnd, 9 /* SW_RESTORE */);
+        else ShowWindow(hwnd, 5 /* SW_SHOW */);
+        RaiseAndActivate(hwnd);
+        if (GetForegroundWindow() == hwnd) return;
+
+        // Minimizing and restoring makes Windows hand the window the foreground the way a taskbar click does.
+        if (!IsIconic(hwnd))
+        {
+            ShowWindow(hwnd, 6 /* SW_MINIMIZE */);
+            for (int i = 0; i < 20 && !IsIconic(hwnd); ++i) System.Threading.Thread.Sleep(10);
+            ShowWindow(hwnd, 9 /* SW_RESTORE */);
+            for (int i = 0; i < 40 && GetForegroundWindow() != hwnd; ++i) System.Threading.Thread.Sleep(10);
+        }
+        if (GetForegroundWindow() != hwnd)
+            RaiseAndActivate(hwnd);
+        if (GetForegroundWindow() != hwnd)
+        {
+            SwitchToThisWindow(hwnd, true);
+            LogLine($"bring 0x{hwnd:X}: foreground stayed 0x{GetForegroundWindow():X}");
+        }
+    }
+
+    private static void RaiseAndActivate(IntPtr hwnd)
+    {
         IntPtr foreground = GetForegroundWindow();
         uint foregroundThread = foreground == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foreground, out _);
         uint thread = GetCurrentThreadId();
         bool attached = foregroundThread != 0 && foregroundThread != thread && AttachThreadInput(thread, foregroundThread, true);
         try
         {
-            ShowWindowAsync(other, IsIconic(other) ? 9 /* SW_RESTORE */ : 5 /* SW_SHOW */);
-            SetForegroundWindow(other);
+            const uint Move = 0x0002 | 0x0001 | 0x0040; // SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+            SetWindowPos(hwnd, new IntPtr(-1) /* HWND_TOPMOST */, 0, 0, 0, 0, Move | 0x0010 /* SWP_NOACTIVATE */);
+            SetWindowPos(hwnd, new IntPtr(-2) /* HWND_NOTOPMOST */, 0, 0, 0, 0, Move);
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
         }
         finally
         {
             if (attached)
                 AttachThreadInput(thread, foregroundThread, false);
         }
-        if (PageFromArgs(Environment.GetCommandLineArgs()) is int page)
-            PostMessage(other, OpenPageMessage, (UIntPtr)page, IntPtr.Zero);
     }
 
     private static nint FindSettingsWindow()

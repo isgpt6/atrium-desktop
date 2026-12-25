@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstring>
 
 namespace atrium {
 
@@ -371,6 +372,67 @@ void DesktopIconAvoider::Pass(const std::vector<RECT>& blocked, bool resort)
         ++movedLogged_;
         Log(L"desktop icons: %zu moved clear of the bar (0x%08X)", moved.size(), unsigned(hr));
     }
+}
+
+DesktopIconHider::DesktopIconHider() : wake_(CreateEventW(nullptr, FALSE, FALSE, nullptr))
+{
+    thread_ = std::thread([this] { Run(); });
+}
+
+DesktopIconHider::~DesktopIconHider()
+{
+    {
+        std::lock_guard g(mu_);
+        stop_ = true;
+    }
+    SetEvent(wake_);
+    thread_.join();
+    CloseHandle(wake_);
+}
+
+void DesktopIconHider::Set(bool on)
+{
+    {
+        std::lock_guard g(mu_);
+        if (on_ == on)
+            return;
+        on_ = on;
+    }
+    SetEvent(wake_);
+}
+
+void DesktopIconHider::Run()
+{
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    // Explorer's desktop icon window can come and go (a shell restart); find it by its parent window,
+    // the desktop itself, so a restart is caught and the window hidden again.
+    bool on = false;
+    for (;;) {
+        const DWORD r = WaitAndPumpSta(1, &wake_, on ? kRecheckMs : INFINITE);
+        {
+            std::lock_guard g(mu_);
+            if (stop_)
+                break;
+            on = on_;
+        }
+        if (on || r != WAIT_TIMEOUT)
+            Apply(on);
+    }
+    if (on)
+        Apply(false); // Atrium ends: the icons are shown again, nothing stays hidden
+    if (SUCCEEDED(co))
+        CoUninitialize();
+}
+
+void DesktopIconHider::Apply(bool on)
+{
+    HWND listView = nullptr;
+    if (!DesktopView(listView) || !listView) {
+        Log(L"desktop icons: no view to %s", on ? L"hide" : L"show");
+        return;
+    }
+    ShowWindow(listView, on ? SW_HIDE : SW_SHOW);
+    Log(L"desktop icons: window %s", on ? L"hidden" : L"shown");
 }
 
 } // namespace atrium

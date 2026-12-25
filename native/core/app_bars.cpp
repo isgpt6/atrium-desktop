@@ -205,6 +205,20 @@ void ApplyDesktopIcons(const Settings& s, const std::vector<DisplayInfo>& displa
     g_app.desktopIcons->Set(std::move(blocked));
 }
 
+// Hide Desktop (hideDesktop): the desktop's icon window is hidden, so every icon and folder goes;
+// the whitelist (desktopWhitelist) stays visible, shown again by a dedicated desktop organizer. Off
+// (or Atrium exiting) shows the icons again, exactly as they were — nothing is moved, so nothing can scramble.
+void ApplyDesktopHiding(const Settings& s)
+{
+    if (!s.hideDesktop && !g_app.desktopHider)
+        return;
+    if (!g_app.desktopHider)
+        g_app.desktopHider = std::make_unique<DesktopIconHider>();
+    g_app.desktopHider->Set(s.hideDesktop);
+    // The whitelist's organizer shows only while the desktop is hidden.
+    g_app.widgets->SetWhitelist(s.hideDesktop ? s.desktopWhitelist : std::vector<std::wstring>{});
+}
+
 std::wstring ResolveDisplayId(const std::vector<DisplayInfo>& displays, const std::wstring& savedId)
 {
     const HMONITOR mon = ResolveDisplay(displays, savedId);
@@ -256,6 +270,7 @@ void ApplyDesktopAndSystemSettings(const Settings& s)
     g_app.widgets->SetEnabled(s.widgets);
     g_app.widgetsOn = s.widgets;
     ApplyDesktopIcons(s, displays);
+    ApplyDesktopHiding(s);
 
     const bool keyStart = s.bar && s.winKeyStart && !LowIntegrity(), keyNumbers = s.bar && s.winNumbers && !LowIntegrity();
     if (keyStart != g_app.winKeyStart || keyNumbers != g_app.winNumbers || bool(g_app.winKey) != (keyStart || keyNumbers)) {

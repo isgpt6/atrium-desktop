@@ -116,6 +116,12 @@ public:
     void OnShellRestart();
     void ReconnectMedia();
     static bool ParseNames(const std::wstring& kind, const std::wstring& size, WidgetKind& outKind, WidgetSize& outSize);
+    // Every file and app the organizers have ticked (their full paths): the hide-desktop whitelist.
+    std::vector<ShelfPin> OrganizerPins() const;
+    // The Desktop module's whitelist (settings.h: desktopWhitelist): shown by a dedicated organizer
+    // while the desktop is hidden. An empty list removes it. The organizer is not part of the saved
+    // layout (it comes back from this call), so it never disturbs the user's own widgets.
+    void SetWhitelist(const std::vector<std::wstring>& paths);
 
     std::function<void()> onCalendar;    // a calendar widget was clicked
     std::function<void()> onAddWidgets;  // "添加小组件…": the settings app's widget gallery

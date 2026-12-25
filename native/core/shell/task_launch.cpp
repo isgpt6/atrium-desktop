@@ -525,6 +525,16 @@ void RaiseTaskWindow(HWND h, HWND ui, UINT restoreMsg, const std::function<void(
     }
     if (IsWindowVisible(target))
         SwitchToThisWindow(target, TRUE);
+    if (!isFront() && IsWindowVisible(target) && !IsIconic(target) && !IsHungAppWindow(target)) {
+        // Minimizing and restoring is the taskbar click's own way to hand a window the foreground
+        // when both SetForegroundWindow and SwitchToThisWindow were refused.
+        ShowWindow(target, SW_MINIMIZE);
+        for (int i = 0; i < 20 && !IsIconic(target); ++i)
+            Sleep(10);
+        ShowWindow(target, SW_RESTORE);
+        for (int i = 0; i < 40 && !isFront(); ++i)
+            Sleep(10);
+    }
 }
 
 } // namespace atrium::detail

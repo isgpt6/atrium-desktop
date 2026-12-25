@@ -69,6 +69,7 @@
                     <ListViewItem Tag="3" AutomationProperties.Name="Notifications"><local:NavLabel Icon="Bell" Text="Notifications" /></ListViewItem>
                     <ListViewItem Style="{StaticResource NavHeaderStyle}"><TextBlock Text="Modules" /></ListViewItem>
                     <ListViewItem Tag="2" AutomationProperties.Name="Taskbar"><local:NavLabel Icon="LayoutBottombar" Text="Taskbar" /></ListViewItem>
+                    <ListViewItem Tag="20" AutomationProperties.Name="Desktop"><local:NavLabel Icon="DeviceDesktop" Text="Desktop" /></ListViewItem>
                     <ListViewItem Tag="18" AutomationProperties.Name="Menu bar"><local:NavLabel Icon="LayoutNavbar" Text="Menu bar" /></ListViewItem>
                     <ListViewItem Tag="4" AutomationProperties.Name="Widgets"><local:NavLabel Icon="LayoutDashboard" Text="Widgets" /></ListViewItem>
                     <ListViewItem Tag="5" AutomationProperties.Name="Stage Manager"><local:NavLabel Icon="WindowStack" Text="Stage Manager" /></ListViewItem>
@@ -481,6 +482,18 @@
 
                     <!-- ==== Menu bar: the strip at the top of the screen over the previews' photo, and its kept apps ==== -->
                     <local:MenuBarPage x:Name="MainMenuBar" Visibility="Collapsed" />
+
+                    <!-- ==== Desktop: hide the desktop, and the items kept visible on it ==== -->
+                    <StackPanel x:Name="MainDesktop" Visibility="Collapsed" Spacing="24">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="Desktop" Style="{StaticResource SectionStyle}" />
+                            <local:ToggleTile x:Name="HideDesktopSwitch" Title="Hide desktop"
+                                              SwitchName="Hide the desktop's icons and folders"
+                                              Toggled="OnHideDesktopToggled" Flat="True"
+                                              Note="Hide every desktop icon and folder, keeping only the ones you have added below. Turn this off (or quit Atrium) and the desktop shows again, exactly as it was." />
+                        </StackPanel>
+                        <StackPanel x:Name="DesktopWhitelistBlock" Spacing="8" />
+                    </StackPanel>
 
                     <!-- ==== Widgets: the desktop's layout, and the gallery ==== -->
                     <StackPanel x:Name="MainWidgets" Visibility="Collapsed" Spacing="24">

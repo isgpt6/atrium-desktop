@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #include <cstddef>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -73,6 +74,33 @@ private:
     HANDLE wake_ = nullptr; // auto-reset: Set, or the end
     bool arranging_ = false; // the desktop's auto arrange is off: Atrium arranges (worker thread)
     int movedLogged_ = 0;
+    std::thread thread_;
+};
+
+// Hide Desktop (settings.h: hideDesktop). While on, the desktop's icon window (SysListView32) is
+// hidden, so every desktop icon and folder disappears; the organizers (DeskFiles/DeskApps widgets)
+// keep showing the items ticked in them, so those stay visible on the desktop. Nothing is moved or
+// rearranged — the icons' own places are untouched — so turning this off (or quitting Atrium) shows
+// them again exactly as they were. Hiding the window is fully reversible and never scrambles icons.
+class DesktopIconHider {
+public:
+    DesktopIconHider();
+    ~DesktopIconHider();
+    DesktopIconHider(const DesktopIconHider&) = delete;
+    DesktopIconHider& operator=(const DesktopIconHider&) = delete;
+
+    // On: hide the desktop's icon window; off: show it again. The desktop is looked at now, again
+    // when Explorer recreates its window, and every few seconds while hidden.
+    void Set(bool on);
+
+private:
+    void Run();
+    void Apply(bool on);
+
+    std::mutex mu_;
+    bool on_ = false;
+    bool stop_ = false;
+    HANDLE wake_ = nullptr; // auto-reset: Set, or the end
     std::thread thread_;
 };
 

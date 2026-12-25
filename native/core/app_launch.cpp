@@ -113,6 +113,48 @@ bool QuitOtherInstance(HWND other, DWORD timeoutMs, const std::wstring& expected
     return exited;
 }
 
+// The settings window while one is open (packaged with the marker property: App.xaml.cs SetProp).
+HWND FindExistingSettingsWindow()
+{
+    HWND found = nullptr;
+    EnumWindows(
+        [](HWND window, LPARAM param) -> BOOL {
+            if (GetPropW(window, L"Atrium.Settings.Window") != nullptr) {
+                *reinterpret_cast<HWND*>(param) = window;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&found));
+    return found;
+}
+
+// Brings the settings window forward from this (foreground-entitled) process: raise and activate first,
+// and if Windows still keeps it behind, minimize and restore as a taskbar click does, which always hands
+// it the foreground.
+bool ActivateSettingsWindow(HWND window)
+{
+    if (!window || !IsWindow(window))
+        return false;
+    if (IsIconic(window))
+        ShowWindow(window, SW_RESTORE);
+    else
+        ShowWindow(window, SW_SHOW);
+    if (GetForegroundWindow() == window)
+        return true;
+    BringWindowToTop(window);
+    SetForegroundWindow(window);
+    if (GetForegroundWindow() == window)
+        return true;
+    ShowWindow(window, SW_MINIMIZE);
+    for (int i = 0; i < 20 && !IsIconic(window); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    ShowWindow(window, SW_RESTORE);
+    for (int i = 0; i < 40 && GetForegroundWindow() != window; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return GetForegroundWindow() == window;
+}
+
 void OpenSettingsImpl(const wchar_t* page, bool showErrorUi)
 {
     const std::wstring dir = ExeDir();
@@ -125,9 +167,34 @@ void OpenSettingsImpl(const wchar_t* page, bool showErrorUi)
         up.resize(pos);
     }
     const std::wstring args = FormatSettingsLaunchArgs(page, DataDirectoryArgs());
+    // An open settings window comes to the front directly: no second settings process is started, so the
+    // click works at once and does not rely on a fresh process winning the foreground for it.
+    if (HWND existing = FindExistingSettingsWindow()) {
+        Log(L"settings: bringing the open window 0x%p to the front", existing);
+        if (ActivateSettingsWindow(existing))
+            return;
+        Log(L"settings: the open window did not take the foreground");
+    }
     for (const std::wstring& exe : candidates) {
         if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES)
             continue;
+        // Start the settings app directly with this process's own token. The shell launch below can
+        // report success while the child exits at once without a window; a direct start is what the
+        // guard process uses and it hands the app over reliably.
+        if (!IsElevatedProcess()) {
+            std::wstring commandLine = L"\"" + exe + L"\"";
+            if (!args.empty())
+                commandLine += L" " + args;
+            STARTUPINFOW si{sizeof(si)};
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(exe.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                Log(L"settings: started %s (%lu)", exe.c_str(), pi.dwProcessId);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                return;
+            }
+            Log(L"settings: CreateProcessW failed for %s (%lu); trying the shell launch", exe.c_str(), GetLastError());
+        }
         // The settings app keeps a single instance itself and activates it; fail closed if delegation fails.
         LaunchRequest req;
         req.target = exe;
@@ -240,6 +307,10 @@ HANDLE AcquireInstanceMutex(int& exitCode, bool replace)
     HWND other = FindWindowW(kHostClass, nullptr);
     const bool same = other && SameExecutableWindow(other, selfExe);
     if ((same || !other) && !replace) {
+        // This launch came from the user (Start menu, a shortcut, a second call): it may hold the foreground
+        // right the foreground process handed it. Pass it on so the settings window the running instance
+        // opens can come to the front instead of opening behind the foreground window.
+        AllowSetForegroundWindow(ASFW_ANY);
         SignalOtherOpenSettings(other);
         if (mutex)
             CloseHandle(mutex);

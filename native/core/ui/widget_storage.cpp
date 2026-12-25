@@ -749,8 +749,11 @@ void DesktopWidgets::Save() const
 {
     WidgetLayoutData data;
     data.widgets.reserve(widgets_.size());
-    for (const auto& w : widgets_)
+    for (const auto& w : widgets_) {
+        if (w->whitelist)
+            continue; // the desktop whitelist's organizer lives for this session only (SetWhitelist)
         data.widgets.push_back({w->kind, w->size, w->savedCol, w->savedRow, w->display, w->content});
+    }
     data.seededDisplays = seededDisplays_;
     if (!WriteTextFile(LayoutPath(), SerializeWidgetLayoutJson(data)))
         Log(L"widgets: could not save the layout");

@@ -999,6 +999,52 @@ void DesktopWidgets::UpdateSources()
     shelf_->SetPins(std::move(pins));
 }
 
+std::vector<ShelfPin> DesktopWidgets::OrganizerPins() const
+{
+    std::vector<ShelfPin> pins;
+    for (const auto& w : widgets_)
+        if (w->displayActive && !w->overflowHidden && (w->kind == WidgetKind::DeskFiles || w->kind == WidgetKind::DeskApps))
+            pins.insert(pins.end(), w->content.pins.begin(), w->content.pins.end());
+    return pins;
+}
+
+void DesktopWidgets::SetWhitelist(const std::vector<std::wstring>& paths)
+{
+    // Drop any organizer this call made before (they are not part of the saved layout).
+    for (auto it = widgets_.begin(); it != widgets_.end();) {
+        if (!(*it)->whitelist) {
+            ++it;
+            continue;
+        }
+        DetachDropTarget(**it);
+        if ((*it)->surface)
+            (*it)->surface->Hide(false);
+        it = widgets_.erase(it);
+    }
+    if (paths.empty()) {
+        UpdateSources();
+        return;
+    }
+    EnsureDisplays();
+    const WidgetDisplay* target = FindActiveDisplay(desktopDisplayId_);
+    if (!target && !displays_.empty())
+        target = FindActiveDisplay(displays_.front().id);
+    if (!target) {
+        UpdateSources();
+        return;
+    }
+    const WidgetSize size = WidgetSize::Large;
+    int c = 0, r = 0;
+    FreeCellNear(*target, 0, 0, size, nullptr, c, r); // best effort; a full desktop still shows it at 0,0
+    Widget& w = Create(WidgetKind::DeskFiles, size, c, r, target->id);
+    w.whitelist = true;
+    ShelfAddPaths(WidgetKind::DeskFiles, w.content, paths, kMaxShelfPins);
+    if (enabled_)
+        BuildWidget(w);
+    UpdateSources();
+    Log(L"widgets: desktop whitelist shows %zu item(s)", w.content.pins.size());
+}
+
 void DesktopWidgets::OnMedia(LPARAM lp)
 {
     const auto snapshot = TakePosted<MediaSnapshot>(lp);
