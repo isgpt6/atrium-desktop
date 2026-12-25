@@ -25,6 +25,13 @@
                                  Style="{StaticResource SegmentStyle}" />
                 </local:SegmentTrack>
             </StackPanel>
+            <StackPanel Style="{StaticResource FlatRowStyle}">
+                <TextBlock Text="Title at the left" Style="{StaticResource RowTitleStyle}" />
+                <TextBox x:Name="MenuBarTitleBox" x:FieldModifier="internal" Style="{StaticResource FieldStyle}" MaxLength="20"
+                         PlaceholderText="Atrium" AutomationProperties.Name="Title at the left" />
+                <TextBlock Style="{StaticResource FootnoteStyle}" TextWrapping="Wrap"
+                           Text="The word at the menu bar's left end, where macOS has its Apple menu; a click opens these settings. Empty is Atrium." />
+            </StackPanel>
             <local:ToggleTile x:Name="MenuBarMonochrome" x:FieldModifier="internal" Title="Monochrome icons" SwitchName="Monochrome icons" Flat="True"
                               Note="Turn off to keep the original colors of app icons on the right side of the menu bar." />
         </StackPanel>

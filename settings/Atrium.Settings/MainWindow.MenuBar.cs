@@ -171,6 +171,8 @@ public sealed partial class MainWindow
         };
         foreach (var style in new[] { SideMenuBar.MenuBarLight, SideMenuBar.MenuBarDark, SideMenuBar.MenuBarTransparent, SideMenuBar.MenuBarSystem })
             style.Checked += OnMenuBarStyleChecked;
+        SideMenuBar.MenuBarTitleBox.TextChanged += OnMenuBarTitleChanged;
+        MainMenuBar.MenuBarPreviewStrip.SizeChanged += (_, _) => RefreshMenuBarPreview(); // the entries that fit depend on its width
         foreach (var tile in SideMenuBar.MenuBarItemTiles.Children.OfType<ToggleTile>()
             .Concat(SideMenuBar.MenuBarMonitorTiles.Children.OfType<ToggleTile>()))
         {
@@ -193,6 +195,7 @@ public sealed partial class MainWindow
         RefreshMenuBarApps();
         SideMenuBar.MenuBarSwitch.IsOn = CurrentSettings.MenuBar;
         SideMenuBar.MenuBarMonochrome.IsOn = CurrentSettings.MenuBarMonochrome;
+        SideMenuBar.MenuBarTitleBox.Text = CurrentSettings.MenuBarTitle;
         (CurrentSettings.MenuBarStyle switch
         {
             "dark" => SideMenuBar.MenuBarDark,
@@ -314,6 +317,14 @@ public sealed partial class MainWindow
         RefreshMenuBarPreview();
     }
 
+    // The title at the menu bar's left (menuBarTitle): stored normalised, the preview follows each keystroke.
+    private void OnMenuBarTitleChanged(object s, TextChangedEventArgs e)
+    {
+        if (_loading) return;
+        Set(x => x.MenuBarTitle = BarSettings.NormalizeMenuBarTitle(SideMenuBar.MenuBarTitleBox.Text));
+        RefreshMenuBarPreview();
+    }
+
     // On: the entry joins at its own place (the order is the menu bar's, not the order of the clicks).
     internal void OnMenuBarItemToggled(object s, RoutedEventArgs e)
     {
@@ -351,7 +362,7 @@ public sealed partial class MainWindow
         var ink = MenuBarInk(light, Design.InkText);
         MainMenuBar.MenuBarPreviewLeft.Children.Clear();
         if (CurrentSettings.MenuBarItems.Contains("atrium"))
-            MainMenuBar.MenuBarPreviewLeft.Children.Add(MenuBarText("Atrium", ink, "TitleFont"));
+            MainMenuBar.MenuBarPreviewLeft.Children.Add(MenuBarText(CurrentSettings.MenuBarTitle, ink, "TitleFont"));
         foreach (string id in MenuBarLeftButtons.Where(CurrentSettings.MenuBarItems.Contains))
             MainMenuBar.MenuBarPreviewLeft.Children.Add(MenuBarText(Loc.T(id == "settings" ? "Settings" : "Files"), ink));
         MainMenuBar.MenuBarPreviewRight.Children.Clear();
@@ -370,6 +381,29 @@ public sealed partial class MainWindow
             if (id != "spotlight" || CurrentSettings.Spotlight)
                 MainMenuBar.MenuBarPreviewRight.Children.Add(MenuBarEntry(id, light));
         }
+        TrimMenuBarPreview();
+    }
+
+    // The preview card is narrower than a desktop's bar: drop the right-hand entries that would run into the
+    // titles at the left, the leftmost first; the clock and the entries beside it stay on the right.
+    private void TrimMenuBarPreview()
+    {
+        var left = MainMenuBar.MenuBarPreviewLeft;
+        var right = MainMenuBar.MenuBarPreviewRight;
+        double stripW = MainMenuBar.MenuBarPreviewStrip.ActualWidth;
+        if (stripW <= 0) return;
+        const double Gap = 16; // between the titles and the entries, as MenuBar's kEdge
+        while (right.Children.Count > 0)
+        {
+            if (MeasureWidth(left) + MeasureWidth(right) + Gap <= stripW) break;
+            right.Children.RemoveAt(0);
+        }
+    }
+
+    private static double MeasureWidth(FrameworkElement element)
+    {
+        element.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        return element.DesiredSize.Width;
     }
 
     // Windows' taskbar and Start in light mode, as the menu bar's system style follows.
