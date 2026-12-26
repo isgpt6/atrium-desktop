@@ -25,6 +25,7 @@
 #include "shell/desktop_icons.h"
 #include "shell/displays.h"
 #include "shell/earbuds/earbuds_demo.h"
+#include "shell/earbuds/earbuds_assets.h"
 #include "shell/earbuds/earbuds_link.h"
 #include "shell/feishu_source.h"
 #include "shell/jump_list.h"
@@ -530,7 +531,21 @@ void ApplyEarbuds(const earbuds::View& view)
     g_app.earbudsBoxReported = view.connected && view.cells.boxReported;
     const bool leftEar = g_app.earbudsInEar && (!view.connected || !view.wear.known || !view.wear.inEar);
     g_app.earbudsInEar = view.connected && view.wear.known && view.wear.inEar;
-    ForBars([&](Bar& bar) { bar.SetEarbuds(view); });
+    const uint64_t now = GetTickCount64();
+    if ((!g_app.earbudsBudLeft || !g_app.earbudsBudRight) && now - g_app.earbudsArtworkAt > 5000) {
+        // The buds the card shows: the capsule's leading icon is the same pair, and the capsule draws
+        // nothing else in their place. Tried again every few seconds until both are in hand.
+        g_app.earbudsArtworkAt = now;
+        const earbuds::EarbudsAssets assets = earbuds::FindLocalEarbudsAssets(L"067C10");
+        if (!assets.leftBudPng.empty() && !g_app.earbudsBudLeft)
+            g_app.earbudsBudLeft = std::make_shared<const IconImage>(earbuds::LoadPngImageWic(assets.leftBudPng));
+        if (!assets.rightBudPng.empty() && !g_app.earbudsBudRight)
+            g_app.earbudsBudRight = std::make_shared<const IconImage>(earbuds::LoadPngImageWic(assets.rightBudPng));
+    }
+    ForBars([&](Bar& bar) {
+        bar.SetEarbuds(view);
+        bar.SetEarbudsArtwork(g_app.earbudsBudLeft, g_app.earbudsBudRight);
+    });
     if (g_app.earbudsPanel)
         g_app.earbudsPanel->Update(view);
     if (!g_app.earbudsCard)
@@ -793,6 +808,18 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.earbudsCard = std::make_unique<EarbudsCard>(instance);
     g_app.earbudsCard->onOpen = OpenEarbudsCard;
     g_app.earbudsCard->onNoise = AskNoise;
+    // The capsule's leading icon is the pair's own artwork (the same photos the card shows). It must
+    // be in hand even before the earphones report, so load it once here rather than waiting for the
+    // first connection — a disconnected pair would otherwise leave the capsule without its icon.
+    g_app.earbudsArtworkAt = GetTickCount64();
+    {
+        const earbuds::EarbudsAssets assets = earbuds::FindLocalEarbudsAssets(L"067C10");
+        if (!assets.leftBudPng.empty())
+            g_app.earbudsBudLeft = std::make_shared<const IconImage>(earbuds::LoadPngImageWic(assets.leftBudPng));
+        if (!assets.rightBudPng.empty())
+            g_app.earbudsBudRight = std::make_shared<const IconImage>(earbuds::LoadPngImageWic(assets.rightBudPng));
+        ForBars([&](Bar& bar) { bar.SetEarbudsArtwork(g_app.earbudsBudLeft, g_app.earbudsBudRight); });
+    }
     // The capsule a pair worn in the ear raises: a press on it opens their panel too.
     g_app.earbudsPopup = std::make_unique<EarbudsPopup>(instance);
     g_app.earbudsPopup->onOpen = OpenEarbudsCapsule;

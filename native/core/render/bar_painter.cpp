@@ -27,9 +27,6 @@ constexpr float kSlideRate = 14;
 // The in-ear capsule's bloom: the same damping at half the rate, so the glass grows into place more
 // slowly than every slide on the bar instead of popping.
 constexpr float kCapsuleBloomRate = 6.5f;
-// The Frosted material preset's tint (DESIGN.md §4: #F5F5FA at 0.80 transparency) at a whisper of
-// its opacity: a sheet of frost laid on the bar's glass, not a coat of paint.
-constexpr unsigned kCapsuleFrost = 0x2EF5F5FA; // 0x2E ≈ 0.18 opacity
 // An app asking for attention: its plate pulses kAlertPulseMs (once each kAlertPeriodMs), then stays lit.
 constexpr double kAlertPulseMs = 4000, kAlertPeriodMs = 1000;
 // One hop: launch feedback, and kAlertHops of them for an app asking for attention.
@@ -50,6 +47,26 @@ D2D1_COLOR_F BarInkColor(float dark)
 EdgeFrame BarFrameFor(const BarScene& scene)
 {
     return {scene.edge, Vertical(scene.edge) ? D2D1::RectF(0, 0, scene.windowH, scene.windowW) : D2D1::RectF(0, 0, scene.windowW, scene.windowH)};
+}
+
+// The in-ear capsule's pill for an entry's plate at `open` (0..1, eased): it grows out of the plate's
+// middle, as tall as the plate (which is square, so a circle at the start) and as wide as the grown
+// entry at rest. The same numbers drive the glass shape the renderer lays over the bar's own and
+// the content drawn on it, in whichever space `plate` is given (layout px or window px).
+struct CapsulePill {
+    D2D1_RECT_F rect{};
+    float radius = 0;
+    float h = 0;
+};
+
+CapsulePill CapsulePillFor(const D2D1_RECT_F& plate, float open)
+{
+    const float plateH = plate.bottom - plate.top, plateW = plate.right - plate.left;
+    const float inset = plateH - std::min(plateH, plateW);
+    const float h = plateH - inset;
+    const float cx = (plate.left + plate.right) / 2, cy = (plate.top + plate.bottom) / 2;
+    const float growW = std::max(h, plateW * open);
+    return {D2D1::RectF(cx - growW / 2, cy - h / 2, cx + growW / 2, cy + h / 2), h / 2, h};
 }
 
 D2D1_POINT_2F BarVectorToArea(const EdgeFrame& frame, float du, float dv)
@@ -168,6 +185,37 @@ void DrawChargingBolt(ID2D1DeviceContext2* d2d, ID2D1Factory* factory, ID2D1Soli
     d2d->GetTransform(&previous);
     d2d->SetTransform(D2D1::Matrix3x2F::Scale(h, h) * D2D1::Matrix3x2F::Translation(cx, cy) * previous);
     brush->SetColor(FadeColor(ink, alpha));
+    d2d->FillGeometry(cached.get(), brush);
+    d2d->SetTransform(previous);
+}
+
+// A charging bolt centred on (cx, cy), `size` px tall: the capsule's own, drawn in its coordinates
+// (the status ring's bolt is authored for that ring's box).
+void DrawCapsuleBolt(ID2D1DeviceContext2* d2d, ID2D1Factory* factory, ID2D1SolidColorBrush* brush, float cx, float cy, float size, D2D1_COLOR_F ink,
+                     winrt::com_ptr<ID2D1PathGeometry>& cached)
+{
+    if (!factory || size <= 0.5f || ink.a <= 0.003f)
+        return;
+    if (!cached) {
+        winrt::com_ptr<ID2D1GeometrySink> sink;
+        if (FAILED(factory->CreatePathGeometry(cached.put())) || FAILED(cached->Open(sink.put()))) {
+            cached = nullptr;
+            return;
+        }
+        const D2D1_POINT_2F pts[] = {{0.16f, -0.5f}, {-0.36f, 0.06f}, {-0.04f, 0.06f}, {-0.16f, 0.5f}, {0.36f, -0.06f}, {0.04f, -0.06f}};
+        sink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+        for (int i = 1; i < 6; ++i)
+            sink->AddLine(pts[i]);
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        if (FAILED(sink->Close())) {
+            cached = nullptr;
+            return;
+        }
+    }
+    D2D1_MATRIX_3X2_F previous;
+    d2d->GetTransform(&previous);
+    d2d->SetTransform(D2D1::Matrix3x2F::Scale(size, size) * D2D1::Matrix3x2F::Translation(cx, cy) * previous);
+    brush->SetColor(ink);
     d2d->FillGeometry(cached.get(), brush);
     d2d->SetTransform(previous);
 }
@@ -525,7 +573,9 @@ BarAnimation BarPainter::Animate(const BarScene& scene, double nowMs, uint64_t s
             earbudsCapsuleOpen_ = target;
         else
             earbudsCapsuleOpen_ = motion::Approach(earbudsCapsuleOpen_, target, dt, kCapsuleBloomRate);
-        anim.body |= std::fabs(earbudsCapsuleOpen_ - target) > 0.002f;
+        const bool blooming = std::fabs(earbudsCapsuleOpen_ - target) > 0.002f;
+        anim.body |= blooming;
+        anim.glass |= blooming; // the capsule is a second sheet of glass: it moves the glass too
     }
 
     constexpr double kImeFadeMs = 180;
@@ -875,10 +925,13 @@ void BarPainter::DrawItem(ID2D1DeviceContext2* d2d, const BarScene& scene, const
         d2d->SetTransform(D2D1::Matrix3x2F::Identity());
         return;
     }
-    if (it.key == L"#earbuds" && scene.earbudsCapsule) {
-        // The entry has grown into the in-ear capsule: the pill and the charge take the icon's place.
+    if (it.key == L"#earbuds" && (scene.earbudsCapsule || earbudsCapsuleOpen_ > 0.004f)) {
+        // The entry has grown into the in-ear capsule: its glass is the renderer's second sheet and
+        // the buds and their charge take the icon's place. The capsule follows the bar's own hover
+        // wave (the plate is already grown by the wave) and lifts with the entry's hover, so it rises
+        // and settles exactly like its neighbours.
         d2d->SetTransform(D2D1::Matrix3x2F::Identity());
-        DrawEarbudsCapsule(d2d, scene, plateArea, ink);
+        DrawEarbudsCapsule(d2d, scene, frame.ToArea(EarbudsPlate(scene)), hover, lift, ink);
         return;
     }
     if (extras_.Draw(it.key, d2d, iconArea, brush, ink, m.appear, music_)) {
@@ -928,13 +981,67 @@ void BarPainter::DrawItem(ID2D1DeviceContext2* d2d, const BarScene& scene, const
     }
 }
 
-void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, D2D1_COLOR_F ink)
+ID2D1Bitmap1* BarPainter::CapsuleBitmap(ID2D1DeviceContext2* d2d, const IconImage& image)
 {
-    // A sheet of frosted glass laid on the bar's own: it blooms out of the #earbuds entry's middle as
-    // `earbudsCapsuleOpen_` rises from 0 to 1. The frost is the Frosted preset's tint at a whisper —
-    // the region turns a step lighter and hazier than the glass around it — while the desktop's
-    // refraction still shows through, and a catch-light along the top edge reads as glass on glass.
+    if (image.Empty() || image.width <= 0 || image.height <= 0)
+        return nullptr;
+    const size_t rowBytes = static_cast<size_t>(image.width) * 4;
+    if (image.ByteSize() < rowBytes * static_cast<size_t>(image.height))
+        return nullptr;
+    auto& bmp = capsuleBitmaps_[&image];
+    if (!bmp) {
+        const D2D1_BITMAP_PROPERTIES1 bp =
+            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(d2d->CreateBitmap(D2D1::SizeU(UINT32(image.width), UINT32(image.height)), image.Data(), UINT32(rowBytes), &bp, bmp.put())))
+            bmp = nullptr;
+    }
+    return bmp.get();
+}
+
+std::optional<BarPainter::CapsuleShape> BarPainter::EarbudsCapsuleShape(const BarScene& scene) const
+{
+    if (earbudsCapsuleOpen_ <= 0.004f)
+        return std::nullopt; // folded back into the entry: the bar's glass alone
+    const D2D1_RECT_F plate = EarbudsPlate(scene);
+    if (plate.right <= plate.left)
+        return std::nullopt;
+    const float open = motion::EaseOut(earbudsCapsuleOpen_);
+    const CapsulePill pill = CapsulePillFor(plate, open);
+    return CapsuleShape{pill.rect, pill.radius, open};
+}
+
+D2D1_RECT_F BarPainter::EarbudsPlate(const BarScene& scene) const
+{
+    const SceneItem* entry = nullptr;
+    for (const SceneItem& it : scene.extras)
+        if (it.key == L"#earbuds")
+            entry = &it;
+    if (!entry)
+        return {};
+    const auto m = motion_.find(L"#earbuds");
+    const float dx = (m != motion_.end() && m->second.placed) ? m->second.x - (entry->plate.left + entry->plate.right) / 2 : 0;
+    const D2D1_RECT_F plate = D2D1::RectF(entry->plate.left + dx, entry->plate.top, entry->plate.right + dx, entry->plate.bottom);
+    // The same hover-wave spread the apps' plates get: anchored at the plate's bottom centre, the
+    // left and right edges spread with `grow` and the whole plate slides by the wave's displacement.
+    // The height stays put — the glass's upward arch is the shader's (the bar's wave rise), so it
+    // must not be baked in here too or the capsule would double-arch.
+    const float bx = (plate.left + plate.right) / 2;
+    const float grow = wave_.Scale(bx, std::max(1.f, plate.right - plate.left));
+    const float shift = MapX(bx) - bx;
+    return D2D1::RectF(bx + grow * (plate.left + shift - bx), plate.top,
+                       bx + grow * (plate.right + shift - bx), plate.bottom);
+}
+
+void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, float hover, float lift, D2D1_COLOR_F ink)
+{
+    // What rides on the capsule's glass (the renderer lays the glass itself over the bar's own, see
+    // EarbudsCapsuleShape): the pair's buds, mirrored, then each bud's charge as a ring with its
+    // percentage. The content fades in once the pill has opened enough to hold it. It rides the same
+    // hover lift as the neighbours' icons, so the capsule rises and settles with the rest of the bar.
     const float open = motion::EaseOut(earbudsCapsuleOpen_); // 0..1, eased like the neighbours' slide
+    const float cellFade = motion::EaseOut(std::clamp((open - 0.5f) / 0.5f, 0.f, 1.f));
+    if (cellFade <= 0.003f)
+        return;
 
     // Dark ink on bright glass, light ink on dark glass: the tokens follow the bar's own ink.
     const bool brightGlass = ink.r < 0.5f;
@@ -951,74 +1058,96 @@ void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& sc
     winrt::com_ptr<ID2D1SolidColorBrush> brush;
     if (FAILED(d2d->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), brush.put())))
         return;
+    winrt::com_ptr<ID2D1Factory> factory;
+    d2d->GetFactory(factory.put());
+    if (!factory)
+        return;
+    ID2D1StrokeStyle* round = RoundStroke(d2d, &roundStroke_);
 
-    // The pill sits a touch inside the plate's height, so it reads as part of the bar rather than
-    // bulging above or below its neighbours. The inset keeps it level with the clock and tray icons.
-    const float inset = plate.bottom - plate.top - std::min(plate.bottom - plate.top, plate.right - plate.left);
-    const float h = (plate.bottom - plate.top) - inset;   // the pill's height, slightly shy of the plate
-    const float cx = (plate.left + plate.right) / 2;      // the entry's centre: the bloom origin
-    const float fullW = plate.right - plate.left;         // the settled capsule width
-    const float growW = std::max(h, fullW * open);        // the pill's width this frame
-    const D2D1_RECT_F pill = D2D1::RectF(cx - growW / 2, (plate.top + plate.bottom) / 2 - h / 2, cx + growW / 2, (plate.top + plate.bottom) / 2 + h / 2);
-    const float radius = h / 2;
+    const CapsulePill pill = CapsulePillFor(plate, open);
+    const float h = pill.h, cy = (pill.rect.top + pill.rect.bottom) / 2;
 
-    // The frost: the Frosted preset's tint at a whisper of its 0.20 opacity. The region turns a step
-    // lighter and hazier than the glass around it — a surface of its own — while the bar's refraction
-    // of the desktop stays visible through it.
-    D2D1_COLOR_F frost = kit::Argb(kCapsuleFrost);
-    frost.a *= open;
-    brush->SetColor(frost);
-    d2d->FillRoundedRectangle(D2D1::RoundedRect(pill, radius, radius), brush.get());
-
-    // The ink rim keeps the shape legible on busy wallpapers.
-    brush->SetColor(kit::Alpha(ink, (brightGlass ? design::kInkBorder.dark : design::kInkBorder.light) * open));
-    d2d->DrawRoundedRectangle(D2D1::RoundedRect(pill, radius, radius), brush.get(), std::max(1.f, h * 0.018f), RoundStroke(d2d, &roundStroke_));
-
-    // The catch-light: glass takes its light from above, so the edge stroke is brightest along the
-    // top and fades out by mid-height — white and strong over bright glass, softer over dark.
-    const D2D1_GRADIENT_STOP specStops[] = {
-        {0.f, D2D1::ColorF(1, 1, 1, (brightGlass ? 0.5f : 0.34f) * open)},
-        {0.38f, D2D1::ColorF(1, 1, 1, (brightGlass ? 0.12f : 0.09f) * open)},
-        {0.62f, D2D1::ColorF(1, 1, 1, 0.f)},
-        {1.f, D2D1::ColorF(1, 1, 1, 0.f)},
-    };
-    winrt::com_ptr<ID2D1GradientStopCollection> stopColl;
-    winrt::com_ptr<ID2D1LinearGradientBrush> catchLight;
-    const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES gradProps =
-        D2D1::LinearGradientBrushProperties(D2D1::Point2F(0.f, pill.top), D2D1::Point2F(0.f, pill.bottom));
-    if (SUCCEEDED(d2d->CreateGradientStopCollection(specStops, static_cast<UINT32>(std::size(specStops)), stopColl.put())) &&
-        SUCCEEDED(d2d->CreateLinearGradientBrush(gradProps, stopColl.get(), catchLight.put()))) {
-        d2d->DrawRoundedRectangle(D2D1::RoundedRect(pill, radius, radius), catchLight.get(), std::max(1.f, h * 0.02f), RoundStroke(d2d, &roundStroke_));
+    // The bud artwork changed (or came back): its bitmaps are kept per image.
+    if (capsuleBudL_ != scene.earbudsBudLeft.get() || capsuleBudR_ != scene.earbudsBudRight.get()) {
+        capsuleBitmaps_.clear();
+        capsuleBudL_ = scene.earbudsBudLeft.get();
+        capsuleBudR_ = scene.earbudsBudRight.get();
     }
 
-    // The charge cells: a battery reads as a battery (a real outline with its level, coloured by the
-    // design system's red, orange and green), with a restrained percentage after it. They fade in once
-    // the pill has opened enough to hold them.
-    const float pad = h * 0.34f;
-    const float batW = h * 0.46f, batH = h * 0.46f;
-    const float textSize = h * 0.28f;
-    const float gap = h * 0.30f;
-    const float cellFade = motion::EaseOut(std::clamp((open - 0.5f) / 0.5f, 0.f, 1.f)); // cells appear once the pill has room
-    auto cell = [&](const CapsuleCell& c, float x) {
+    // Metrics at the pill's height; all of them shrink together while the pill is too narrow for them.
+    const float padL = h * 0.30f, padR = h * 0.30f;
+    const float budH = h * 0.46f, budGap = h * 0.04f;
+    const float ringR = h * 0.25f, ringStroke = std::max(1.5f, h * 0.075f);
+    const float textSize = h * 0.30f, textGap = h * 0.12f, textBoxH = h * 0.30f;
+    const float groupGap = h * 0.30f, cellGap = h * 0.28f;
+    auto budAspect = [](const std::shared_ptr<const IconImage>& img) {
+        return img && !img->Empty() && img->height > 0 ? float(img->width) / float(img->height) : 0.54f;
+    };
+    auto pctText = [](const CapsuleCell& c) {
+        return c.known && c.percent >= 0 ? std::to_wstring(std::clamp(c.percent, 0, 100)) + L"%" : std::wstring(L"\u2014");
+    };
+    const std::wstring leftText = pctText(scene.earbudsLeft), rightText = pctText(scene.earbudsRight);
+    const float textW = std::max(MeasureUiText(dwrite_.get(), leftText, textSize, DWRITE_FONT_WEIGHT_MEDIUM),
+                                 MeasureUiText(dwrite_.get(), rightText, textSize, DWRITE_FONT_WEIGHT_MEDIUM));
+    const float budW = budH * std::max(budAspect(scene.earbudsBudLeft), budAspect(scene.earbudsBudRight));
+    const float pairW = 2 * budW + budGap;
+    const float cellW = 2 * ringR + textGap + textW;
+    const float contentW = pairW + groupGap + 2 * cellW + cellGap;
+    const float avail = (pill.rect.right - pill.rect.left) - padL - padR;
+    const float fit = contentW > avail && contentW > 0 ? avail / contentW : 1.f;
+    // The content sits centred in the pill, whatever room the buds leave it.
+    const float x0 = pill.rect.left + padL + std::max(0.f, avail - contentW * fit) / 2;
+
+    // The content shrinks to fit the pill (`fit`, about its centre), then rises and swells with the
+    // same hover lift the neighbours' icons get, anchored at the pill's bottom centre so it lifts off
+    // the bar rather than sliding sideways. The capsule is a large piece of glass, so the growth is
+    // kept much gentler than a small icon's — a whisper of rise and scale, not a full dock bump.
+    const float s = scene.scale;
+    const float hoverK = (1 + 0.03f * hover) * (1 + 0.04f * lift);
+    const float up = 0.8f * s * hover + 1.2f * s * lift;
+    const D2D1_POINT_2F contentAnchor(pill.rect.left + (pill.rect.right - pill.rect.left) / 2, pill.rect.bottom);
+    d2d->SetTransform(D2D1::Matrix3x2F::Scale(fit * hoverK, fit * hoverK, contentAnchor) *
+                      D2D1::Matrix3x2F::Translation(0, -up));
+    const float alpha = open * cellFade;
+    float x = x0;
+
+    // The pair: the card's own buds, left and right, facing each other. Nothing is drawn in their place
+    // when the artwork is not to hand: the capsule shows the buds themselves or nothing.
+    auto bud = [&](const std::shared_ptr<const IconImage>& img, float bx) {
+        if (ID2D1Bitmap1* bmp = img ? CapsuleBitmap(d2d, *img) : nullptr) {
+            const float w = budH * budAspect(img);
+            d2d->DrawBitmap(bmp, D2D1::RectF(bx, cy - budH / 2, bx + w, cy + budH / 2), alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        }
+    };
+    bud(scene.earbudsBudLeft, x);
+    bud(scene.earbudsBudRight, x + budW + budGap);
+    x += pairW + groupGap;
+
+    // Each bud's charge: a ring filled from twelve o'clock in the level's colour, a bolt while it
+    // charges, and the percentage beside it.
+    auto cell = [&](const CapsuleCell& c, const std::wstring& text, float cx0, CapsuleArc& arc) {
         const bool known = c.known && c.percent >= 0;
         const int pct = std::clamp(c.percent, 0, 100);
-        const float cy = (pill.top + pill.bottom) / 2;
-        D2D1_COLOR_F cellInk = levelInk(c);
-        cellInk.a *= open * cellFade;
-        brush->SetColor(cellInk);
-        DrawBatteryGlyph(d2d, brush.get(), D2D1::RectF(x, cy - batH / 2, x + batW, cy + batH / 2), cellInk, known ? pct : 0, c.charging);
-        const std::wstring text = known ? std::to_wstring(pct) + L"%" : std::wstring(L"\u2014");
+        const float rcx = cx0 + ringR;
+        brush->SetColor(kit::Alpha(content, 0.22f * alpha));
+        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rcx, cy), ringR, ringR), brush.get(), ringStroke, round);
+        D2D1_COLOR_F level = levelInk(c);
+        level.a *= alpha;
+        if (known && pct > 0)
+            DrawStatusArc(d2d, factory.get(), round, brush.get(), rcx, cy, ringR, -90.f, std::min(359.9f, 3.6f * float(pct)), level, ringStroke, arc.path,
+                          arc.sweep);
+        if (c.charging)
+            DrawCapsuleBolt(d2d, factory.get(), brush.get(), rcx, cy, ringR * 1.15f, kit::Alpha(content, alpha), capsuleBolt_);
         if (IDWriteTextFormat* f = Format(textSize, DWRITE_FONT_WEIGHT_MEDIUM)) {
-            brush->SetColor(kit::Alpha(content, open * cellFade));
-            DrawUiText(d2d, dwrite_.get(), text, f, D2D1::RectF(x + batW + h * 0.12f, cy - h * 0.30f, x + batW + h * 0.12f + h * 0.78f, cy + h * 0.30f),
+            brush->SetColor(kit::Alpha(content, alpha));
+            DrawUiText(d2d, dwrite_.get(), text, f, D2D1::RectF(cx0 + 2 * ringR + textGap, cy - textBoxH, cx0 + 2 * ringR + textGap + textW, cy + textBoxH),
                        brush.get());
         }
-        return x + batW + h * 0.12f + h * 0.78f;
     };
-    float x = pill.left + pad;
-    x = cell(scene.earbudsLeft, x);
-    x += gap;
-    cell(scene.earbudsRight, x);
+    cell(scene.earbudsLeft, leftText, x, capsuleArcL_);
+    cell(scene.earbudsRight, rightText, x + cellW + cellGap, capsuleArcR_);
+
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 void BarPainter::DrawStatus(ID2D1DeviceContext2* d2d, const SystemStatus& st, D2D1_RECT_F r, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink, bool darkInk)

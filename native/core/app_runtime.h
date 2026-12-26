@@ -3,6 +3,7 @@
 
 #include "app_menus.h"
 #include "host_messages.h"
+#include "icon_image.h"
 #include "notice_actions.h"
 #include "open_settings_queue.h"
 #include "settings.h"
@@ -144,6 +145,11 @@ struct AppState {
     std::unique_ptr<EarbudsCard> earbudsCard;   // the bottom-centred card the link coming up and the lid opening raise
     std::unique_ptr<EarbudsPopup> earbudsPopup; // the capsule above the bar that opening for a pair worn in the ear
     std::unique_ptr<earbuds::Host> earbuds;     // the session with the earphones, on a thread of its own
+    // The pair's own artwork (the card's left and right buds), read from the local assets and handed to
+    // the bars for the in-ear capsule's leading icon. Tried again every few seconds until both are in
+    // hand: the assets may not be on disk yet when the pair first reports.
+    std::shared_ptr<const IconImage> earbudsBudLeft, earbudsBudRight;
+    uint64_t earbudsArtworkAt = 0; // the last attempt, in ticks
     std::unique_ptr<DesktopWidgets> widgets;
     std::unique_ptr<DesktopIconAvoider> desktopIcons; // desktopIconsAvoid; made when first turned on
     std::unique_ptr<DesktopIconHider> desktopHider;   // hideDesktop; made when first turned on

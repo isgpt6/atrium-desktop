@@ -205,15 +205,80 @@ void BarExtrasPainter::DrawStacks(ID2D1DeviceContext2* d2d, D2D1_RECT_F r, ID2D1
 
 void BarExtrasPainter::DrawEarbuds(ID2D1DeviceContext2* d2d, D2D1_RECT_F r, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink)
 {
-    // A pair, mirrored about the middle: a round body with a stem under it, as buds sit in an ear.
-    const D2D1_RECT_F box = Square(r, 0.78f);
-    const float s = box.right - box.left, cx = (box.left + box.right) / 2;
-    const float bodyR = s * 0.155f, stemW = s * 0.105f, stemTop = box.top + s * 0.38f, stemBottom = box.top + s * 0.82f;
+    // A pair of buds, mirrored about the middle, each one solid silhouette at the buds' own proportions:
+    // an oval head, its ear tip turned inward and cut off from the head by a hairline, and a slim stem
+    // falling from its outer side. Built on the icon font's 24 grid (paths within 3..21).
+    winrt::com_ptr<ID2D1Factory> factory;
+    d2d->GetFactory(factory.put());
+    if (!factory)
+        return;
+    const float side = std::min(r.right - r.left, r.bottom - r.top);
+    const float live = side * 0.52f, k = live / 18.f; // the ink box, and the grid's scale at it
+    const float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    // The point `d` along `from`->`to`.
+    auto along = [](D2D1_POINT_2F from, D2D1_POINT_2F to, float d) {
+        const float len = std::hypot(to.x - from.x, to.y - from.y), t = len > 0.f ? std::min(1.f, d / len) : 0.f;
+        return D2D1::Point2F(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+    };
     brush->SetColor(ink);
-    for (int side = -1; side <= 1; side += 2) {
-        const float bx = cx + float(side) * s * 0.215f;
-        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, box.top + s * 0.31f), bodyR, bodyR), brush);
-        d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx - stemW / 2, stemTop, bx + stemW / 2, stemBottom), stemW / 2, stemW / 2), brush);
+    for (int bud = 0; bud < 2; ++bud) {
+        const bool mirrored = bud == 1;
+        auto at = [&](float gx, float gy) { return D2D1::Point2F(cx + ((mirrored ? 24.f - gx : gx) - 12.f) * k, cy + (gy - 12.f) * k); };
+
+        // The head: an oval, wider than tall.
+        winrt::com_ptr<ID2D1EllipseGeometry> head;
+        if (FAILED(factory->CreateEllipseGeometry(D2D1::Ellipse(at(6.0f, 8.5f), 3.0f * k, 2.8f * k), head.put())))
+            return;
+
+        // The ear tip: wide where it leaves the head, narrowing to a rounded end.
+        const D2D1_POINT_2F ta = at(8.2f, 6.6f), tb = at(11.2f, 7.3f), tc = at(11.2f, 9.7f), td = at(8.2f, 10.4f);
+        const float round = 0.7f * k;
+        winrt::com_ptr<ID2D1PathGeometry> tip;
+        winrt::com_ptr<ID2D1GeometrySink> sink;
+        if (FAILED(factory->CreatePathGeometry(tip.put())) || FAILED(tip->Open(sink.put())))
+            return;
+        sink->BeginFigure(ta, D2D1_FIGURE_BEGIN_FILLED);
+        sink->AddLine(along(ta, tb, round));
+        sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(tb, along(tb, tc, round)));
+        sink->AddLine(along(tc, td, round));
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        if (FAILED(sink->Close()))
+            return;
+        sink = nullptr;
+
+        // The stem: a slim round-ended bar laid along its axis, turned onto it.
+        const D2D1_POINT_2F a = at(5.0f, 10.2f), b = at(4.3f, 17.3f);
+        const float half = 1.0f * k, len = std::hypot(b.x - a.x, b.y - a.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        winrt::com_ptr<ID2D1RoundedRectangleGeometry> stem;
+        if (FAILED(factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(mx - len / 2 - half, my - half, mx + len / 2 + half, my + half), half, half),
+                                                         stem.put())))
+            return;
+        const D2D1_MATRIX_3X2_F turn = D2D1::Matrix3x2F::Rotation(std::atan2(b.y - a.y, b.x - a.x) * 180.f / 3.14159265f, D2D1::Point2F(mx, my));
+
+        // The hairline where the tip meets the head: the tip reads as a part of its own.
+        const D2D1_POINT_2F c0 = at(9.1f, 6.7f), c1 = at(9.1f, 10.3f);
+        const float cut = 0.4f * k;
+        winrt::com_ptr<ID2D1RoundedRectangleGeometry> seam;
+        if (FAILED(factory->CreateRoundedRectangleGeometry(
+                D2D1::RoundedRect(D2D1::RectF(std::min(c0.x, c1.x) - cut, c0.y - cut, std::max(c0.x, c1.x) + cut, c1.y + cut), cut, cut), seam.put())))
+            return;
+
+        winrt::com_ptr<ID2D1PathGeometry> headTip, whole, shaped;
+        if (FAILED(factory->CreatePathGeometry(headTip.put())) || FAILED(headTip->Open(sink.put())))
+            return;
+        if (FAILED(head->CombineWithGeometry(tip.get(), D2D1_COMBINE_MODE_UNION, nullptr, sink.get())) || FAILED(sink->Close()))
+            return;
+        sink = nullptr;
+        if (FAILED(factory->CreatePathGeometry(whole.put())) || FAILED(whole->Open(sink.put())))
+            return;
+        if (FAILED(headTip->CombineWithGeometry(stem.get(), D2D1_COMBINE_MODE_UNION, &turn, sink.get())) || FAILED(sink->Close()))
+            return;
+        sink = nullptr;
+        if (FAILED(factory->CreatePathGeometry(shaped.put())) || FAILED(shaped->Open(sink.put())))
+            return;
+        if (FAILED(whole->CombineWithGeometry(seam.get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.get())) || FAILED(sink->Close()))
+            return;
+        d2d->FillGeometry(shaped.get(), brush);
     }
 }
 

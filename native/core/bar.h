@@ -143,6 +143,9 @@ public:
     // went into an ear); false folds it back to the bare icon. The entry itself only shows while a
     // pair is connected, so this is a no-op without one.
     void SetEarbudsCapsule(bool open);
+    // The pair's own artwork (the card's left and right buds) for the capsule's leading icon; null
+    // draws the bar's own glyph instead. Content only: the glass does not change.
+    void SetEarbudsArtwork(std::shared_ptr<const IconImage> left, std::shared_ptr<const IconImage> right);
     // The foreground window's input (中/a/A) in the input method entry; empty: not known.
     void SetIme(const std::wstring& glyph);
     // The app at `index` (0-based, in bar order) as a click on it would (Win + digit).
@@ -446,6 +449,7 @@ private:
     std::wstring musicTip_;
     SystemStatus status_;
     earbuds::View earbuds_;
+    std::shared_ptr<const IconImage> earbudsBudLeft_, earbudsBudRight_; // the pair's artwork for the capsule
     bool earbudsCapsule_ = false; // the in-ear capsule is open: the #earbuds entry is grown wide
     bool belowTray_ = false;   // yielded to the system taskbar the user is using
     bool trayHeldUp_ = false;  // the system taskbar is up without the user (logged once)

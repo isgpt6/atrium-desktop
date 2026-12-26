@@ -240,7 +240,9 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     // The in-ear capsule: the entry grows from its plate to this width while a pair is worn, so the
     // bar lengthens and its neighbours slide apart exactly as a new app would. Sized to the bar's
     // own proportions rather than the old floating capsule, which was far wider than a dock entry.
-    constexpr float kCapsuleW = 148; // content DIP
+    // It holds the pair's buds and both charge rings; the painter shrinks that content to fit if the
+    // plate is smaller than this width was planned for.
+    constexpr float kCapsuleW = 204; // content DIP
     m.earbudsExtraW = earbudsCapsule_ ? std::max(0, int(std::lround(kCapsuleW * s)) - m.plate) : 0;
 
     // Metrics (px). Every icon sits centred on a square plate (press and drag
@@ -522,6 +524,8 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
     scene.earbudsCapsule = scene_.earbudsCapsule;
     scene.earbudsLeft = scene_.earbudsLeft;
     scene.earbudsRight = scene_.earbudsRight;
+    scene.earbudsBudLeft = scene_.earbudsBudLeft;
+    scene.earbudsBudRight = scene_.earbudsBudRight;
     scene_ = std::move(scene);
 }
 

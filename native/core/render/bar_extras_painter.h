@@ -28,8 +28,9 @@ public:
     static void DrawMusic(ID2D1DeviceContext2* d2d, D2D1_RECT_F r, const MusicBars& bars, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink);
     // Folder stacks: a folder drawn in outline with a second one behind it, in the bar's ink.
     static void DrawStacks(ID2D1DeviceContext2* d2d, D2D1_RECT_F r, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink);
-    // The earphones: a pair of buds, a round body over a stem each, in the bar's ink. Drawn rather
-    // than taken from the icon font, so it reads as buds and not as the headset's headphones.
+    // The earphones: a pair of buds, each a head with its ear tip turned inward and a stem falling from
+    // its outer side, solid, in the bar's ink. Drawn rather than taken from the icon font, so it reads
+    // as buds and not as the headset's headphones.
     static void DrawEarbuds(ID2D1DeviceContext2* d2d, D2D1_RECT_F r, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink);
 
 private:

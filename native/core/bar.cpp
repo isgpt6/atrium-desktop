@@ -827,6 +827,17 @@ void Bar::SetEarbudsCapsule(bool open)
     Publish();
 }
 
+void Bar::SetEarbudsArtwork(std::shared_ptr<const IconImage> left, std::shared_ptr<const IconImage> right)
+{
+    if (left == earbudsBudLeft_ && right == earbudsBudRight_)
+        return;
+    earbudsBudLeft_ = std::move(left);
+    earbudsBudRight_ = std::move(right);
+    scene_.earbudsBudLeft = earbudsBudLeft_;
+    scene_.earbudsBudRight = earbudsBudRight_;
+    Publish(); // content only
+}
+
 void Bar::SetIme(const std::wstring& glyph)
 {
     if (glyph == scene_.imeGlyph)

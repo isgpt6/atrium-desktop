@@ -85,6 +85,9 @@ struct BarScene {
     // the capsule, carrying the two buds' charge and sliding the neighbours apart like a new app.
     CapsuleCell earbudsLeft, earbudsRight; // the buds' charge (unknown until reported)
     bool earbudsCapsule = false;            // the pair is worn: the entry grows into the capsule
+    // The pair's own artwork for the capsule's leading icon (the card's buds, mirrored); null until
+    // the bar has been given them.
+    std::shared_ptr<const IconImage> earbudsBudLeft, earbudsBudRight;
     // Magnification: icons near the pointer grow up to `magnify` times, over a
     // wave `magnifyRange` px wide on each side; the glass stretches and rises with it.
     float magnify = 1;         // 1 = off
@@ -144,6 +147,15 @@ public:
     // Each running dot follows only the backdrop at its displayed position.
     bool UpdateDotInk(const BarScene& scene, const Readback& backdrop, const Settings& settings, double nowMs);
     const BarFrame& Frame() const { return frame_; }
+    // The in-ear capsule's own piece of glass this frame, in layout px (the space `BarScene` is laid
+    // out in, as the glass's Shape is): the renderer lays it over the bar's glass as a second,
+    // thicker sheet. Empty while the capsule is closed.
+    struct CapsuleShape {
+        D2D1_RECT_F rect{};
+        float radius = 0;
+        float open = 0; // 0..1, eased: how far it has bloomed out of the entry's middle
+    };
+    std::optional<CapsuleShape> EarbudsCapsuleShape(const BarScene& scene) const;
     // Draws the content. It is rendered into a cached layer and only redrawn
     // when `contentKey` changes or a body/music animation runs; glass-only
     // presents just composite the cached layer.
@@ -172,10 +184,18 @@ private:
     void DrawStatusIcons(ID2D1DeviceContext2* d2d, const SystemStatus& st, D2D1_RECT_F r, float pitch, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink);
     void DrawStatusSpeakerIcon(ID2D1DeviceContext2* d2d, ID2D1Factory* factory, ID2D1StrokeStyle* round, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink, float l,
                                float mid, float h, float stroke, const SystemStatus& st);
-    // The in-ear capsule (the #earbuds entry grown wide): a sheet of frosted glass laid on the bar's
-    // own over `plate` (window px) — frost, ink rim and a top catch-light — blooming out of the
-    // entry's middle as `earbudsCapsuleOpen_` rises.
-    void DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, D2D1_COLOR_F ink);
+    // The in-ear capsule (the #earbuds entry grown wide). Its glass is the renderer's second sheet
+    // (EarbudsCapsuleShape); this paints what rides on it over `plate` (window px, already grown by
+    // the hover wave like the apps' plates): the pair's buds, then each bud's charge as a ring and
+    // its percentage. `hover`/`lift` are the entry's eased motion, applied as the same lift the
+    // neighbours' icons get, so the capsule rises and settles with the rest of the bar.
+    void DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, float hover, float lift, D2D1_COLOR_F ink);
+    // The #earbuds entry's plate in layout px, already grown by the hover wave (the `grow` the apps'
+    // plates get) and slid by the wave's displacement, so the capsule's glass and its content share
+    // one geometry with the rest of the bar.
+    D2D1_RECT_F EarbudsPlate(const BarScene& scene) const;
+    // A device bitmap for the capsule's bud artwork, made once per image.
+    ID2D1Bitmap1* CapsuleBitmap(ID2D1DeviceContext2* d2d, const IconImage& image);
     float MapX(float u) const; // base x -> displayed x under the magnification
 
     struct Motion {
@@ -263,6 +283,16 @@ private:
     // The in-ear capsule's bloom: 0..1, approached toward scene.earbudsCapsule each frame on the
     // bar's own slide damping, so the entry visibly opens out of its middle and folds back.
     float earbudsCapsuleOpen_ = 0;
+    // The capsule's own caches: its buds' bitmaps (kept apart from the apps', which are dropped
+    // whenever an icon is not drawn in a frame) and each ring's arc geometry.
+    std::map<const IconImage*, winrt::com_ptr<ID2D1Bitmap1>> capsuleBitmaps_;
+    const IconImage* capsuleBudL_ = nullptr;
+    const IconImage* capsuleBudR_ = nullptr;
+    struct CapsuleArc {
+        winrt::com_ptr<ID2D1PathGeometry> path;
+        float sweep = -1;
+    } capsuleArcL_, capsuleArcR_;
+    winrt::com_ptr<ID2D1PathGeometry> capsuleBolt_;
     BarFrame frame_;
     winrt::com_ptr<ID2D1Bitmap1> layer_;
     std::wstring layerKey_;

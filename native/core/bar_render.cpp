@@ -578,6 +578,29 @@ struct BarRender {
             return keepSession;
         barOwed = false;
         const GlassParams params = BarFrameParams(snap.settings, snap.scale, painter.Frame(), snap.scene.edge, snap.window);
+        // The in-ear capsule is a second sheet of glass laid over the bar's own: the bar's material
+        // read as a thicker one (a deeper shadow, more refraction, a brighter rim), so it lifts off
+        // the bar as glass on glass instead of tinting it.
+        std::vector<GlassParams> shapes{params};
+        if (const auto capsule = painter.EarbudsCapsuleShape(snap.scene)) {
+            GlassParams g = params;
+            g.shapeL = capsule->rect.left;
+            g.shapeT = capsule->rect.top;
+            g.shapeR = capsule->rect.right;
+            g.shapeB = capsule->rect.bottom;
+            g.radius = capsule->radius;
+            g.inset = 10.f * snap.scale; // the room its shadow fades out in
+            g.shadow = std::min(1.f, params.shadow * 0.85f);
+            g.refract = params.refract * 1.45f;
+            g.highlight = std::min(1.4f, params.highlight * 1.2f + 0.08f);
+            g.tintMix = params.tintMix * 0.86f;
+            g.fade = 1.f - capsule->open;
+            g.rippleX = g.rippleY = g.rippleR = g.rippleA = 0;
+            // The capsule's glass rides the bar's own hover wave too: it shares the bar's
+            // wave (centre, half-width, rise) so the shader arches it up exactly like the bar
+            // beneath it, bottom fixed, instead of leaving it a flat, rigid slab.
+            shapes.push_back(g);
+        }
         const bool forceBody = owedBody && !anim.body;
         BarAnimation drawAnim = anim;
         drawAnim.music = anim.music || wasMusic || owedMusic;
@@ -595,7 +618,7 @@ struct BarRender {
         }) :
                                                 std::function<bool(ID3D11RenderTargetView*, int, int)>{};
         const bool ok = renderer.Present(
-            params, [&](ID2D1DeviceContext2* d2d) { painter.Draw(d2d, snap.scene, inks, time, date, contentKey, drawAnim, forceBody); }, backdropDirty,
+            shapes, [&](ID2D1DeviceContext2* d2d) { painter.Draw(d2d, snap.scene, inks, time, date, contentKey, drawAnim, forceBody); }, backdropDirty,
             midLayer);
         if (!ok) {
             Log(genieMidLost ? L"render: genie mid-layer device lost" : L"render: device lost");
