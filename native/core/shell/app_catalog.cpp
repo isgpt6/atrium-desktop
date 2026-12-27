@@ -2,6 +2,7 @@
 
 #include "log.h"
 #include "shell/app_catalog_rules.h"
+#include "shell/icon_pack.h"
 #include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/start_layout.h"
@@ -61,17 +62,18 @@ std::vector<CatalogApp> Enumerate()
         CoTaskMemFree(s);
         if (auto item2 = item.try_as<IShellItem2>()) {
             app.aumid = PropString(item2.get(), PKEY_AppUserModel_ID);
-            app.target = PropString(item2.get(), PKEY_Link_TargetParsingPath);
+            app.target = CanonicalizeExistingLongPath(PropString(item2.get(), PKEY_Link_TargetParsingPath));
             app.args = PropString(item2.get(), PKEY_Link_Arguments);
         }
         if (!app.name.empty() && !app.id.empty() && !IsCatalogTargetMissing(app.target) && !IsCatalogTargetMissing(app.id))
             apps.push_back(std::move(app));
     }
     SortCatalogApps(apps);
+    DeduplicateCatalogApps(apps);
     return apps;
 }
 
-std::wstring ShellTarget(const std::wstring& id) { return IsPath(id) ? id : (id.starts_with(L"::{") ? L"shell:" : L"shell:AppsFolder\\") + id; }
+std::wstring ShellTarget(const std::wstring& id) { return IsPath(id) ? id : ShellParsingName(id); }
 
 struct CatalogIconEntry {
     std::wstring shellTarget;
@@ -130,7 +132,7 @@ bool IsCatalogTargetMissing(const std::wstring& path)
 bool AppCatalog::IsLaunchable(const CatalogApp& app)
 {
     const std::wstring id = Fold(app.id), name = Fold(app.name);
-    if (id.starts_with(L"http:") || id.starts_with(L"https:") || id.starts_with(L"::{") || id.starts_with(L"shell:"))
+    if (id.starts_with(L"http:") || id.starts_with(L"https:") || id.starts_with(L"::{") || app.target.starts_with(L"::{") || id.starts_with(L"shell:"))
         return false;
     for (const wchar_t* ext : {L".url", L".txt", L".pdf", L".chm", L".htm", L".html", L".md", L".rtf", L".doc", L".docx", L".website"})
         if (id.ends_with(ext))
@@ -140,7 +142,12 @@ bool AppCatalog::IsLaunchable(const CatalogApp& app)
     return !NotAnAppShortcut(app);
 }
 
-AppCatalog::AppCatalog(HWND notify, UINT readyMsg) : notify_(notify), msg_(readyMsg), stopEvent_(CreateEventW(nullptr, TRUE, FALSE, nullptr)), refresh_(true)
+// A catalog without a notification window stays idle until its owner explicitly requests a refresh.
+AppCatalog::AppCatalog(HWND notify, UINT readyMsg)
+    : notify_(notify),
+      msg_(readyMsg),
+      stopEvent_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+      refresh_(notify != nullptr)
 {
     if (!stopEvent_)
         winrt::throw_last_error();
@@ -276,6 +283,40 @@ IconImage AppCatalog::Icon(const std::wstring& id, int px)
     return {};
 }
 
+void AppCatalog::SetIconPack(std::shared_ptr<IconPack> pack)
+{
+    {
+        std::lock_guard g(mutex_);
+        if (pack == iconPack_)
+            return;
+        iconPack_ = std::move(pack);
+        ++iconGeneration_; // the drawn bitmaps in the Start menu, Launchpad and Spotlight are stale now
+        cache_.Clear();
+        QueuePrefetch();
+    }
+    cv_.notify_all();
+    PostMessageW(notify_, msg_, 1, 0);
+}
+
+uint64_t AppCatalog::IconGeneration() const
+{
+    std::lock_guard g(mutex_);
+    return iconGeneration_;
+}
+
+const CatalogApp* AppCatalog::FindAppUnlocked(const std::wstring& id) const
+{
+    for (const CatalogApp& app : apps_)
+        if (app.id == id)
+            return &app;
+    // A custom start pin (a shortcut outside the catalogue) has its name and target only here;
+    // Windows' search-only settings/tools/places are not apps and never take a pack's picture.
+    for (const CatalogApp& pin : startPins_)
+        if (pin.id == id && !pin.searchOnly)
+            return &pin;
+    return nullptr;
+}
+
 void AppCatalog::SetAheadIcons(const std::vector<std::wstring>& ids, int px)
 {
     px = std::clamp(px, 8, 512);
@@ -385,17 +426,58 @@ void AppCatalog::RunRefresh(bool forceLayout, uint64_t layoutSeq)
 
 void AppCatalog::RunIconJob(const IconKey& job)
 {
-    IconImage img;
-    std::wstring target = ShellTarget(job.first);
+    std::shared_ptr<IconPack> pack;
+    IconPackIdentity identity;
+    bool packApplies = false;
     {
         std::lock_guard g(mutex_);
-        const auto app = std::ranges::find_if(*startApps_, [&](const CatalogApp& a) { return a.id == job.first && a.searchOnly; });
-        if (app != startApps_->end())
-            target = SystemSearchIconTarget(*app);
+        if (cache_.activeJob != std::optional<IconKey>(job)) {
+            PostMessageW(notify_, msg_, 1, 0); // the pack changed while this icon waited
+            return;
+        }
+        pack = iconPack_;
+        if (pack) {
+            // Apps (including custom start pins) take the active pack's picture; Windows' search-only
+            // settings, tools and places are not apps and keep their own icons.
+            if (const CatalogApp* app = FindAppUnlocked(job.first)) {
+                identity.aumid = app->aumid;
+                identity.exePath = app->target;
+                identity.path = IsPath(app->id) ? app->id : std::wstring{};
+                identity.name = app->name;
+                packApplies = true;
+            } else if (std::ranges::none_of(*startApps_, [&](const CatalogApp& a) { return a.id == job.first && a.searchOnly; })) {
+                if (IsPath(job.first)) {
+                    identity.path = job.first;
+                } else {
+                    identity.aumid = job.first;
+                }
+                packApplies = true;
+            }
+        }
     }
-    LoadShellImage(target, job.second, img);
+    IconImage img;
+    if (pack && packApplies) {
+        // The pack's picture for this app first; its own icon when the pack does not name it.
+        if (const std::wstring file = pack->FileFor(identity); !file.empty())
+            img = pack->Image(file, job.second);
+    }
+    if (img.Empty()) {
+        // The Windows icon: a search-only entry's settings/tool icon comes from its real shell target.
+        std::wstring target = ShellTarget(job.first);
+        {
+            std::lock_guard g(mutex_);
+            const auto app = std::ranges::find_if(*startApps_, [&](const CatalogApp& a) { return a.id == job.first && a.searchOnly; });
+            if (app != startApps_->end())
+                target = SystemSearchIconTarget(*app);
+        }
+        LoadShellImage(target, job.second, img);
+    }
     {
         std::lock_guard g(mutex_);
+        if (cache_.activeJob != std::optional<IconKey>(job)) {
+            PostMessageW(notify_, msg_, 1, 0); // read with the old pack: dropped
+            return;
+        }
         cache_.activeJob.reset();
         if (!img.Empty()) {
             cache_.InsertIcon(job, std::move(img));
@@ -455,8 +537,8 @@ bool AppCatalog::Launch(const CatalogApp& app)
 
 std::wstring AppCatalog::FileLocation(const CatalogApp& app)
 {
-    for (const std::wstring& file : {app.target, IsPath(app.id) ? app.id : std::wstring()})
-        if (!file.empty() && GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES)
+    for (const std::wstring& file : {app.target, app.id})
+        if (IsPath(file) && GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES)
             return file;
     return {};
 }

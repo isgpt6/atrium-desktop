@@ -105,6 +105,9 @@ jobs:
 
   ci:
     needs: [validate-tag, verify-main]
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/build.yml
     with:
       force_full: false

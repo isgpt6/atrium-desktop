@@ -1,11 +1,103 @@
 #include "shell/desktop_shelf.h"
 #include "ui/desktop_widgets.h"
+#include "ui/display_setup.h"
 #include "ui/now_playing_card.h"
 #include "ui/widget_faces.h"
 
 #include <gtest/gtest.h>
 
 using namespace atrium;
+
+TEST(WidgetLayoutTest, WrappedReminderMovesTheAddRowAndEditingStaysInOneItem)
+{
+    WidgetContent content;
+    content.items = {{L"first", true}, {L"second", false}};
+    content.item = 1;
+    content.EditText() += L"\ncontinued";
+    EXPECT_EQ(content.items[0].text, L"first");
+    EXPECT_EQ(content.items[1].text, L"second\ncontinued");
+    EXPECT_TRUE(content.text.empty());
+    const float view = WidgetHeight(WidgetSize::Small) - kReminderTop - kReminderBottom;
+    content.items[1].height = view;
+    EXPECT_FLOAT_EQ(ReminderScrollMax(content, WidgetSize::Small), 2 * kReminderRow);
+    content.items[1].height = 0;
+    EXPECT_FLOAT_EQ(ReminderScrollMax(content, WidgetSize::Small), std::max(0.f, 3 * kReminderRow - view));
+}
+
+TEST(WidgetLayoutTest, GeometryChangesKeepPerDisplayOptions)
+{
+    WidgetDisplay right{L"right"};
+    right.onRight = true;
+    right.menuBar = true;
+    right.stageSide = -1;
+    const RECT bounds{100, 0, 2020, 1080};
+    auto refreshed = right.WithGeometry({nullptr, right.id, bounds, bounds, false});
+    ASSERT_TRUE(refreshed.onRight && refreshed.menuBar);
+    EXPECT_EQ(refreshed.stageSide, -1);
+    refreshed.scale = 1.f;
+    const RECT first = WidgetDisplayCellRect(refreshed, 0, 0, WidgetSize::Small);
+    EXPECT_GT(first.left, 1600);
+    EXPECT_EQ(first.top, 48);
+}
+
+TEST(WidgetLayoutTest, OptionsSurviveRestartAndCopiedScreensAreIndependent)
+{
+    WidgetLayoutData data;
+    ASSERT_TRUE(ParseWidgetLayoutJson(LR"({"widgets":[
+      {"id":"12ab34cd","kind":"weathercalendar","size":"large","lunar":false,"place":{"mode":"manual","city":"Tokyo","timezone":"Tokyo Standard Time"}},
+      {"id":"76543210","kind":"system","size":"medium","drive":"D:","metrics":["gpu","gpu","other","memory"]}]})",
+                                      L"main", data));
+    WidgetLayoutData restored;
+    ASSERT_TRUE(ParseWidgetLayoutJson(SerializeWidgetLayoutJson(data), L"main", restored));
+    ASSERT_EQ(restored.widgets.size(), 2u);
+    const auto& calendar = restored.widgets[0];
+    EXPECT_EQ(calendar.kind, WidgetKind::WeatherCalendar);
+    EXPECT_FALSE(calendar.content.lunar);
+    EXPECT_EQ(calendar.content.id, L"12ab34cd");
+    const WidgetLocationConfig tokyo{.manual = true, .city = L"Tokyo", .timezone = L"Tokyo Standard Time"};
+    EXPECT_EQ(calendar.content.location, tokyo);
+    const auto copy = CopyWidgetContent(calendar.content);
+    EXPECT_TRUE(copy.id.empty());
+    EXPECT_EQ(copy.location, calendar.content.location);
+    EXPECT_EQ(restored.widgets[1].content.drive, L"D:");
+    EXPECT_EQ(restored.widgets[1].content.metrics, (std::vector<std::wstring>{L"gpu", L"memory"}));
+}
+
+TEST(WidgetLayoutTest, ReconnectMovesLayoutEvenWhenBothPathsWereSeeded)
+{
+    WidgetLayoutData layout;
+    layout.seededDisplays = {L"internal", L"old", L"new"};
+    layout.widgets = {{WidgetKind::Notes, WidgetSize::Small, 2, 3, L"old", {}}, {WidgetKind::Calendar, WidgetSize::Medium, 0, 1, L"old", {}}};
+    layout.widgets.front().content.text = L"keep me";
+    const std::vector<WidgetDisplay> screens{{L"internal"}, {L"new"}};
+    auto identity = [](const std::wstring& id) { return std::vector<BYTE>{BYTE(id == L"internal" ? 1 : 2)}; };
+    ASSERT_TRUE(RebindWidgetDisplays(layout.widgets, screens, identity));
+    EXPECT_FALSE(SeedMissingWidgetDisplays(layout.widgets, layout.seededDisplays, screens, L"internal", true));
+    WidgetLayoutData restored;
+    ASSERT_TRUE(ParseWidgetLayoutJson(SerializeWidgetLayoutJson(layout), L"internal", restored));
+    ASSERT_EQ(restored.widgets.size(), 2u);
+    EXPECT_EQ(restored.widgets.front().display, L"new");
+    EXPECT_EQ(restored.widgets.front().content.text, L"keep me");
+    EXPECT_EQ(restored.widgets.front().col, 2);
+    EXPECT_EQ(restored.widgets.front().row, 3);
+    EXPECT_EQ(restored.widgets.back().display, L"new");
+    EXPECT_EQ(restored.widgets.back().size, WidgetSize::Medium);
+    EXPECT_FALSE(RebindWidgetDisplays(restored.widgets, screens, identity));
+}
+
+TEST(WidgetLayoutTest, ReconnectNeverMergesOrGuessesBetweenLayouts)
+{
+    std::vector<WidgetRecord> widgets{{WidgetKind::Clock, WidgetSize::Small, 0, 0, L"old", {}}};
+    auto same = [](const std::wstring&) { return std::vector<BYTE>{1}; };
+    EXPECT_FALSE(RebindWidgetDisplays(widgets, {{L"new"}}, [](const std::wstring&) { return std::vector<BYTE>{}; }));
+    EXPECT_FALSE(RebindWidgetDisplays(widgets, {{L"new"}, {L"other"}}, same));
+    widgets.push_back({WidgetKind::Notes, WidgetSize::Small, 1, 1, L"other", {}});
+    EXPECT_FALSE(RebindWidgetDisplays(widgets, {{L"new"}}, same));
+    EXPECT_FALSE(
+        RebindWidgetDisplays(widgets, {{L"other"}, {L"internal"}}, [](const std::wstring& id) { return std::vector<BYTE>{BYTE(id == L"internal" ? 1 : 2)}; }));
+    EXPECT_EQ(widgets.front().display, L"old");
+    EXPECT_EQ(widgets.back().display, L"other");
+}
 
 // The card's own numbers come back from the shared layout, so the music widget draws its rows.
 TEST(WidgetLayoutTest, NowPlayingLayoutIsTheCard)
@@ -286,11 +378,11 @@ TEST(WidgetMultiDisplayTest, CrossDisplayDropTargetChoiceAndFullDisplayFallback)
     ASSERT_EQ(WidgetDisplayRows(right), 1);
     EXPECT_LT(WidgetDisplayCols(left), WidgetDisplayCols(MakeWidgetDisplay(L"disp-nostage", 0, 0, 1920, 1080, true, 0, BarEdge::Bottom, 1.f)));
 
-    const RECT dropAtRightCell0 = WidgetDisplayCellRect(right, 0, 0, WidgetSize::Small, false);
+    const RECT dropAtRightCell0 = WidgetDisplayCellRect(right, 0, 0, WidgetSize::Small);
     const POINT releaseRight0{(dropAtRightCell0.left + dropAtRightCell0.right) / 2, (dropAtRightCell0.top + dropAtRightCell0.bottom) / 2};
 
     // Free cell on disp-right: moves to (0, 0).
-    WidgetDropTarget moved = ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, {});
+    WidgetDropTarget moved = ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, {});
     EXPECT_EQ(moved.display, L"disp-right");
     EXPECT_EQ(moved.col, 0);
     EXPECT_EQ(moved.row, 0);
@@ -298,8 +390,7 @@ TEST(WidgetMultiDisplayTest, CrossDisplayDropTargetChoiceAndFullDisplayFallback)
 
     // Cell (0, 0) on disp-right is occupied: snaps to nearest free cell (1, 0).
     const std::vector<WidgetPlacement> oneOccupied{{L"disp-right", WidgetSize::Small, 0, 0}};
-    WidgetDropTarget shifted =
-        ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, oneOccupied);
+    WidgetDropTarget shifted = ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, oneOccupied);
     EXPECT_EQ(shifted.display, L"disp-right");
     EXPECT_EQ(shifted.col, 1);
     EXPECT_EQ(shifted.row, 0);
@@ -310,14 +401,163 @@ TEST(WidgetMultiDisplayTest, CrossDisplayDropTargetChoiceAndFullDisplayFallback)
         {L"disp-right", WidgetSize::Small, 0, 0},
         {L"disp-right", WidgetSize::Small, 1, 0},
     };
-    WidgetDropTarget reverted =
-        ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, allOccupied);
+    WidgetDropTarget reverted = ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, allOccupied);
     EXPECT_EQ(reverted.display, L"disp-left");
     EXPECT_EQ(reverted.col, 1);
     EXPECT_EQ(reverted.row, 1);
     EXPECT_FALSE(reverted.changed);
 
     // Mode "desktop" (only disp-left active): releasing over disp-right stays on disp-left.
-    WidgetDropTarget desktopOnly = ResolveWidgetDropTarget({left}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, {});
+    WidgetDropTarget desktopOnly = ResolveWidgetDropTarget({left}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, {});
     EXPECT_EQ(desktopOnly.display, L"disp-left");
+}
+
+TEST(WidgetLayoutTest, MenuBarAndBarReserveKeepWidgetPositionsStableAcrossVisibilityModes)
+{
+    // 100% DPI: MenuBar (24 DIP) + kWidgetMargin (24 DIP) = 48 DIP from monitor top,
+    // identical whether the MenuBar holds a top AppBar (always visible) or releases it (fullscreen / auto-hide).
+    const RECT mon{0, 0, 1920, 1080};
+    const WidgetDisplay visibleBars{L"d", nullptr, mon, RECT{0, 24, 1920, 996}, true, 0, BarEdge::Bottom, 1.f, true};
+    const WidgetDisplay autoHideBars{L"d", nullptr, mon, mon, true, 0, BarEdge::Bottom, 1.f, true};
+    const WidgetDisplay noMenuBar{L"d", nullptr, mon, mon, true, 0, BarEdge::Bottom, 1.f, false};
+
+    const RECT waVis = WidgetDisplayWorkArea(visibleBars);
+    const RECT waAuto = WidgetDisplayWorkArea(autoHideBars);
+    EXPECT_TRUE(EqualRect(&waVis, &waAuto));
+    EXPECT_EQ(waVis.top, 24);
+    EXPECT_EQ(waVis.bottom, 1080 - 90);
+    EXPECT_EQ(WidgetDisplayRows(visibleBars), WidgetDisplayRows(autoHideBars));
+
+    const RECT topVis = WidgetDisplayCellRect(visibleBars, 0, 0, WidgetSize::Small);
+    const RECT topAuto = WidgetDisplayCellRect(autoHideBars, 0, 0, WidgetSize::Small);
+    const RECT topNoMenu = WidgetDisplayCellRect(noMenuBar, 0, 0, WidgetSize::Small);
+    EXPECT_TRUE(EqualRect(&topVis, &topAuto));
+    EXPECT_EQ(topVis.top, 48);
+    EXPECT_EQ(topNoMenu.top, 24);
+
+    // 150% DPI on a negative-coordinate secondary display: top row sits at monitor.top + 72 px (48 DIP).
+    const RECT secMon{-2560, 0, 0, 1600};
+    const WidgetDisplay secVis{L"s", nullptr, secMon, RECT{-2560, 36, 0, 1474}, false, 0, BarEdge::Bottom, 1.5f, true, true, true};
+    const WidgetDisplay secAuto{L"s", nullptr, secMon, secMon, false, 0, BarEdge::Bottom, 1.5f, true, true, true};
+    const RECT secTopVis = WidgetDisplayCellRect(secVis, 0, 0, WidgetSize::Small);
+    const RECT secTopAuto = WidgetDisplayCellRect(secAuto, 0, 0, WidgetSize::Small);
+    EXPECT_TRUE(EqualRect(&secTopVis, &secTopAuto));
+    EXPECT_EQ(secTopVis.top, 72);
+
+    // Side bar edges also avoid double-deduction when work area already excludes the bar AppBar.
+    const WidgetDisplay leftVis{L"l", nullptr, mon, RECT{84, 24, 1920, 1080}, true, 0, BarEdge::Left, 1.f, true};
+    const WidgetDisplay leftAuto{L"l", nullptr, mon, mon, true, 0, BarEdge::Left, 1.f, true};
+    const RECT waLeftVis = WidgetDisplayWorkArea(leftVis);
+    const RECT waLeftAuto = WidgetDisplayWorkArea(leftAuto);
+    EXPECT_TRUE(EqualRect(&waLeftVis, &waLeftAuto));
+    EXPECT_EQ(waLeftVis.left, 90);
+    EXPECT_EQ(waLeftVis.top, 24);
+}
+
+TEST(WidgetLayoutTest, MonitorHardwareIdExtractsPnpSegmentAndRejectsFallbacks)
+{
+    EXPECT_EQ(MonitorHardwareId(LR"(\\?\DISPLAY#CSW1668#5&1c6d0779&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})"), L"CSW1668");
+    EXPECT_EQ(MonitorHardwareId(LR"(\\?\DISPLAY#AOC2790#5&2a3b4c5d&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})"), L"AOC2790");
+    EXPECT_EQ(MonitorHardwareId(LR"(display\csw1668\5&1c6d0779&0&UID256)"), L"CSW1668");
+    EXPECT_EQ(MonitorHardwareId(LR"(\\.\DISPLAY1)"), L"");
+    EXPECT_EQ(MonitorHardwareId(L"old"), L"");
+    EXPECT_EQ(MonitorHardwareId(L"new"), L"");
+    EXPECT_EQ(MonitorHardwareId(L"DEFAULT_MONITOR"), L"");
+    EXPECT_EQ(MonitorHardwareId(LR"(\\?\DISPLAY#Default_Monitor#5&123&0&UID0#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})"), L"");
+}
+
+TEST(WidgetLayoutTest, Tier2HardwareIdRebindHandlesZeroSerialEdpAndRejectsAmbiguityOrEdidConflict)
+{
+    const std::wstring edpOld = LR"(\\?\DISPLAY#CSW1668#5&1c6d0779&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})";
+    const std::wstring edpNew = LR"(\\?\DISPLAY#CSW1668#4&2b7e9100&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})";
+    const std::wstring extA = LR"(\\?\DISPLAY#AOC2790#5&11111111&0&UID256#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})";
+    const std::wstring extB = LR"(\\?\DISPLAY#AOC2790#5&22222222&0&UID257#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})";
+    const std::wstring extC = LR"(\\?\DISPLAY#AOC2790#5&33333333&0&UID258#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7})";
+    auto noEdid = [](const std::wstring&) { return std::vector<BYTE>{}; };
+
+    // 1-to-1 zero-serial eDP rebind updates widgets and seededDisplays without duplicates.
+    {
+        WidgetLayoutData layout;
+        layout.seededDisplays = {edpOld};
+        layout.widgets = {{WidgetKind::Clock, WidgetSize::Small, 0, 0, edpOld, {}}};
+        std::vector<std::pair<std::wstring, std::wstring>> pairs;
+        ASSERT_TRUE(RebindWidgetDisplays(layout.widgets, layout.seededDisplays, {{edpNew}}, noEdid, &pairs));
+        ASSERT_EQ(pairs.size(), 1u);
+        EXPECT_EQ(pairs[0].first, edpOld);
+        EXPECT_EQ(pairs[0].second, edpNew);
+        EXPECT_EQ(layout.widgets[0].display, edpNew);
+        EXPECT_EQ(layout.seededDisplays, (std::vector<std::wstring>{edpNew}));
+    }
+
+    // Rebinding when seededDisplays already contains the target ID drops the old ID without duplicates.
+    {
+        WidgetLayoutData layout;
+        layout.seededDisplays = {edpOld, edpNew};
+        layout.widgets = {{WidgetKind::Notes, WidgetSize::Small, 1, 0, edpOld, {}}};
+        ASSERT_TRUE(RebindWidgetDisplays(layout.widgets, layout.seededDisplays, {{edpNew}}, noEdid));
+        EXPECT_EQ(layout.widgets[0].display, edpNew);
+        EXPECT_EQ(layout.seededDisplays, (std::vector<std::wstring>{edpNew}));
+    }
+
+    // Ambiguity rejection: two online displays share AOC2790.
+    {
+        std::vector<WidgetRecord> widgets{{WidgetKind::Clock, WidgetSize::Small, 0, 0, extA, {}}};
+        EXPECT_FALSE(RebindWidgetDisplays(widgets, {{extB}, {extC}}, noEdid));
+        EXPECT_EQ(widgets[0].display, extA);
+    }
+
+    // Conflict rejection: distinct non-empty EDID identities disagree despite same hardware ID.
+    {
+        std::vector<WidgetRecord> widgets{{WidgetKind::Clock, WidgetSize::Small, 0, 0, extA, {}}};
+        auto conflictingEdid = [](const std::wstring& id) { return id.find(L"11111111") != std::wstring::npos ? std::vector<BYTE>{1} : std::vector<BYTE>{2}; };
+        EXPECT_FALSE(RebindWidgetDisplays(widgets, {{extB}}, conflictingEdid));
+        EXPECT_EQ(widgets[0].display, extA);
+    }
+
+    // Settings::displays rebind uses the same two-tier planner.
+    {
+        Settings s;
+        s.displays = std::vector<DisplaySetup>{{.id = edpOld, .widgets = false}};
+        s.desktopLyricsDisplay = edpOld;
+        std::vector<std::pair<std::wstring, std::wstring>> rebound;
+        ASSERT_TRUE(RebindDisplaySettings(s, {{nullptr, edpNew, {}, {}, true}}, &rebound, noEdid));
+        ASSERT_EQ(rebound.size(), 1u);
+        EXPECT_EQ(rebound[0].first, edpOld);
+        EXPECT_EQ(rebound[0].second, edpNew);
+        ASSERT_TRUE(s.displays.has_value());
+        ASSERT_EQ(s.displays->size(), 1u);
+        EXPECT_EQ((*s.displays)[0].id, edpNew);
+        EXPECT_EQ((*s.displays)[0].widgets, std::optional<bool>(false));
+        EXPECT_EQ(s.desktopLyricsDisplay, edpNew);
+
+        Settings lyricsOnly;
+        lyricsOnly.desktopLyricsDisplay = edpOld;
+        ASSERT_TRUE(RebindDisplaySettings(lyricsOnly, {{nullptr, edpNew, {}, {}, true}}, nullptr, noEdid));
+        EXPECT_EQ(lyricsOnly.desktopLyricsDisplay, edpNew);
+        EXPECT_FALSE(lyricsOnly.displays);
+    }
+}
+
+TEST(WidgetLayoutTest, PhotoPathPersistsAcrossJsonRoundTripAndCopy)
+{
+    WidgetLayoutData data;
+    ASSERT_TRUE(ParseWidgetLayoutJson(
+        LR"({"widgets":[{"id":"aa11bb22","kind":"photos","size":"medium","folder":"D:\\Photos","photo":"D:\\Photos\\01.jpg","photoMinutes":0}]})", L"main",
+        data));
+    ASSERT_EQ(data.widgets.size(), 1u);
+    EXPECT_EQ(data.widgets[0].content.folder, L"D:\\Photos");
+    EXPECT_EQ(data.widgets[0].content.photo, L"D:\\Photos\\01.jpg");
+    EXPECT_EQ(data.widgets[0].content.photoMinutes, 0);
+
+    WidgetLayoutData restored;
+    ASSERT_TRUE(ParseWidgetLayoutJson(SerializeWidgetLayoutJson(data), L"main", restored));
+    ASSERT_EQ(restored.widgets.size(), 1u);
+    EXPECT_EQ(restored.widgets[0].content.folder, L"D:\\Photos");
+    EXPECT_EQ(restored.widgets[0].content.photo, L"D:\\Photos\\01.jpg");
+    EXPECT_EQ(restored.widgets[0].content.photoMinutes, 0);
+
+    const WidgetContent copy = CopyWidgetContent(restored.widgets[0].content);
+    EXPECT_EQ(copy.folder, L"D:\\Photos");
+    EXPECT_EQ(copy.photo, L"D:\\Photos\\01.jpg");
+    EXPECT_EQ(copy.photoMinutes, 0);
 }

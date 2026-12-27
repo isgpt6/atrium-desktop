@@ -54,7 +54,7 @@ Pal DuskPal()
             Ink::Mono};
 }
 
-// Color, on a white face: dark ink and macOS's light-mode accents (DESIGN.md §16).
+// Color, on a white face: dark ink and macOS's light-mode accents (DESIGN.md §18).
 Pal PaperPal()
 {
     const D2D1_COLOR_F base = kit::Argb(design::kSurfaceInk.light);
@@ -374,18 +374,20 @@ void PaintCalendarLeft(Canvas& c, const WidgetWorld& w, const Pal& p, float left
            DWRITE_FONT_WEIGHT_NORMAL);
 }
 
-void PaintCalendarCompactMonth(Canvas& c, const SYSTEMTIME& now, const Pal& p, int first, int lead, int days, float gx, float gw, float fh)
+// `top`: where the month's name stands; a week is at most `maxRow` tall.
+void PaintCalendarCompactMonth(Canvas& c, const SYSTEMTIME& now, const Pal& p, int first, int lead, int days, float gx, float gw, float top, float fh,
+                               float maxRow)
 {
     // The month: weekday initials, the days, today in a red disc.
     const float cw = gw / 7;
-    c.Text(MonthName(now.wMonth), D2D1::RectF(gx + 4, kPad - 1, gx + gw, kPad + 17), design::kTypeBody, p.blue, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    float y = kPad + 20;
+    c.Text(MonthName(now.wMonth), D2D1::RectF(gx + 4, top - 1, gx + gw, top + 17), design::kTypeBody, p.blue, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    float y = top + 20;
     for (int i = 0; i < 7; ++i)
         c.Text(WeekShort((first + i) % 7), D2D1::RectF(gx + float(i) * cw, y, gx + float(i + 1) * cw, y + 14), design::kTypeCaption, p.sub,
                DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
     y += 16;
     const int rows = (lead + days + 6) / 7;
-    const float rh = std::min(17.f, (fh - kPad - y) / float(rows));
+    const float rh = std::min(maxRow, (fh - kPad - y) / float(rows));
     for (int d = 1; d <= days; ++d) {
         const int cell = lead + d - 1, row = cell / 7;
         const float x0 = gx + float(cell % 7) * cw, y0 = y + float(row) * rh, cx = x0 + cw / 2, cy = y0 + rh / 2;
@@ -404,8 +406,9 @@ void PaintCalendarCompactMonth(Canvas& c, const SYSTEMTIME& now, const Pal& p, i
 // The day: the weekday in red, the date large, the lunar date (a festival in
 // red); the medium one adds the month, the large one is the month with the
 // lunar day under every date.
-void PaintCalendarFace(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p, float fw, float fh)
+void PaintCalendarFace(Canvas& c, WidgetSize size, bool lunar, const WidgetWorld& world, const Pal& p, float fw, float fh)
 {
+    const WidgetWorld w{.now = world.now, .lunar = lunar ? world.lunar : nullptr};
     const SYSTEMTIME& now = w.now;
     const int first = FirstWeekday();
     const int lead = (Weekday(now.wYear, now.wMonth, 1) - first + 7) % 7, days = DaysIn(now.wYear, now.wMonth);
@@ -418,7 +421,28 @@ void PaintCalendarFace(Canvas& c, WidgetSize size, const WidgetWorld& w, const P
     if (size == WidgetSize::Small)
         return;
     const float gx = kPad + leftW + 6, gw = fw - kPad - gx;
-    PaintCalendarCompactMonth(c, now, p, first, lead, days, gx, gw, fh);
+    PaintCalendarCompactMonth(c, now, p, first, lead, days, gx, gw, kPad, fh, 17);
+}
+
+// The weather beside the month (medium), or over it with the next hours (large).
+void PaintWeatherCalendar(Canvas& c, WidgetSize size, bool lunar, const WidgetWorld& world, const Pal& p, float fw, float fh)
+{
+    const SYSTEMTIME& now = world.now;
+    const int first = FirstWeekday();
+    const int lead = (Weekday(now.wYear, now.wMonth, 1) - first + 7) % 7, days = DaysIn(now.wYear, now.wMonth);
+    if (size == WidgetSize::Large) {
+        PaintWeatherFace(c, WidgetSize::Medium, world, p, fw, kWidgetCell);
+        const float top = kWidgetCell + kWidgetGap, line = kWidgetCell + kWidgetGap / 2;
+        c.Line(kPad, line, fw - kPad, line, p.track);
+        PaintCalendarCompactMonth(c, now, p, first, lead, days, kPad, fw - 2 * kPad, top, fh, 22);
+        const WidgetWorld w{.now = now, .lunar = lunar ? world.lunar : nullptr};
+        c.Text(CalendarLargeHead(w, now), D2D1::RectF(fw / 2 - 40, top - 1, fw - kPad - 4, top + 17), design::kTypeFootnote, p.sub, DWRITE_FONT_WEIGHT_NORMAL,
+               2);
+        return;
+    }
+    PaintWeatherFace(c, WidgetSize::Small, world, p, kWidgetCell, fh);
+    const float gx = kPad + 126 + 6; // the medium calendar's month
+    PaintCalendarCompactMonth(c, now, p, first, lead, days, gx, fw - kPad - gx, kPad, fh, 17);
 }
 
 // Batteries: a ring round the computer, the level under it.
@@ -446,9 +470,9 @@ void PaintBattery(Canvas& c, const WidgetWorld& w, const Pal& p, float fw, float
     }
 }
 
-// The processor, the memory and the system disk: bars (small) or rings
-// (medium), green, orange from 70 %, red from 90 %.
-void PaintSystem(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p, float fw, float fh)
+// The gauges chosen (the processor, the graphics, the memory, a disk): bars (small; one alone a
+// ring) or rings (medium), green, orange from 70 %, red from 90 %.
+void PaintSystem(Canvas& c, WidgetSize size, const WidgetContent& content, const WidgetWorld& w, const Pal& p, float fw, float fh)
 {
     struct Gauge {
         const wchar_t* name;
@@ -458,14 +482,29 @@ void PaintSystem(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p,
     wchar_t mem[32];
     swprintf_s(mem, L"%.1f / %.0f GB", w.memoryGb, w.memoryTotalGb);
     const std::wstring disk = TrFormat(L"%.0f GB free", w.diskFreeGb);
-    const Gauge gauges[] = {{L"CPU", w.cpu, Tr(L"CPU")}, {Tr(L"Memory"), w.memory, mem}, {Tr(L"Disk"), w.disk, disk}};
+    const std::wstring diskName = content.drive.empty() ? std::wstring(Tr(L"Disk")) : TrFormat(L"Disk %s", content.drive.substr(0, 1).c_str());
+    std::vector<Gauge> gauges;
+    for (const std::wstring& m : WidgetMetrics(content.metrics))
+        gauges.push_back(m == L"cpu"    ? Gauge{L"CPU", w.cpu, Tr(L"CPU")} :
+                         m == L"gpu"    ? Gauge{L"GPU", w.gpu, Tr(L"Graphics")} :
+                         m == L"memory" ? Gauge{Tr(L"Memory"), w.memory, mem} :
+                                          Gauge{diskName.c_str(), w.disk, disk});
+    const int n = int(gauges.size());
+    const Theme t = WidgetTheme(p);
     auto colour = [&](float v) { return v >= 0.9f ? p.red : v >= 0.7f ? p.orange : p.green; };
-    auto pct = [](float v) { return std::to_wstring(int(std::lround(std::clamp(v, 0.f, 1.f) * 100))) + L"%"; };
+    auto pct = [](float v) { return v < 0 ? std::wstring(L"–") : std::to_wstring(int(std::lround(std::min(v, 1.f) * 100))) + L"%"; };
+    if (size == WidgetSize::Small && n == 1) { // as the battery's
+        const float cx = fw / 2, cy = fh / 2 - 12, rad = 44;
+        kit::Ring(c, t, D2D1::Point2F(cx, cy), rad, std::clamp(gauges[0].value, 0.f, 1.f), colour(gauges[0].value));
+        c.Text(pct(gauges[0].value), D2D1::RectF(cx - rad, cy - 14, cx + rad, cy + 14), design::kTypeTitle, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
+        c.Text(gauges[0].name, D2D1::RectF(0, cy + rad + 12, fw, cy + rad + 34), design::kTypeBody, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
+        return;
+    }
     if (size == WidgetSize::Small) {
         c.Text(Tr(L"System"), D2D1::RectF(kPad + 2, kPad - 2, fw - kPad, kPad + 16), design::kTypeBody, p.sub, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        const float rowH = (fh - 2 * kPad - 18) / 3;
-        for (int i = 0; i < 3; ++i) {
-            float y = kPad + 18 + rowH * float(i);
+        const float rowH = (fh - 2 * kPad - 18) / float(n);
+        for (int i = 0; i < n; ++i) {
+            float y = kPad + 18 + rowH * float(i) + (n == 2 ? 8.f : 0.f);
             c.Text(gauges[i].name, D2D1::RectF(kPad + 2, y + 2, fw / 2, y + 22), design::kTypeBody, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
             c.Text(pct(gauges[i].value), D2D1::RectF(fw / 2, y + 2, fw - kPad - 2, y + 22), design::kTypeBody, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 2);
             D2D1_RECT_F track = D2D1::RectF(kPad + 2, y + 26, fw - kPad - 2, y + 32);
@@ -476,12 +515,11 @@ void PaintSystem(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p,
         }
         return;
     }
-    const Theme t = WidgetTheme(p);
-    const float colW = (fw - 2 * kPad) / 3, rad = 34, cy = kPad + 6 + rad;
-    for (int i = 0; i < 3; ++i) {
+    const float colW = (fw - 2 * kPad) / float(n), rad = 34, cy = kPad + 6 + rad;
+    for (int i = 0; i < n; ++i) {
         float cx = kPad + colW * (float(i) + 0.5f), v = std::clamp(gauges[i].value, 0.f, 1.f);
         kit::Ring(c, t, D2D1::Point2F(cx, cy), rad, v, colour(v));
-        c.Text(pct(v), D2D1::RectF(cx - rad, cy - 12, cx + rad, cy + 12), design::kTypeHeadline, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
+        c.Text(pct(gauges[i].value), D2D1::RectF(cx - rad, cy - 12, cx + rad, cy + 12), design::kTypeHeadline, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
         c.Text(gauges[i].name, D2D1::RectF(cx - colW / 2, cy + rad + 8, cx + colW / 2, cy + rad + 26), design::kTypeBody, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                1);
         c.Text(gauges[i].detail, D2D1::RectF(cx - colW / 2, cy + rad + 26, cx + colW / 2, cy + rad + 42), design::kTypeCaption, p.sub,
@@ -489,8 +527,6 @@ void PaintSystem(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p,
     }
 }
 
-// Bluetooth devices' batteries (macOS's Batteries widget): small, four rings, each the device's
-// symbol over its level; medium, four rows of symbol, name, bar and level. Red at 20 % or less.
 Icon BluetoothIcon(BluetoothKind k)
 {
     switch (k) {
@@ -498,12 +534,14 @@ Icon BluetoothIcon(BluetoothKind k)
     case BluetoothKind::Gamepad: return Icon::DeviceGamepad2;
     case BluetoothKind::Keyboard: return Icon::Keyboard;
     case BluetoothKind::Mouse: return Icon::Mouse;
-    case BluetoothKind::Pen: return Icon::Pencil;
+    case BluetoothKind::Pen: return Icon::Ballpen;
     case BluetoothKind::Phone: return Icon::DeviceMobile;
     default: return Icon::Bluetooth;
     }
 }
 
+// Bluetooth devices' batteries (macOS's Batteries widget): small, four rings, each the device's
+// symbol over its level; medium, four rows of symbol, name, bar and level. Red at 20 % or less.
 void PaintBluetooth(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p, float fw, float fh)
 {
     const Theme t = WidgetTheme(p);
@@ -599,7 +637,7 @@ std::wstring LinkText(double mbps)
 
 // The top of the graph: the fastest second of the window, rounded up to 1, 2 or 5 times a power of
 // ten. An idle link keeps a floor, so its few hundred bytes do not fill the chart.
-float GraphTop(const std::vector<NetworkRate>& h)
+float GraphTop(std::span<const NetworkRate> h)
 {
     float peak = 0;
     for (const NetworkRate& r : h)
@@ -611,18 +649,24 @@ float GraphTop(const std::vector<NetworkRate>& h)
     return (m <= 1.f ? 1.f : m <= 2.f ? 2.f : m <= 5.f ? 5.f : 10.f) * e;
 }
 
-// One series of the graph: a line of capsules with the newest second on the right edge, so the
-// minute fills in from the right instead of two points stretching across the whole width.
-void GraphLine(Canvas& c, const std::vector<NetworkRate>& h, bool out, float l, float t, float r, float b, float top, D2D1_COLOR_F ink)
+// Both series of the last minute over their baseline. The scale moves with the second that changes it.
+void NetworkGraph(Canvas& c, const NetworkSnapshot& net, D2D1_RECT_F plot, D2D1_COLOR_F track, D2D1_COLOR_F downInk, D2D1_COLOR_F upInk)
 {
-    const size_t n = h.size();
-    if (n < 2)
+    c.Line(plot.left, plot.bottom, plot.right, plot.bottom, track);
+    const std::span<const NetworkRate> all = net.history;
+    if (all.size() < 2)
         return;
-    auto y = [&](const NetworkRate& s) { return b - (b - t) * std::min(std::max(out ? s.up : s.down, 0.f), top) / top; };
-    const float step = (r - l) / float(kNetworkPoints - 1), x0 = r - step * float(n - 1);
-    for (size_t i = 1; i < n; ++i)
-        c.Capsule(x0 + step * float(i - 1), y(h[i - 1]), x0 + step * float(i), y(h[i]), ink, 1.6f);
-    c.Circle(r, y(h[n - 1]), 1.8f, ink);
+    const float arrived = kit::TrendArrived(c, net.sampledMs);
+    const float before = GraphTop(all.first(all.size() - 1)), after = GraphTop(all.last(std::min(all.size(), kNetworkPoints)));
+    const float top = before + (after - before) * arrived;
+    auto series = [&](float NetworkRate::* rate, D2D1_COLOR_F ink, float fill) {
+        std::vector<float> levels;
+        for (const NetworkRate& r : all)
+            levels.push_back(std::clamp(r.*rate / top, 0.f, 1.f));
+        kit::Trend(c, plot, levels, int(kNetworkPoints), arrived, ink, fill);
+    };
+    series(&NetworkRate::down, downInk, 0.42f);
+    series(&NetworkRate::up, upInk, 0.24f);
 }
 
 // A rate: its arrow (down for what comes in), then the value at `font` with the unit on the same baseline.
@@ -635,9 +679,11 @@ void PaintRateLine(Canvas& c, D2D1_COLOR_F textInk, D2D1_COLOR_F subInk, float l
     const float aw = Canvas::ArrowWidth(font);
     c.Arrow(left + aw / 2, (top + bottom) / 2, font, !out, seriesInk);
     const float x = left + aw + design::kSpaceXs;
-    c.Text(value, D2D1::RectF(x, top, right, bottom), font, textInk, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     const float tw = c.TextWidth(value, font, DWRITE_FONT_WEIGHT_SEMI_BOLD), shift = 0.381f * (font - unitSize);
+    c.BeginInkArea(D2D1::RectF(x, top, x + tw + 4 + unitSize * 2, bottom)); // one ink for the value and its unit
+    c.Text(value, D2D1::RectF(x, top, right, bottom), font, textInk, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     c.Text(unit, D2D1::RectF(x + tw + 4, top + shift, x + tw + 4 + unitSize * 5, bottom + shift), unitSize, subInk, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    c.EndInkArea();
 }
 
 // The link's traffic: what comes in and what goes out, each with its arrow, the last minute of both
@@ -654,7 +700,7 @@ void PaintNetworkFace(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pa
     c.Text(Tr(L"Network"), D2D1::RectF(pad + 1, pad - 2, fw - pad - 40, pad + 16), compact ? design::kTypeFootnote : design::kTypeBody, p.sub,
            DWRITE_FONT_WEIGHT_SEMI_BOLD);
     if (!n || !n->Linked()) {
-        kit::EmptyState(c, WidgetTheme(p), D2D1::RectF(0, 20, fw, fh), {Icon::World, Tr(L"No network available")});
+        kit::EmptyState(c, WidgetTheme(p), D2D1::RectF(0, 20, fw, fh), {Icon::WorldOff, Tr(L"No network available")});
         return;
     }
     if (!compact) {
@@ -662,23 +708,50 @@ void PaintNetworkFace(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pa
         c.Text(speed.empty() ? n->Name() : n->Name() + L" · " + speed, D2D1::RectF(fw / 2 - 60, pad - 1, fw - pad - 1, pad + 16), design::kTypeCaption, p.sub,
                DWRITE_FONT_WEIGHT_NORMAL, 2);
     }
+    NetworkSnapshot net = n->Snapshot();
+    if (!w.seen)
+        net.sampledMs = 0; // nobody to see it come in
     if (compact) {
-        const std::vector<NetworkRate>& history = n->History();
-        const float top = GraphTop(history);
         PaintRateLine(c, p.text, p.sub, pad, fw - pad, 32, 60, n->DownBps(), false, design::kTypeTitle, design::kTypeCaption, down);
         PaintRateLine(c, p.text, p.sub, pad, fw - pad, 62, 84, n->UpBps(), true, design::kTypeHeadline, design::kTypeCaption, up);
-        c.Line(pad, 126, fw - pad, 126, p.track);
-        GraphLine(c, history, false, pad, 90, fw - pad, 126, top, down);
-        GraphLine(c, history, true, pad, 90, fw - pad, 126, top, up);
+        NetworkGraph(c, net, D2D1::RectF(pad, 90, fw - pad, 126), p.track, down, up);
         c.Text(n->Name(), D2D1::RectF(pad + 1, fh - pad - 14, fw - pad, fh - pad + 1), design::kTypeCaption, p.sub);
         return;
     }
-    PaintNetworkCardBody(c, n->Snapshot(), D2D1::RectF(pad, 34, fw - pad, 154), p.text, p.sub, p.track, down, up);
+    PaintNetworkCardBody(c, net, D2D1::RectF(pad, 34, fw - pad, 154), p.text, p.sub, p.track, down, up);
 }
 
-// A note: its title, then the text; while editing, the caret and the selection, and the text
-// scrolled up when the caret goes below the card. A pointer's press or drag (n.place) becomes the
-// caret here, where the text's layout is.
+// Notes and reminders share the wrapped text layout for selection, hit testing and the caret.
+D2D1_RECT_F PaintEditingText(Canvas& c, WidgetContent& n, const Pal& p, D2D1_RECT_F box)
+{
+    const std::wstring& text = n.EditText();
+    const float size = design::kTypeBody;
+    D2D1_RECT_F caret = c.Caret(text, box, size, DWRITE_FONT_WEIGHT_NORMAL, n.caret);
+    float scroll = std::max(0.f, caret.bottom - box.bottom);
+    if (n.place) {
+        const size_t at = c.TextPosition(text, box, size, DWRITE_FONT_WEIGHT_NORMAL, D2D1::Point2F(n.place->x, n.place->y + scroll));
+        if (!n.placeExtends)
+            n.anchor = at;
+        else if (n.anchor == kNoSelection)
+            n.anchor = n.caret;
+        n.caret = at;
+        n.place.reset();
+        caret = c.Caret(text, box, size, DWRITE_FONT_WEIGHT_NORMAL, n.caret);
+        scroll = std::max(0.f, caret.bottom - box.bottom);
+    }
+    c.Clip(box);
+    if (n.anchor != kNoSelection && n.anchor != n.caret)
+        for (D2D1_RECT_F r : c.TextRange(text, box, size, DWRITE_FONT_WEIGHT_NORMAL, std::min(n.anchor, n.caret), std::max(n.anchor, n.caret)))
+            c.Fill(D2D1::RectF(r.left, r.top - scroll, r.right, r.bottom - scroll), 2.f, WidgetAlpha(p.orange, 0.24f));
+    c.Text(text, D2D1::RectF(box.left, box.top - scroll, box.right, box.bottom + scroll + 64.f), size, p.text, DWRITE_FONT_WEIGHT_NORMAL, 0, true);
+    caret.top -= scroll;
+    caret.bottom -= scroll;
+    if (n.caretOn)
+        c.Fill(caret, 0.75f, p.orange);
+    c.Unclip();
+    return caret;
+}
+
 void PaintNotes(Canvas& c, WidgetContent& n, const Pal& p, float fw, float fh, std::vector<WidgetHit>& hits)
 {
     c.Text(Tr(L"Notes"), D2D1::RectF(kPad + 2, kPad - 2, fw - kPad, kPad + 18), design::kTypeBody, p.orange, DWRITE_FONT_WEIGHT_SEMI_BOLD);
@@ -693,43 +766,43 @@ void PaintNotes(Canvas& c, WidgetContent& n, const Pal& p, float fw, float fh, s
         c.Text(n.text, box, size, p.text, DWRITE_FONT_WEIGHT_NORMAL, 0, true);
         return;
     }
-    D2D1_RECT_F caret = c.Caret(n.text, box, size, DWRITE_FONT_WEIGHT_NORMAL, n.caret);
-    float scroll = std::max(0.f, caret.bottom - box.bottom);
-    if (n.place) {
-        const size_t at = c.TextPosition(n.text, box, size, DWRITE_FONT_WEIGHT_NORMAL, D2D1::Point2F(n.place->x, n.place->y + scroll));
-        if (!n.placeExtends)
-            n.anchor = at;
-        else if (n.anchor == kNoSelection)
-            n.anchor = n.caret;
-        n.caret = at;
-        n.place.reset();
-        caret = c.Caret(n.text, box, size, DWRITE_FONT_WEIGHT_NORMAL, n.caret);
-        scroll = std::max(0.f, caret.bottom - box.bottom);
+    hits.push_back({PaintEditingText(c, n, p, box), L"caret"});
+}
+
+float LayoutReminders(Canvas& c, WidgetContent& r, float fw, float view)
+{
+    const float width = fw - 2 * kPad - 26;
+    const bool resized = r.reminderWidth != width || r.reminderScale != c.scale;
+    r.reminderWidth = width;
+    r.reminderScale = c.scale;
+    float total = 0;
+    for (size_t idx = 0; idx < r.items.size(); ++idx) {
+        auto& it = r.items[idx];
+        // Caret blinks and scrolling reuse the measured rows.
+        if (resized || it.height == 0)
+            it.height = std::max(kReminderRow, std::ceil(c.TextSize(it.text, design::kTypeBody, width).height) + 8.f);
+        if (r.revealCaret && r.editing && r.item == int(idx)) {
+            const auto caret = c.Caret(it.text, D2D1::RectF(0, total + 4, width, total + it.height), design::kTypeBody, DWRITE_FONT_WEIGHT_NORMAL, r.caret);
+            r.scroll = std::clamp(r.scroll, std::max(0.f, caret.bottom + 4 - view), caret.top - 4);
+        }
+        total += it.height;
     }
-    c.Clip(box);
-    if (n.anchor != kNoSelection && n.anchor != n.caret)
-        for (D2D1_RECT_F r : c.TextRange(n.text, box, size, DWRITE_FONT_WEIGHT_NORMAL, std::min(n.anchor, n.caret), std::max(n.anchor, n.caret)))
-            c.Fill(D2D1::RectF(r.left, r.top - scroll, r.right, r.bottom - scroll), 2.f, WidgetAlpha(p.orange, 0.24f));
-    c.Text(n.text, D2D1::RectF(box.left, box.top - scroll, box.right, box.bottom + scroll + 64.f), size, p.text, DWRITE_FONT_WEIGHT_NORMAL, 0, true);
-    caret.top -= scroll;
-    caret.bottom -= scroll;
-    if (n.caretOn)
-        c.Fill(caret, 0.75f, p.orange);
-    c.Unclip();
-    hits.push_back({caret, L"caret"});
+    r.revealCaret = false;
+    return std::max(0.f, total + kReminderRow - view);
 }
 
 // Reminders: the title and the count still to do, then the list
 // in their original order, each with its circle; a last row adds one.
-void PaintReminders(Canvas& c, const WidgetContent& r, const Pal& p, float fw, float fh, std::vector<WidgetHit>& hits)
+void PaintReminders(Canvas& c, WidgetContent& r, const Pal& p, float fw, float fh, std::vector<WidgetHit>& hits)
 {
     int open = int(std::count_if(r.items.begin(), r.items.end(), [](const Reminder& i) { return !i.done; }));
     c.Text(Tr(L"Reminders"), D2D1::RectF(kPad + 2, kPad - 2, fw - kPad - 40, kPad + 18), design::kTypeBody, p.orange, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     c.Text(std::to_wstring(open), D2D1::RectF(fw - kPad - 48, kPad - 6, fw - kPad - 2, kPad + 22), design::kTypeTitle, p.orange, DWRITE_FONT_WEIGHT_SEMI_BOLD,
            2);
     const float bottom = fh - kReminderBottom, view = bottom - kReminderTop;
-    const float limit = std::max(0.f, float(r.items.size() + 1) * kReminderRow - view);
-    const float scroll = std::clamp(r.scroll, 0.f, limit);
+    const float limit = LayoutReminders(c, r, fw, view);
+    r.scroll = std::clamp(r.scroll, 0.f, limit);
+    const float scroll = r.scroll;
     auto hit = [&](D2D1_RECT_F rect, const std::wstring& id) {
         rect.top = std::max(rect.top, kReminderTop);
         rect.bottom = std::min(rect.bottom, bottom);
@@ -739,31 +812,35 @@ void PaintReminders(Canvas& c, const WidgetContent& r, const Pal& p, float fw, f
     Theme rt = WidgetTheme(p);
     rt.accent = p.orange;
     c.Clip(D2D1::RectF(kPad - 4, kReminderTop, fw - kPad, bottom));
-    int first = int(scroll / kReminderRow);
-    int last = std::min(int(r.items.size()), int(std::ceil((scroll + view) / kReminderRow)));
-    for (int idx = first; idx < last; ++idx) {
-        const Reminder& it = r.items[size_t(idx)];
-        float y = kReminderTop + kReminderRow * float(idx) - scroll;
-        float cy = y + kReminderRow / 2;
+    float y = kReminderTop - scroll;
+    for (size_t idx = 0; idx < r.items.size() && y < bottom; ++idx) {
+        const Reminder& it = r.items[idx];
+        const float top = y;
+        y += it.height;
+        if (y <= kReminderTop)
+            continue;
+        const float cy = top + kReminderRow / 2;
         kit::Checkbox(c, rt, D2D1::Point2F(kPad, cy - design::kControlCheckboxSize / 2), it.done, {});
-        hit(D2D1::RectF(kPad - 4, y, kPad + 22, y + kReminderRow), L"toggle:" + std::to_wstring(idx));
-        D2D1_RECT_F text = D2D1::RectF(kPad + 26, y, fw - kPad, y + kReminderRow);
-        bool editing = r.editing && r.item == idx;
-        c.Text(it.text.empty() && !editing ? Tr(L"New Reminder") : it.text, text, design::kTypeBody, it.done ? p.sub : it.text.empty() ? p.faint : p.text);
-        if (it.done && !it.text.empty())
-            c.Line(text.left, cy, std::min(text.right, text.left + c.TextWidth(it.text, design::kTypeBody)), cy, p.sub);
-        if (editing) {
-            // One line: the caret after the text up to it.
-            float x = text.left + c.TextWidth(it.text.substr(0, std::min(r.caret, it.text.size())), design::kTypeBody);
-            D2D1_RECT_F caret = D2D1::RectF(std::min(x, text.right - 2), cy - 9, std::min(x, text.right - 2) + 1.5f, cy + 9);
-            if (r.caretOn)
-                c.Fill(caret, 0.75f, p.orange);
-            hit(caret, L"caret");
+        hit(D2D1::RectF(kPad - 4, top, kPad + 22, top + kReminderRow), L"toggle:" + std::to_wstring(idx));
+        const D2D1_RECT_F box = D2D1::RectF(kPad + 26, top + 4, fw - kPad, y);
+        const bool editing = r.editing && r.item == int(idx);
+        if (editing)
+            hit(PaintEditingText(c, r, p, box), L"caret");
+        else
+            c.Text(it.text.empty() ? Tr(L"New Reminder") : it.text, box, design::kTypeBody,
+                   it.done         ? p.sub :
+                   it.text.empty() ? p.faint :
+                                     p.text,
+                   DWRITE_FONT_WEIGHT_NORMAL, 0, true);
+        if (it.done && !it.text.empty()) {
+            for (const auto& line : c.TextRange(it.text, box, design::kTypeBody, DWRITE_FONT_WEIGHT_NORMAL, 0, it.text.size())) {
+                const float mid = (line.top + line.bottom) / 2;
+                c.Line(line.left, mid, line.right, mid, p.sub);
+            }
         }
-        hit(text, L"item:" + std::to_wstring(idx));
+        hit(D2D1::RectF(box.left, top, box.right, y), L"item:" + std::to_wstring(idx));
     }
     if (!r.editing) {
-        float y = kReminderTop + kReminderRow * float(r.items.size()) - scroll;
         if (y < bottom) {
             c.Text(L"+", D2D1::RectF(kPad - 1, y, kPad + 19, y + kReminderRow), design::kTypeHeadline, p.faint, DWRITE_FONT_WEIGHT_NORMAL, 1);
             c.Text(r.items.empty() ? Tr(L"Tap to add a reminder") : Tr(L"New Reminder"), D2D1::RectF(kPad + 26, y, fw - kPad, y + kReminderRow),
@@ -774,8 +851,8 @@ void PaintReminders(Canvas& c, const WidgetContent& r, const Pal& p, float fw, f
     c.Unclip();
     if (limit > 0) {
         float thumb = std::max(18.f, view * view / (view + limit));
-        float y = kReminderTop + (view - thumb) * scroll / limit;
-        kit::Scrollbar(c, rt, fw, y, thumb, 1.f, false, {});
+        const float thumbTop = kReminderTop + (view - thumb) * scroll / limit;
+        kit::Scrollbar(c, rt, fw, thumbTop, thumb, 1.f, false, {});
     }
 }
 
@@ -826,13 +903,22 @@ Pal Face(Canvas& c, WidgetKind kind, WidgetMaterial material, const WidgetWorld&
 
 float ReminderScrollMax(const WidgetContent& content, WidgetSize size)
 {
-    return std::max(0.f, float(content.items.size() + 1) * kReminderRow - (WidgetHeight(size) - kReminderTop - kReminderBottom));
+    float height = kReminderRow; // add row
+    for (const Reminder& it : content.items)
+        height += std::max(kReminderRow, it.height);
+    return std::max(0.f, height - (WidgetHeight(size) - kReminderTop - kReminderBottom));
+}
+
+std::vector<std::wstring> WidgetMetrics(const std::vector<std::wstring>& chosen)
+{
+    return chosen.empty() ? std::vector<std::wstring>{L"cpu", L"memory", L"disk"} : chosen;
 }
 
 bool WidgetSupports(WidgetKind kind, WidgetSize size)
 {
     switch (kind) {
     case WidgetKind::Battery: return size == WidgetSize::Small;
+    case WidgetKind::WeatherCalendar: return size != WidgetSize::Small;
     case WidgetKind::Music: return size != WidgetSize::Large;
     case WidgetKind::DeskFiles: return size != WidgetSize::Small; // a box of files wants room: medium or large only
     case WidgetKind::Bluetooth:
@@ -851,12 +937,9 @@ void PaintNetworkCardBody(Canvas& c, const NetworkSnapshot& net, D2D1_RECT_F box
                           D2D1_COLOR_F upInk)
 {
     const float y0 = box.top;
-    const float top = GraphTop(net.history);
     PaintRateLine(c, text, sub, box.left, box.right, y0, y0 + 38, net.downBps, false, design::kTypeLargeTitle, design::kTypeFootnote, downInk);
     PaintRateLine(c, text, sub, box.left, box.right, y0 + 40, y0 + 62, net.upBps, true, design::kTypeTitle, design::kTypeCaption, upInk);
-    c.Line(box.left, y0 + 102, box.right, y0 + 102, track);
-    GraphLine(c, net.history, false, box.left, y0 + 68, box.right, y0 + 102, top, downInk);
-    GraphLine(c, net.history, true, box.left, y0 + 68, box.right, y0 + 102, top, upInk);
+    NetworkGraph(c, net, D2D1::RectF(box.left, y0 + 68, box.right, y0 + 102), track, downInk, upInk);
     c.Text(TrFormat(L"Received %s · sent %s", BytesText(net.downBytes).c_str(), BytesText(net.upBytes).c_str()),
            D2D1::RectF(box.left, y0 + 106, box.right, y0 + 120), design::kTypeCaption, sub);
 }
@@ -870,13 +953,14 @@ void PaintWidget(Canvas& c, WidgetKind kind, WidgetSize size, WidgetMaterial mat
     switch (kind) {
     case WidgetKind::Clock: PaintClock(c, size, content, world, p, fw, fh); break;
     case WidgetKind::Digital: PaintDigital(c, size, content, world, p, fw, fh); break;
-    case WidgetKind::Calendar: PaintCalendarFace(c, size, world, p, fw, fh); break;
+    case WidgetKind::Calendar: PaintCalendarFace(c, size, content.lunar, world, p, fw, fh); break;
     case WidgetKind::Battery: PaintBattery(c, world, p, fw, fh); break;
-    case WidgetKind::System: PaintSystem(c, size, world, p, fw, fh); break;
+    case WidgetKind::System: PaintSystem(c, size, content, world, p, fw, fh); break;
     case WidgetKind::Notes: PaintNotes(c, content, p, fw, fh, hits); break;
     case WidgetKind::Reminders: PaintReminders(c, content, p, fw, fh, hits); break;
     case WidgetKind::Photos: PaintPhotos(c, content, p, fw, fh); break;
     case WidgetKind::Weather: PaintWeatherFace(c, size, world, p, fw, fh); break;
+    case WidgetKind::WeatherCalendar: PaintWeatherCalendar(c, size, content.lunar, world, p, fw, fh); break;
     case WidgetKind::Bluetooth:
     case WidgetKind::Peripherals: PaintBluetooth(c, size, world, p, fw, fh); break;
     case WidgetKind::Network: PaintNetworkFace(c, size, world, p, fw, fh); break;

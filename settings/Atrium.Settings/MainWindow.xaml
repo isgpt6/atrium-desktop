@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Atrium.Settings"
     Title="Atrium Settings">
-    <!-- Three columns (DESIGN.md §17): the sidebar on the window's material; the workspace (live preview,
+    <!-- Three columns (DESIGN.md §19): the sidebar on the window's material; the workspace (live preview,
          the page's main choices) scrolling on its own; the inspector (the page's other parameters) on the right,
          scrolling on its own. A narrow window folds the inspector under the workspace (OnContentSizeChanged). -->
     <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden">
@@ -69,7 +69,7 @@
                     <ListViewItem Tag="3" AutomationProperties.Name="Notifications"><local:NavLabel Icon="Bell" Text="Notifications" /></ListViewItem>
                     <ListViewItem Style="{StaticResource NavHeaderStyle}"><TextBlock Text="Modules" /></ListViewItem>
                     <ListViewItem Tag="2" AutomationProperties.Name="Taskbar"><local:NavLabel Icon="LayoutBottombar" Text="Taskbar" /></ListViewItem>
-                    <ListViewItem Tag="20" AutomationProperties.Name="Desktop"><local:NavLabel Icon="DeviceDesktop" Text="Desktop" /></ListViewItem>
+                    <ListViewItem Tag="22" AutomationProperties.Name="Desktop"><local:NavLabel Icon="DeviceDesktop" Text="Desktop" /></ListViewItem>
                     <ListViewItem Tag="18" AutomationProperties.Name="Menu bar"><local:NavLabel Icon="LayoutNavbar" Text="Menu bar" /></ListViewItem>
                     <ListViewItem Tag="4" AutomationProperties.Name="Widgets"><local:NavLabel Icon="LayoutDashboard" Text="Widgets" /></ListViewItem>
                     <ListViewItem Tag="5" AutomationProperties.Name="Stage Manager"><local:NavLabel Icon="WindowStack" Text="Stage Manager" /></ListViewItem>
@@ -499,7 +499,7 @@
                     <StackPanel x:Name="MainWidgets" Visibility="Collapsed" Spacing="24">
                         <StackPanel x:Name="WidgetMapBlock" Spacing="8">
                             <Border x:Name="WidgetStage" Height="320" CornerRadius="24"
-                                    Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnWidgetStageSizeChanged">
+                                    Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnWidgetStageSizeChanged" Tapped="OnWidgetStageTapped">
                                 <Grid>
                                     <Viewbox Stretch="Fill">
                                         <Canvas x:Name="WidgetMap" Width="1" Height="1" />
@@ -507,34 +507,46 @@
                                     <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                                 </Grid>
                             </Border>
-                            <TextBlock x:Name="WidgetMapCaption" Style="{StaticResource FootnoteStyle}" Margin="4,0,0,0" />
-                        </StackPanel>
-                        <StackPanel>
                             <Grid>
-                                <TextBlock Text="Add widgets" Style="{StaticResource SectionStyle}" />
-                                <local:SegmentTrack x:Name="WidgetCategories" HorizontalAlignment="Right" Margin="0,0,0,8">
-                                    <RadioButton GroupName="widgetcategory" Content="All" Tag="All" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" IsChecked="True" />
-                                    <RadioButton GroupName="widgetcategory" Content="Clock" Tag="Clock" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Weather" Tag="Weather" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Calendar" Tag="Calendar" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Productivity" Tag="Productivity" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Photos" Tag="Photos" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Music" Tag="Music" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Desktop" Tag="Desktop" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="System" Tag="System" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                </local:SegmentTrack>
+                                <TextBlock x:Name="WidgetMapHint" Text="Select a widget in the preview to customize it" Style="{StaticResource FootnoteStyle}"
+                                           VerticalAlignment="Center" Margin="4,0,0,0" />
+                                <Border x:Name="WidgetDisplays" HorizontalAlignment="Right" />
                             </Grid>
-                            <StackPanel x:Name="WidgetGallery" Spacing="16" />
-                            <TextBlock x:Name="WidgetHint" Style="{StaticResource FootnoteStyle}" Margin="4,8,0,0" Visibility="Collapsed" />
+                        </StackPanel>
+                        <!-- One page a category: the chosen widget's settings, then what can be added -->
+                        <StackPanel Spacing="16">
+                            <local:SegmentTrack x:Name="WidgetCategories">
+                                <RadioButton GroupName="widgetcategory" Content="Clock" Tag="Clock" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" IsChecked="True" />
+                                <RadioButton GroupName="widgetcategory" Content="Weather" Tag="Weather" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Calendar" Tag="Calendar" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Productivity" Tag="Productivity" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Photos" Tag="Photos" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Music" Tag="Music" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Desktop" Tag="Desktop" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="System" Tag="System" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                            </local:SegmentTrack>
+                            <StackPanel x:Name="WidgetOptionsBlock" Visibility="Collapsed">
+                                <TextBlock x:Name="WidgetOptionsTitle" Style="{StaticResource SectionStyle}" />
+                                <Border Style="{StaticResource TileStyle}">
+                                    <Grid>
+                                        <local:LocationPicker x:Name="SharedLocation" />
+                                        <StackPanel x:Name="WidgetOptionRows" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Add widgets" Style="{StaticResource SectionStyle}" />
+                                <StackPanel x:Name="WidgetGallery" />
+                                <TextBlock x:Name="WidgetHint" Style="{StaticResource FootnoteStyle}" Margin="4,8,0,0" Visibility="Collapsed" />
+                            </StackPanel>
                         </StackPanel>
                     </StackPanel>
 
@@ -701,6 +713,8 @@
                                 <TextBlock Text="Show on the bar" Style="{StaticResource SectionStyle}" />
                                 <local:ToggleTile x:Name="RunningSwitch" Title="Running apps" SwitchName="Show running apps" Toggled="OnRunningToggled"
                                                   Flat="True" Note="After pinned apps, other running apps appear with a small dot below." />
+                                <local:ToggleTile x:Name="CombineSwitch" Title="Combine an app's windows" SwitchName="Combine an app's windows"
+                                                  Toggled="OnCombineToggled" Flat="True" Note="Off: each window of an app has its own icon on the taskbar." />
                                 <local:ToggleTile x:Name="TaskbarAppVolumeSwitch" Title="Per-app volume on the taskbar"
                                                   SwitchName="Per-app volume on the taskbar" Toggled="OnTaskbarAppVolumeToggled" Flat="True"
                                                   Note="Scroll on an app icon to change its volume; Ctrl+click mutes it." />
@@ -816,6 +830,9 @@
                                 <local:ToggleTile x:Name="ImeBubbleSwitch" Title="Bubble while the bar is hidden" SwitchName="Input method bubble"
                                                   Toggled="OnImeBubbleToggled" Flat="True"
                                                   Note="While the taskbar is hidden, a glass bubble rises from the bottom of the screen with the new input language, then bursts. Not over full-screen apps." />
+                                <local:ToggleTile x:Name="ImeBubbleWithBarSwitch" Title="Bubble while the bar is shown"
+                                                  SwitchName="Show the bubble while the bar is shown" Toggled="OnImeBubbleWithBarToggled" Flat="True"
+                                                  Note="Also show the bubble when the taskbar is visible. Off, it appears only while the taskbar is hidden, as the input method is already shown on the bar." />
                             </StackPanel>
                         </StackPanel>
                         <!-- The status entry: shown, as a ring or as icons -->
@@ -957,6 +974,9 @@
                                                       SwitchName="Show notifications over full-screen apps"
                                                       Toggled="OnNotifyFullscreenToggled" Flat="True"
                                                       Note="Videos and browsers in full screen; never over games." />
+                                    <local:ToggleTile x:Name="NotifyHideBannersSwitch" Title="Hide system banners" SwitchName="Hide system banners"
+                                                      Toggled="OnNotifyHideBannersToggled" Flat="True"
+                                                      Note="Turns on Windows' Do Not Disturb; notifications still appear as Atrium cards. Restored when turned off or Atrium quits." />
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
@@ -964,6 +984,8 @@
                         <local:StageInspector x:Name="SideStage" Visibility="Collapsed" />
                         <!-- Widgets: on or off, what the glass shows -->
                         <local:WidgetsInspector x:Name="SideWidgets" Visibility="Collapsed" />
+                        <!-- Displays: what the chosen one shows -->
+                        <local:DisplaysInspector x:Name="SideDisplays" Visibility="Collapsed" />
                     </StackPanel>
                 </ScrollViewer>
             </Grid>

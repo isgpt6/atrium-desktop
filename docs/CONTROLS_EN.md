@@ -2,7 +2,7 @@
 
 Version 1.1 · December 2026 · [简体中文](CONTROLS.md)
 
-Every control in Atrium has one definition. This document specifies their structure, dimensions and states; the native shell and Settings each have an implementation, and both follow this document. Values come from the [Design Guidelines](DESIGN_EN.md) (grid, type scale, ink, shape, icons, states).
+Every control in Atrium has one definition. This document specifies their structure, dimensions and states; the native shell and Settings each have an implementation, and both follow this document. Values come from the [Design Guidelines](DESIGN_EN.md) (grid, type scale, ink, shape, icons, states); icons come from the [Icon Library](ICONS_EN.md).
 
 Surfaces only compose controls and never draw controls themselves; when a needed control is not here, add it to the control library first.
 
@@ -59,6 +59,9 @@ Capsule, Body text, with an optional 16 icon box before the label (gap 4).
 | Plain | No plate; appears on hover and press | Toolbars, inline rows, panel footers |
 | Tinted | Card plate | Standalone buttons |
 | Accent | Accent fill, white text; horizontal padding 16 | The single primary action on a surface |
+| Destructive | Red fill, white text | In-place confirmation (below) |
+
+**In-place confirmation.** After a click on "Clear", the button widens at Approach 20/s while turning from Plain into the Destructive "Confirm clear"; a line stating the consequence slides out under the header (240 ms) and the affected content dims to 60%. Cancelling reverses it. For the rules see Design Guidelines §9.
 
 ### Icon button
 
@@ -76,8 +79,11 @@ Circle with a centred icon. Close, clear, page navigation, expand and media cont
 | Tinted | Card plate | Buttons that must remain visible (notification card close) |
 | Raised | White disc (97%) with a soft shadow shifted 1 down, dark icon | Over images or window previews (Stage Manager close); hover 93%, press 84% |
 | OnAccent | White 18%, hover 32%, white icon | Placed over an accent fill (buttons inside a selected row) |
+| Destructive | Red fill, 8% lighter on hover, white text | The irreversible action of an in-place confirmation ("Confirm clear", see DESIGN §9) |
 
 Close buttons never use red.
+
+**Playback marks.** Previous and next are two joined triangles, pause is two bars and play is one triangle, 17 tall in the 40 button. The ones on the menu bar's lyrics are the same marks at 0.62 on plates 28 wide, as tall as the bar's hover plate. An action the player does not support is Faint and ignores the pointer.
 
 ### Switch
 
@@ -177,7 +183,7 @@ Context menus, dropdowns and popup menus are the same control.
 
 ### Tooltip
 
-Footnote, 24-tall capsule, horizontal padding 8, gap 4 from its owning element. Appears after 450 ms hover and disappears immediately on leave. Carries a 4 tail when pointing at a taskbar icon.
+Footnote, 24-tall capsule, horizontal padding 8, gap 4 from its owning element. Appears after 450 ms hover and disappears immediately on leave.
 
 | Part | Specification |
 | --- | --- |
@@ -185,7 +191,7 @@ Footnote, 24-tall capsule, horizontal padding 8, gap 4 from its owning element. 
 | Text | Text (light or dark ink matching the fill); maximum width 320, wrapping with vertical padding 4 and radius 12 |
 | Stroke and shadow | 1 Border; elevation 6 |
 
-Menu bar tooltips, taskbar label tooltips, control centre button tooltips, truncated names in the Start menu and Launchpad, names in widgets, tray tooltips and Settings tooltips are all this control.
+Menu bar tooltips, control centre button tooltips, truncated names in the Start menu and Launchpad, names in widgets, tray tooltips and Settings tooltips are all this control. The taskbar's name bubble is glass; see [DESIGN_EN.md](DESIGN_EN.md).
 
 ### Scrollbar
 
@@ -211,6 +217,19 @@ Rows show a state plate (with concentric corners) only when the row itself is cl
 ### Ring
 
 A ring showing a proportion (battery, Bluetooth device battery, system load): stroke = radius × 0.24, round caps; Track background ring, filled clockwise from top in Text, Accent or a function colour (Red for low battery, Green while charging). Holds a 24 or 32 icon box or a numeric value at its centre. Value changes transition on the Smooth spring.
+
+### Trend line
+
+A value's last minute (system load, network speed): one point a second, the newest at the right edge.
+
+| Part | Specification |
+| --- | --- |
+| Line | A smooth curve through every point that never passes beyond its neighbouring points; 1.6 wide, or 2 when the plot is taller than 60; fades in from the left over plot width × 0.15, at most 48 |
+| Fill | The line's colour, fading down from 42% to 0 and out at both sides; the second line of a plot uses 24% |
+| End point | A dot with a radius of 1.75 × the line width, in a 24% glow with a radius of 3.5 × the line width |
+
+- **Colour.** A single line uses Accent or a function colour; two lines use two colours, or two opacities on a monochrome material.
+- **A new second.** The whole line slides left over 700 ms with Ease Out, the end point following the curve without a jump. It does not animate while out of sight.
 
 ### Badge
 
@@ -246,6 +265,19 @@ A selectable colour: diameter 24 circle with a 1 Border stroke and 32 hit target
 ### Add tile
 
 Appends a new item at the end of a grid or card set: same size and corner radius as sibling tiles, transparent fill, 1 dashed Border stroke (dash 4, gap 3), centred 24 icon box plus in Subtext. Card Hover fill on hover; scales down to 0.92 on press.
+
+### List changes
+
+When the contents of a list, grid or set of cards change, every item is seen to come and go (Sidebar; for durations and curves see Design Guidelines §8):
+
+| Change | Behaviour |
+| --- | --- |
+| Remove | Moves 36 towards its screen edge, shrinks 7% and fades out in 340 ms; the items below slide up after 100 ms |
+| Clear | Items leave one after another, 30 ms apart; the empty state fades in once all have left |
+| Add | The others make room first; 80 ms later the new item grows from 0.9 and fades in |
+| Filter | Items that stay slide to their new places, those filtered out simply go |
+
+None of this plays while the panel itself is opening or closing.
 
 ### Disclosure
 
@@ -308,6 +340,14 @@ Asks the user to confirm or choose before continuing. Used in Settings; native o
 - Enter triggers the primary action; Esc closes the dialog.
 - Entrance and exit match popups: Pop spring scaling from 0.92 with fade in; close scales to 0.95 and fades out.
 
+### Splitter
+
+A draggable section divider: 1-wide Divider with a 4 hit margin above and below; hovering or dragging reveals a centred 32 × 4 capsule grip (Track, Subtext while dragging) with a vertical resize cursor; used in Sidebar.
+
+### Shelf tile
+
+An 82 × 96 tile with a 56 icon or thumbnail above and a single-line centred Footnote label below; uses a state plate on hover and can be dragged out; empty containers use the add tile's dashed frame.
+
 ---
 
 ## Implementation
@@ -331,18 +371,23 @@ Asks the user to confirm or choose before continuing. Used in Settings; native o
 | Card | `Card` | `TileStyle`, `GroupStyle`, `CardButtonStyle` |
 | Grouped list | — | `GroupStyle`, `PinItemStyle`, `ListReorderButtons` |
 | Ring | `Ring` | — |
+| Trend line | `Trend`, `TrendArrived` | — |
 | Badge | `BadgeCount`, `BadgeDot`, `BadgeDotAt`, `StatusDot`, `DrawCountBadge` | — |
 | Tag | `Tag`, `TagWidth` | `TagStyle`, `TagTextStyle` |
 | Keyboard shortcut | `Keycap`, `KeyHints` | `KeycapStyle`, `KeycapTextStyle` |
 | Avatar | `Avatar` | — |
 | Swatch | — | `SwatchButtonStyle` |
 | Add tile | `AddTile` | — |
-| Disclosure | — | `DisclosureAnimator` |
+| Disclosure | `Sidebar::StepLayout` (sections) | `DisclosureAnimator` |
 | Activity indicator | `Activity`, `ActivityLabel` | `ActivityRingStyle` |
 | Empty state | `EmptyState` | `EmptyTitleStyle`, `EmptyNoteStyle` |
 | Banner | — (native uses inline notices) | `BannerBar` |
 | Dialog | — | `AtriumDialogStyle`, `G3ContentDialogTemplate` |
+| Splitter | `Sidebar::PaintSplitters` (used by Sidebar only) | the preview in `MainWindow.SidebarScene.cs` |
+| Shelf tile | `Sidebar::PaintShelfTile` (used by Sidebar only) | the preview in `MainWindow.SidebarScene.cs` |
+| Playback marks | `PaintMediaMark` (`now_playing_card.h`) | — |
+| List changes | `sidebar_motion.cpp` | — |
 
-Previews in Settings that mirror native surfaces (Start menu, Launchpad, Spotlight, control centre, Now Playing, calendar, Stage Manager) use `SceneKit` (`settings/Atrium.Settings/SceneKit.cs`), which maps one-to-one with `kit::` and draws colours from the same ink table (`PanelInk`).
+Previews in Settings that mirror native surfaces (Start menu, Launchpad, Spotlight, Sidebar, control centre, Now Playing, calendar, Stage Manager) use `SceneKit` (`settings/Atrium.Settings/SceneKit.cs`), which maps one-to-one with `kit::` and draws colours from the same ink table (`PanelInk`).
 
 Values on both sides come from the design tokens (`control` in `design-tokens.json`); no control sizes, corner radii or opacities appear in surface code.

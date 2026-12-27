@@ -67,24 +67,26 @@ std::vector<BluetoothBattery> WithoutThePair(std::vector<BluetoothBattery> devic
     return devices;
 }
 
-// A settled change also shows in the bottom bubble, but only while the bar on
-// that display is hidden — its input method entry already shows the glyph
-// otherwise. A fullscreen window in front (a game, a video: it covers the
-// screen, not just its work area) keeps the bubble quiet.
+// A settled change shows in the bottom bubble while the taskbar on that display is hidden,
+// or whenever imeBubbleWithBar is on. With Atrium's taskbar off, Windows' taskbar already
+// shows the input language, so no bubble. A fullscreen window in front (a game, a video: it
+// covers the screen, not just its work area) keeps the bubble quiet.
 void ShowImeBubble(HWND foreground, const ImeStatus& status)
 {
     if (!g_app.barOn.value_or(true) || !g_app.ime || !g_app.imeBubble)
         return; // the bar is off with Windows' taskbar back: it shows its own
     const HMONITOR monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
-    Bar* bar = g_app.bar && g_app.bar->Monitor() == monitor ? g_app.bar.get() : nullptr;
-    if (!bar)
-        for (const auto& secondary : g_app.secondaryBars)
-            if (secondary->Monitor() == monitor) {
-                bar = secondary.get();
-                break;
-            }
-    if (bar && bar->ShownOnScreen())
-        return;
+    if (!g_app.imeBubbleWithBar) {
+        Bar* bar = g_app.bar && g_app.bar->Monitor() == monitor ? g_app.bar.get() : nullptr;
+        if (!bar)
+            for (const auto& secondary : g_app.secondaryBars)
+                if (secondary->Monitor() == monitor) {
+                    bar = secondary.get();
+                    break;
+                }
+        if (bar && bar->ShownOnScreen())
+            return;
+    }
     MONITORINFO info{sizeof(info)};
     if (!GetMonitorInfoW(monitor, &info))
         return;
@@ -167,13 +169,22 @@ void HandleTrayCallback(WPARAM w, LPARAM l)
     }
     case NIN_SELECT:
     case NIN_KEYSELECT:
-    case WM_LBUTTONDBLCLK:
-        if (g_app.widgets)
-            g_app.widgets->ClearAddTarget();
-        OpenSettings();
-        return;
+    case WM_LBUTTONDBLCLK: OpenSettings(); return;
     default: break;
     }
+}
+
+void LogWinKeyFallback(WinKeyFallback reason, DWORD pid)
+{
+    const wchar_t* detail = nullptr;
+    switch (reason) {
+    case WinKeyFallback::HigherIntegrity: detail = L"higher integrity"; break;
+    case WinKeyFallback::AccessDenied: detail = L"integrity query denied"; break;
+    case WinKeyFallback::SystemStart: detail = L"system Start or Search in foreground"; break;
+    case WinKeyFallback::MaskFailed: detail = L"SendInput release mask incomplete"; break;
+    default: return;
+    }
+    Log(L"winkey: passed through (foreground pid %lu, %s)", pid, detail);
 }
 
 void HandleWinKeyMessage(WPARAM w)
@@ -496,7 +507,7 @@ void HandleStatusMessage(LPARAM l)
 LRESULT HandleAddWidgetMessage(WPARAM w, LPARAM l)
 {
     const bool valid = w <= WPARAM(WidgetKind::Peripherals) && l >= 0 && l <= LPARAM(WidgetSize::Large);
-    return valid && g_app.widgetsOn && g_app.widgets->Add(WidgetKind(w), WidgetSize(l)) ? 1 : 0;
+    return valid && g_app.widgetsOn && g_app.widgets->Add(WidgetKind(w), WidgetSize(l), {}, g_app.server->TakeWidgetOptions()) ? 1 : 0;
 }
 
 void HandleCatalogMessage(bool listChanged)
@@ -507,6 +518,19 @@ void HandleCatalogMessage(bool listChanged)
         g_app.start->Refresh(listChanged);
     if (g_app.extras)
         g_app.extras->OnCatalogChanged(listChanged);
+}
+
+void SyncTrayRunningApps()
+{
+    if (!g_app.tasks || !g_app.tray)
+        return;
+    std::vector<TaskTrayApp> apps;
+    for (const TrayIcon& icon : g_app.tray->Icons()) {
+        if (!icon.trustedIdentity || (icon.exe.empty() && icon.packageFamily.empty()) || tray::IsShellExplorerExe(icon.exe))
+            continue;
+        apps.push_back({icon.exe, icon.packageFamily});
+    }
+    g_app.tasks->SetTrayApps(std::move(apps));
 }
 
 void HandleTrayIconsMessage(HWND h, WPARAM w)
@@ -547,6 +571,7 @@ void HandleTrayIconsMessage(HWND h, WPARAM w)
     SyncRemoteCompatibility();
     if (g_app.trayPanel)
         g_app.trayPanel->Refresh();
+    SyncTrayRunningApps();
     ForMenuBars([](MenuBar& bar) { bar.TrayChanged(); });
     struct FlashingKey {
         std::wstring hostKey;
@@ -726,6 +751,7 @@ bool HandleHostTimer(HWND h, WPARAM w)
                 return true;
             }
             Log(L"core: displays settled: renderers set up again");
+            RebindDisplaySetupIfNeeded(nullptr, true);
             SyncDisplayBars(g_app.displaySettings, true);
             UpdateDesktopMonitor(true);
         }
@@ -763,6 +789,7 @@ void HandleDisplayOrDpiMessage(HWND h)
     }
     if (g_app.chrome)
         g_app.chrome->Enforce();
+    RebindDisplaySetupIfNeeded();
     SyncDisplayBars(g_app.displaySettings, true);
     SetTimer(h, kDisplaySettleTimer, 2000, nullptr);
     UpdateDesktopMonitor(true);
@@ -912,6 +939,8 @@ void ShellIsReady(const wchar_t* why)
     KillTimer(g_app.host, kShellReadyTimer);
     Log(L"core: Explorer ready (%s) after %llu ms; tray host and taskbar take over", why, GetTickCount64() - g_app.shellWaitAt);
     ApplyShellSettings(g_app.displaySettings);
+    if (g_app.displaySettings.bar && g_app.displaySettings.hideTaskbar)
+        SyncDisplayBars(g_app.displaySettings, true);
 }
 
 void HandleTaskbarCreated()
@@ -938,8 +967,6 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_OPEN_SETTINGS:
     case WM_OPEN_SETTINGS_QUEUED:
         return DispatchOpenSettingsMessage(m, g_app.openSettingsQueue, [](bool quiet, const wchar_t* target) {
-            if (g_app.widgets)
-                g_app.widgets->ClearAddTarget();
             if (quiet)
                 OpenSettingsQuiet(target);
             else
@@ -950,6 +977,7 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
             OnImeSample(*sample);
         return true;
     case WM_WIN_KEY: HandleWinKeyMessage(w); return true;
+    case WM_WIN_KEY_FALLBACK: LogWinKeyFallback(static_cast<WinKeyFallback>(w), static_cast<DWORD>(l)); return true;
     case WM_NOTICE: HandleNoticeMessage(l); return true;
     case WM_TOAST_ACTIVATED:
         if (g_app.notes)
@@ -964,8 +992,10 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_STATUS: HandleStatusMessage(l); return true;
     case WM_TRAY_ICONS: HandleTrayIconsMessage(h, w); return true;
     case WM_ATRIUM_ADD_WIDGET: result = HandleAddWidgetMessage(w, l); return true;
+    case WM_ATRIUM_SET_WIDGET: result = g_app.widgets->SetOptions(g_app.server->TakeWidgetOptions()) ? 1 : 0; return true;
     case WM_ATRIUM_PICK_APPS: PickAppsForSettings(uint64_t(w), PickPurpose(l)); return true;
     case WM_ATRIUM_SETTINGS: ApplySettings(g_app.server->Current()); return true;
+    case WM_ICON_PACK_READY: HandleIconPackReadyMessage(); return true;
     case WM_ATRIUM_SERVER_READY: TrySignalReadyEvent(h); return true;
     case WM_ATRIUM_AGENT_DRAG_OVER: HandleAgentDragOverMessage(w); return true;
     case WM_ATRIUM_AGENT_DRAG_LEAVE: HandleAgentDragLeaveMessage(); return true;

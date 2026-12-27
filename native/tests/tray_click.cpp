@@ -30,6 +30,14 @@ TEST(TrayClickTest, MenuFollow)
         << "custom popup near pointer keeps 8 px tolerance past work area";
     EXPECT_TRUE(ShouldMoveFollowedMenu({1600, 1120, 1800, 1389}, click, monitor, workWithBar, false)) << "custom popup extending >8 px past work area is moved";
     EXPECT_TRUE(ShouldMoveFollowedMenu({1600, 1120, 1800, 1441}, click, monitor, monitor, false)) << "custom popup extending past monitor is moved";
+
+    const RECT left{-1920, 0, 0, 1080};
+    const POINT trayIcon{-130, 1020};
+    EXPECT_TRUE(ShouldMoveFollowedMenu({1750, 960, 1920, 1080}, trayIcon, left, left, true));
+    const POINT anchor = PlaceMenu(trayIcon, 170, 120, left);
+    EXPECT_EQ(anchor.x, -300);
+    EXPECT_EQ(anchor.y, 900);
+    EXPECT_FALSE(ShouldMoveFollowedMenu({-300, 900, -130, 1020}, trayIcon, left, left, true));
 }
 
 TEST(TrayClickTest, ClassicGesture)
@@ -103,6 +111,26 @@ TEST(TrayClickTest, ArtworkAndDispatch)
         },
         [](bool) { return true; });
     EXPECT_EQ(r.outcome, Outcome::Observed) << "classic double response";
+}
+
+TEST(TrayClickTest, OverflowMenuReacquiresOnlyTheOriginalRecord)
+{
+    using atrium::tray_detail::ShouldRetryInOverflow;
+    const ShellSession shell{42, 100, 200};
+    TargetKey request{shell, {}, L"uid:42:200:0", L"launcher.exe", L""};
+    auto sibling = request;
+    sibling.identity = L"uid:42:200:1";
+    const auto initial = ResolveTarget(request, shell, {request, sibling});
+    atrium::tray_detail::Found record;
+    record.recordId = request.identity;
+    EXPECT_TRUE(ShouldRetryInOverflow(Action::Right, Outcome::Unavailable, initial.reason, &record));
+    EXPECT_FALSE(ShouldRetryInOverflow(Action::Right, Outcome::AcceptedUnconfirmed, initial.reason, &record));
+    EXPECT_FALSE(ShouldRetryInOverflow(Action::Right, Outcome::Unavailable, Resolution::Program, &record));
+
+    auto visible = request;
+    visible.runtime = {1, 2};
+    EXPECT_EQ(ResolveTarget(request, shell, {sibling, visible}).index, 1u);
+    EXPECT_EQ(ResolveTarget(request, shell, {sibling}).reason, Resolution::Missing);
 }
 
 TEST(TrayClickTest, TargetResolution)
@@ -317,6 +345,13 @@ TEST(TrayClickTest, OverflowChevronSelection)
     s = SelectOverflowChevron({kSys, kSys}, false);
     EXPECT_EQ(s.index, -1) << "does not misclick SystemTrayIcon when no overflow window or chevron ancestor exists";
     EXPECT_EQ(s.reason, OverflowChevronReason::None) << "does not misclick SystemTrayIcon when no overflow window or chevron ancestor exists";
+
+    // #529: before the overflow exists, the IME and the chevron can be siblings.
+    constexpr OverflowButtonCandidate kNamed{.isSystemTrayNormal = true, .hasChevronName = true};
+    s = SelectOverflowChevron({kSys, kNamed}, false);
+    EXPECT_EQ(s.index, 1);
+    EXPECT_EQ(s.reason, OverflowChevronReason::ChevronName);
+    EXPECT_EQ(SelectOverflowChevron({kNamed, kNamed}, false).index, -1);
 
     // Case 6: Startup empty bridge.
     s = SelectOverflowChevron({}, true);

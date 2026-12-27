@@ -3,6 +3,7 @@
 #include "desktop_helpers.h"
 #include "localization.h"
 #include "log.h"
+#include "shell/icon_pack.h"
 #include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/task_model.h"
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cwctype>
+#include <utility>
 
 namespace atrium {
 
@@ -95,15 +97,21 @@ std::optional<TrayIcon> TrayIconOf(const TrayModel* tray, const Notice& n, bool 
     return firstMatch;
 }
 
-bool SameAppItem(const TaskItem& t, const PinnedApp& pin, const std::wstring& key, Messenger m, const TaskModel* tasks)
+bool SameAppItem(const TaskItem& t, const PinnedApp& pin, std::wstring_view key, Messenger m, const TaskModel* tasks)
 {
-    if (!key.empty() && (t.key == key || (!pin.aumid.empty() && FoldCase(pin.aumid) == key) || (!pin.path.empty() && FoldCase(pin.path) == key) ||
-                         (tasks && t.key.find(L"_crx_") == std::wstring::npos && NoticeMatchesExecutable(key, tasks->FileLocation(t.key)))))
-        return true;
-    const std::wstring aumid = FoldCase(!pin.aumid.empty() ? pin.aumid : t.key);
-    return m != Messenger::None && (MessengerOfProgram(pin.path) == m || MessengerOfProgram(t.key) == m || MessengerOfNotice(L"windows", t.name, aumid) == m ||
-                                    (m == Messenger::QQ && (aumid.find(L"tencentqq") != std::wstring::npos || aumid.find(L".qq") != std::wstring::npos ||
-                                                            aumid.find(L"qqdesktop") != std::wstring::npos || aumid.find(L"qqnt") != std::wstring::npos)));
+    const auto fileLocation = tasks ? std::function<std::wstring(const std::wstring&)>{[tasks](const std::wstring& k) { return tasks->FileLocation(k); }} :
+                                      std::function<std::wstring(const std::wstring&)>{};
+    return MatchNoticeTaskItem(t, pin, key, m, fileLocation) != NoticeTaskMatch::None;
+}
+
+bool LaunchNoticeUri(const std::wstring& uri)
+{
+    LaunchRequest req;
+    req.target = uri;
+    req.verb = L"open";
+    req.kind = LaunchTargetKind::Uri;
+    req.privilege = LaunchPrivilege::ShellDefault;
+    return ShellLaunch(req).outcome == LaunchOutcome::Succeeded;
 }
 
 bool LaunchNoticeApp(const std::wstring& aumid)
@@ -153,12 +161,14 @@ bool TrayIconMatchesNotice(const TrayIcon& icon, const Notice& n)
     });
 }
 
-bool ShouldOpenSystemNotificationCenter(std::wstring_view source, std::wstring_view appId)
+bool IsSystemNotice(std::wstring_view source, std::wstring_view appId)
 {
     if (source != L"windows" || appId.empty())
         return false;
     const std::wstring folded = FoldCase(std::wstring(appId));
-    return folded.find(L"screensketch") != std::wstring::npos || folded.find(L"screenclippinghost") != std::wstring::npos;
+    // SystemToast IDs name Windows notification sources, not launchable AppsFolder entries.
+    return folded.starts_with(L"windows.systemtoast.") || folded.find(L"screensketch") != std::wstring::npos ||
+           folded.find(L"screenclippinghost") != std::wstring::npos;
 }
 
 bool NoticeMatchesExecutable(std::wstring_view foldedAppId, const std::wstring& exe)
@@ -188,8 +198,8 @@ bool NoticeMatchesExecutable(std::wstring_view foldedAppId, const std::wstring& 
 
 NoticeAppRoute ChooseNoticeAppRoute(const NoticeAppRouteInput& in, std::wstring_view foldedAppId)
 {
-    if (in.openSystemNotificationCenter)
-        return NoticeAppRoute::OpenSystemNotificationCenter;
+    if (in.systemNotice)
+        return foldedAppId == L"windows.systemtoast.startupapp" ? NoticeAppRoute::OpenStartupApps : NoticeAppRoute::OpenSystemNotificationCenter;
     if (in.hasMatchingTitleWindow)
         return NoticeAppRoute::ActivateTitleWindow;
     if (in.isWeChatChat)
@@ -199,6 +209,56 @@ NoticeAppRoute ChooseNoticeAppRoute(const NoticeAppRouteInput& in, std::wstring_
     if (in.hasTrayIcon && (in.trayFlashing || !in.hasAppWindow))
         return NoticeAppRoute::ClickTrayIcon;
     return in.hasAppWindow ? NoticeAppRoute::ShowAppWindow : (in.isPackagedAumid ? NoticeAppRoute::ActivateAumid : NoticeAppRoute::ShellOpen);
+}
+
+NoticeTaskMatch MatchNoticeTaskItem(const TaskItem& item, const PinnedApp& pin, std::wstring_view foldedAumid, Messenger messenger,
+                                    const std::function<std::wstring(const std::wstring&)>& fileLocation)
+{
+    if (!foldedAumid.empty() &&
+        (item.key == foldedAumid || (!pin.aumid.empty() && FoldCase(pin.aumid) == foldedAumid) || (!pin.path.empty() && FoldCase(pin.path) == foldedAumid) ||
+         (fileLocation && item.key.find(L"_crx_") == std::wstring::npos && NoticeMatchesExecutable(foldedAumid, fileLocation(item.key)))))
+        return NoticeTaskMatch::Exact;
+    if (messenger == Messenger::None)
+        return NoticeTaskMatch::None;
+    const std::wstring aumid = FoldCase(!pin.aumid.empty() ? pin.aumid : item.key);
+    if (MessengerOfProgram(pin.path) == messenger || MessengerOfProgram(item.key) == messenger ||
+        MessengerOfNotice(L"windows", item.name, aumid) == messenger || (messenger == Messenger::QQ && IsQqAumidOrKey(aumid)))
+        return NoticeTaskMatch::Messenger;
+    return NoticeTaskMatch::None;
+}
+
+const TaskItem* FindNoticeTaskItem(const std::vector<TaskItem>& snapshot, const std::function<PinnedApp(const std::wstring&)>& pinFor,
+                                   const std::function<std::wstring(const std::wstring&)>& fileLocation, std::wstring_view foldedAumid,
+                                   std::wstring_view foldedApp, Messenger messenger)
+{
+    const TaskItem* best = nullptr;
+    std::pair<bool, bool> bestRank{false, false};
+    for (const TaskItem& t : snapshot) {
+        const PinnedApp pin = pinFor ? pinFor(t.key) : PinnedApp{};
+        const NoticeTaskMatch match = MatchNoticeTaskItem(t, pin, foldedAumid, messenger, fileLocation);
+        if (match == NoticeTaskMatch::None)
+            continue;
+        const bool hasWindow = !t.windows.empty();
+        const bool isExact = match == NoticeTaskMatch::Exact;
+        if (hasWindow && isExact)
+            return &t;
+        const std::pair<bool, bool> rank{hasWindow, isExact};
+        if (!best || rank > bestRank) {
+            best = &t;
+            bestRank = rank;
+        }
+    }
+    if (best || foldedApp.empty())
+        return best;
+    for (const TaskItem& t : snapshot) {
+        if (FoldCase(t.name) == foldedApp) {
+            if (!t.windows.empty())
+                return &t;
+            if (!best)
+                best = &t;
+        }
+    }
+    return best;
 }
 
 std::pair<std::wstring, HWND> FindAppTarget(const TaskModel* tasks, const std::wstring& key, Messenger messenger, const std::wstring& title, DWORD pid = 0,
@@ -263,14 +323,8 @@ bool RunNoticeAction(const NoticeActionEnv& env, const Notice& n)
 {
     if (n.action == L"settings:updates")
         return env.openSettings ? (env.openSettings(L"about"), true) : true;
-    if (n.action.starts_with(L"uri:")) {
-        LaunchRequest req;
-        req.target = n.action.substr(4);
-        req.verb = L"open";
-        req.kind = LaunchTargetKind::Uri;
-        req.privilege = LaunchPrivilege::ShellDefault;
-        return ShellLaunch(req).outcome == LaunchOutcome::Succeeded;
-    }
+    if (n.action.starts_with(L"uri:"))
+        return LaunchNoticeUri(n.action.substr(4));
     if (!n.action.starts_with(L"app:"))
         return n.source != L"windows";
 
@@ -286,10 +340,14 @@ bool RunNoticeAction(const NoticeActionEnv& env, const Notice& n)
     const auto [appTaskKey, titleHwnd] = !exactTarget.first.empty() ? exactTarget :
                                          allowPidFallback           ? FindAppTarget(env.tasks, foldedAumid, messenger, n.title, n.pid, true) :
                                                                       exactTarget;
-    const bool openSystemCenter = ShouldOpenSystemNotificationCenter(n.source, n.appId.empty() ? aumid : n.appId);
+    const bool systemNotice = IsSystemNotice(n.source, n.appId.empty() ? aumid : n.appId);
     switch (ChooseNoticeAppRoute({titleHwnd != nullptr, n.source == L"wechat" && (n.title != Tr(L"New message") || !n.body.empty()), trayIcon.has_value(),
-                                  trayIcon && trayIcon->flashing, !appTaskKey.empty(), aumid.find(L'!') != std::wstring::npos, openSystemCenter},
+                                  trayIcon && trayIcon->flashing, !appTaskKey.empty(), aumid.find(L'!') != std::wstring::npos, systemNotice},
                                  foldedAumid)) {
+    case NoticeAppRoute::OpenStartupApps:
+        if (LaunchNoticeUri(L"ms-settings:startupapps"))
+            return true;
+        [[fallthrough]];
     case NoticeAppRoute::OpenSystemNotificationCenter: return SendWinShortcut(WindowsBuild() >= 22000 ? 'N' : 'A');
     case NoticeAppRoute::ActivateTitleWindow: TaskModel::ActivateWindow(titleHwnd); return true;
     case NoticeAppRoute::WeChatOpenChat: ActivateWeChatChat(env, n, aumid, appTaskKey, allowPidFallback, trayIcon); return true;
@@ -326,8 +384,32 @@ IconImage ResolveSelfNoticeIcon(int iconPx)
     return selfIcon;
 }
 
-IconImage ResolveAumidNoticeIcon(const std::wstring& aumid, int iconPx)
+// The active pack's picture for a notice: `target` is the app's AUMID or the path of its program (or
+// shortcut), `name` the app's shown name. The pack matches on both, so a notice without an AUMID can
+// still be known by its name.
+IconImage ResolvePackNoticeIcon(IconPack* pack, const std::wstring& target, const std::wstring& name, int iconPx)
 {
+    if (!pack || (target.empty() && name.empty()))
+        return {};
+    IconPackIdentity identity;
+    identity.name = name;
+    const bool path = target.find(L'\\') != std::wstring::npos || target.find(L'/') != std::wstring::npos || (target.size() > 2 && target[1] == L':');
+    if (path) {
+        identity.path = target;
+        if (target.size() > 4 && _wcsicmp(target.c_str() + target.size() - 4, L".exe") == 0)
+            identity.exePath = target;
+    } else {
+        identity.aumid = target;
+    }
+    const std::wstring file = pack->FileFor(identity);
+    return file.empty() ? IconImage{} : pack->Image(file, iconPx);
+}
+
+IconImage ResolveAumidNoticeIcon(const std::wstring& aumid, int iconPx, IconPack* pack, const std::wstring& displayName)
+{
+    // The pack's picture first; an app it does not know keeps the Windows icon or tile logo.
+    if (const IconImage packed = ResolvePackNoticeIcon(pack, aumid, displayName, iconPx); !packed.Empty())
+        return packed;
     if (aumid.empty())
         return {};
     IconImage img;
@@ -338,51 +420,36 @@ IconImage ResolveAumidNoticeIcon(const std::wstring& aumid, int iconPx)
     return {};
 }
 
-const TaskItem* FindNoticeTaskItem(const std::vector<TaskItem>& snapshot, TaskModel& tasks, const std::wstring& foldedAumid, const std::wstring& foldedApp,
-                                   Messenger messenger)
-{
-    const TaskItem* best = nullptr;
-    for (const TaskItem& t : snapshot) {
-        if (SameAppItem(t, tasks.PinFor(t.key), foldedAumid, messenger, &tasks)) {
-            best = &t;
-            if (!t.windows.empty())
-                return best;
-        }
-    }
-    if (best || foldedApp.empty())
-        return best;
-    for (const TaskItem& t : snapshot) {
-        if (FoldCase(t.name) == foldedApp) {
-            best = &t;
-            if (!t.windows.empty())
-                return best;
-        }
-    }
-    return best;
-}
-
-IconImage ResolveTaskNoticeIcon(TaskModel& tasks, const std::wstring& foldedAumid, const std::wstring& foldedApp, Messenger messenger, int iconPx)
+IconImage ResolveTaskNoticeIcon(TaskModel& tasks, const std::wstring& foldedAumid, const std::wstring& foldedApp, Messenger messenger, int iconPx,
+                                IconPack* pack)
 {
     const auto snapshot = tasks.Snapshot(true);
-    const TaskItem* matched = FindNoticeTaskItem(snapshot, tasks, foldedAumid, foldedApp, messenger);
+    const TaskItem* matched = FindNoticeTaskItem(
+        snapshot, [&](const std::wstring& key) { return tasks.PinFor(key); }, [&](const std::wstring& key) { return tasks.FileLocation(key); }, foldedAumid,
+        foldedApp, messenger);
     if (!matched)
         return {};
     if (IconImage icon = tasks.Icon(matched->key, iconPx); !icon.Empty())
         return ApplySquircleMaskIfFullBleed(icon);
     if (const std::optional<PinnedApp> pin = tasks.PinFor(matched->key)) {
-        if (IconImage img = ResolveAumidNoticeIcon(pin->path, iconPx); !img.Empty())
+        if (IconImage img = ResolveAumidNoticeIcon(pin->path, iconPx, pack, pin->name); !img.Empty())
             return img;
-        if (IconImage img = ResolveAumidNoticeIcon(pin->aumid, iconPx); !img.Empty())
+        if (IconImage img = ResolveAumidNoticeIcon(pin->aumid, iconPx, pack, pin->name); !img.Empty())
             return img;
     }
     return {};
 }
 
-IconImage ResolveTrayNoticeIcon(const TrayModel* tray, const Notice& n, int iconPx)
+IconImage ResolveTrayNoticeIcon(const TrayModel* tray, const Notice& n, int iconPx, IconPack* pack)
 {
     const std::optional<TrayIcon> trayIcon = TrayIconOf(tray, n);
     if (!trayIcon)
         return {};
+    // A trusted tray app's own exe icon may come from the pack; a live tray image stays as it is.
+    if (trayIcon->trustedIdentity && !trayIcon->exe.empty()) {
+        if (const IconImage packed = ResolvePackNoticeIcon(pack, trayIcon->exe, n.app, iconPx); !packed.Empty())
+            return packed;
+    }
     IconImage img;
     if (trayIcon->trustedIdentity && !trayIcon->exe.empty() && LoadEmbeddedExeIconSafe(trayIcon->exe, iconPx, img))
         return ApplySquircleMaskIfFullBleed(img);
@@ -402,13 +469,14 @@ IconImage ResolveNoticeIcon(const NoticeActionEnv& env, const Notice& n)
 
     const std::wstring aumid(NoticeAumidView(n));
     if (env.tasks) {
-        const IconImage icon = ResolveTaskNoticeIcon(*env.tasks, FoldCase(aumid), FoldCase(n.app), MessengerOfNotice(n.source, n.app, n.appId), kIconPx);
+        const IconImage icon =
+            ResolveTaskNoticeIcon(*env.tasks, FoldCase(aumid), FoldCase(n.app), MessengerOfNotice(n.source, n.app, n.appId), kIconPx, env.iconPack.get());
         if (!icon.Empty())
             return icon;
     }
-    if (IconImage icon = ResolveTrayNoticeIcon(env.tray, n, kIconPx); !icon.Empty())
+    if (IconImage icon = ResolveTrayNoticeIcon(env.tray, n, kIconPx, env.iconPack.get()); !icon.Empty())
         return icon;
-    return ResolveAumidNoticeIcon(aumid, kIconPx);
+    return ResolveAumidNoticeIcon(aumid, kIconPx, env.iconPack.get(), n.app);
 }
 
 bool IsMessengerTopWindowStyle(HWND h, Messenger m, bool requireVisibleNonIconic)

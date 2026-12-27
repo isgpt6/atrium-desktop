@@ -1,11 +1,14 @@
 #include "ui/menu_bar.h"
 
+#include "clock.h"
 #include "localization.h"
 #include "log.h"
 #include "render/ime_glyph_data.h"
+#include "motion.h"
 #include "render/ui_font.h"
 #include "render/wifi_glyph.h"
 #include "shell/tray_model.h"
+#include "ui/now_playing_card.h"
 #include "ui/popup_theme.h"
 #include "ui/widget_faces.h"
 
@@ -69,7 +72,7 @@ void PaintIcon(Canvas& c, Icon icon, float cx, D2D1_COLOR_F ink)
 // 中 spans 0.92 em (ime_glyph_data.h): every input method's letter at the em that fills the square.
 constexpr float kImeEm = design::kIconSmSquare / 0.92f;
 
-// The marks' ink widths, by which the entries are spaced (DESIGN.md §11: the visible gap is 16 everywhere).
+// The marks' ink widths, by which the entries are spaced (DESIGN.md §12: the visible gap is 16 everywhere).
 // The icons' come from their paths (IconInk); the Wi-Fi fan is 1.33 radii; the bars and the control centre's
 // hollow switches take the live area's width and the square's height.
 constexpr float InkWidth(Icon icon)
@@ -216,6 +219,12 @@ void MenuBar::ApplyBackdrop()
     }
 }
 
+void MenuBar::ClearBackdrop()
+{
+    surface_.SetGlassless(true);
+    SetAccent(surface_.Hwnd(), kAccentDisabled, 0);
+}
+
 // The advance, as the entries are spaced by: tabular digits keep a changing number's width.
 float MenuBar::TextWidth(const std::wstring& s, bool bold) const
 {
@@ -260,8 +269,7 @@ int MenuBar::ItemAt(POINT px) const
         return -1;
     for (size_t i = 0; i < items_.size(); ++i)
         if (x >= items_[i].left && x < items_[i].right) {
-            const auto& k = items_[i].key;
-            return (k == L"#battery" || k == L"#sysmon") ? -1 : int(i); // display-only status entries
+            return items_[i].key == L"#app-hole" ? -1 : int(i);
         }
     return -1;
 }
@@ -279,11 +287,12 @@ bool MenuBar::SyncAppSlots()
                 icons.push_back(std::move(one));
         }
         if (icons.empty()) {
-            next.push_back({i, nullptr});
-        } else {
-            for (auto& icon : icons)
-                next.push_back({i, std::move(icon)});
+            if (!appsRunningOnly_)
+                next.push_back({i, {}});
+            continue;
         }
+        for (auto& icon : icons)
+            next.push_back({i, std::move(icon)});
     }
     const bool changed = next.size() != appSlots_.size() || !std::equal(next.begin(), next.end(), appSlots_.begin(), [](const AppSlot& a, const AppSlot& b) {
                              return a.appIndex == b.appIndex && SameTraySlotBinding(a.tray.get(), b.tray.get());
@@ -296,6 +305,14 @@ bool MenuBar::SyncAppSlots()
 }
 
 std::shared_ptr<const TrayIcon> MenuBar::TrayForSlot(size_t slot) const { return slot < appSlots_.size() ? appSlots_[slot].tray : nullptr; }
+
+std::shared_ptr<const IconImage> MenuBar::DragImageForSlot(size_t slot) const
+{
+    if (const auto tray = TrayForSlot(slot); tray && tray->image)
+        return tray->image;
+    const size_t appIdx = slot < appSlots_.size() ? appSlots_[slot].appIndex : slot;
+    return appIdx < appIcons_.size() && !appIcons_[appIdx].Empty() ? std::make_shared<const IconImage>(appIcons_[appIdx]) : nullptr;
+}
 
 void MenuBar::TrayChanged()
 {
@@ -310,6 +327,12 @@ void MenuBar::TrayChanged()
         resized = PrepareSlot(i) != old;
     }
     if (slotsChanged || resized) {
+        if (slotsChanged) {
+            if (appDragging_ || appDragArmed_)
+                CancelAppDragging();
+            else if (dropPreview_)
+                CancelAppDrop();
+        }
         hover_ = pressed_ = -1;
         HideHoverTip();
         Layout();
@@ -357,15 +380,8 @@ void MenuBar::LayoutMonitors(float& r)
 }
 
 // The titles from the left, the entries from the right (DIP).
-void MenuBar::Layout()
+void MenuBar::LayoutTitles(float& x)
 {
-    const std::wstring hoverKey = (hover_ >= 0 && size_t(hover_) < items_.size()) ? items_[size_t(hover_)].key : std::wstring{};
-    const std::wstring pressedKey = (pressed_ >= 0 && size_t(pressed_) < items_.size()) ? items_[size_t(pressed_)].key : std::wstring{};
-    const std::wstring tipKey = (hoverTipItem_ >= 0 && size_t(hoverTipItem_) < items_.size()) ? items_[size_t(hoverTipItem_)].key : std::wstring{};
-
-    items_.clear();
-    const float w = float(rect_.right - rect_.left) / scale_;
-    float x = kEdge;
     auto title = [&](const wchar_t* id, const std::wstring& text, bool bold) {
         if (!Shows(id))
             return;
@@ -377,8 +393,27 @@ void MenuBar::Layout()
     title(L"settings", Tr(L"Settings"), false);
     title(L"files", Tr(L"Files"), false);
     titleCount_ = items_.size();
-    // The entries from the right end leftwards: the reverse of kMenuBarItems' order, then the kept apps.
-    float r = w - kEdge;
+}
+
+// The song's words in the room between, from the titles on, as wide as the line sung and never
+// narrower than the player's keys. With the pointer there it keeps its width, and its place
+// between two songs.
+void MenuBar::LayoutLyrics(float x, float r)
+{
+    lyricRoom_ = std::min(r - x - 2 * kPad, kLyricMax);
+    if (!Shows(L"lyrics") || (!lyrics_.Current() && !lyricHeld_) || lyricRoom_ < kLyricMin)
+        return;
+    const float line = lyrics_.Current() ? lyrics_.Width(lyricMs_, scale_) : 0;
+    lyricLong_ = line >= lyricRoom_ - 0.5f;
+    if (!lyricHeld_)
+        lyricWidth_ = std::max(line, 3 * kKeyStep - 2 * kPad);
+    const float width = std::min(lyricWidth_, lyricRoom_);
+    items_.insert(items_.begin() + ptrdiff_t(titleCount_), {L"#lyrics", x, x + width + 2 * kPad, width});
+    ++titleCount_;
+}
+
+void MenuBar::LayoutStatusEntries(float& r)
+{
     if (Shows(L"clock")) { // measured with zeros: the minutes' digits never move the row
         std::wstring sample = clock_;
         std::ranges::replace_if(sample, [](wchar_t ch) { return ch >= L'1' && ch <= L'9'; }, L'0');
@@ -411,14 +446,95 @@ void MenuBar::Layout()
     if (Shows(L"tray"))
         PlaceEntry(r, L"#tray", InkWidth(Icon::ChevronDown));
     LayoutMonitors(r);
-    for (size_t i = appSlots_.size(); i-- > 0;)
-        PlaceEntry(r, L"#app:" + std::to_wstring(i), PrepareSlot(i));
+}
+
+void MenuBar::LayoutKeptApps(float& r)
+{
+    std::vector<int> order;
+    order.reserve(appSlots_.size() + (dropPreview_ ? 1 : 0));
+    for (size_t i = 0; i < appSlots_.size(); ++i)
+        if (!dropPreview_ || !dropSourceSlot_ || i != *dropSourceSlot_)
+            order.push_back(int(i));
+    if (dropPreview_)
+        order.insert(order.begin() + ptrdiff_t(std::min(dropInsert_, order.size())), -1);
+    for (size_t n = order.size(); n-- > 0;) {
+        const int slot = order[n];
+        if (slot < 0) {
+            const float left = r - kAppH - 2 * kPad;
+            items_.push_back({L"#app-hole", left, r, 0.f, L"#app-hole"});
+            r = left;
+        } else {
+            const float content = PrepareSlot(size_t(slot));
+            const float left = r - content - 2 * kPad;
+            items_.push_back({L"#app:" + std::to_wstring(slot), left, r, 0.f, AppMotionKey(size_t(slot))});
+            r = left;
+        }
+    }
+}
+
+void MenuBar::UpdateDragOffsets(const std::map<std::wstring, float>& oldPositions)
+{
+    if (oldPositions.empty())
+        return;
+    std::map<std::wstring, float> nextOffsets;
+    if (MenuBarAnimationsEnabled())
+        for (const Item& item : items_) {
+            const std::wstring key = item.motionKey.empty() ? item.key : item.motionKey;
+            const auto old = oldPositions.find(key);
+            if (old != oldPositions.end() && std::abs(old->second - item.left) > 0.05f)
+                nextOffsets[key] = old->second - item.left;
+        }
+    dragOffsets_ = std::move(nextOffsets);
+}
+
+void MenuBar::Layout()
+{
+    const std::wstring hoverKey = (hover_ >= 0 && size_t(hover_) < items_.size()) ? items_[size_t(hover_)].key : std::wstring{};
+    const std::wstring pressedKey = (pressed_ >= 0 && size_t(pressed_) < items_.size()) ? items_[size_t(pressed_)].key : std::wstring{};
+    const std::wstring tipKey = (hoverTipItem_ >= 0 && size_t(hoverTipItem_) < items_.size()) ? items_[size_t(hoverTipItem_)].key : std::wstring{};
+    std::map<std::wstring, float> oldPositions;
+    if (dropPreview_ || dropDirty_ || !dragOffsets_.empty())
+        for (const Item& item : items_) {
+            const std::wstring key = item.motionKey.empty() ? item.key : item.motionKey;
+            const auto offset = dragOffsets_.find(key);
+            oldPositions[key] = item.left + (offset != dragOffsets_.end() ? offset->second : 0.f);
+        }
+
+    items_.clear();
+    const float w = float(rect_.right - rect_.left) / scale_;
+    float x = kEdge;
+    LayoutTitles(x);
+    // The entries from the right end leftwards: the reverse of kMenuBarItems' order, then the kept apps.
+    float r = w - kEdge;
+    LayoutStatusEntries(r);
+    LayoutKeptApps(r);
+    LayoutLyrics(x, r);
 
     hover_ = FindItemIndex(hoverKey);
     pressed_ = FindItemIndex(pressedKey);
     hoverTipItem_ = FindItemIndex(tipKey);
     if (hoverTipItem_ < 0 && tooltip_ && tooltip_->Visible())
         HideHoverTip();
+    UpdateDragOffsets(oldPositions);
+}
+
+std::wstring MenuBar::AppMotionKey(size_t slot) const
+{
+    if (slot >= appSlots_.size())
+        return {};
+    const AppSlot& entry = appSlots_[slot];
+    std::wstring key = L"app|";
+    if (entry.appIndex < appIds_.size())
+        key += appIds_[entry.appIndex].first + L"|" + appIds_[entry.appIndex].second;
+    if (const auto& tray = entry.tray) {
+        key += L"|" + tray->hostKey + L"|" + tray->recordId + L"|" + std::to_wstring(tray->pid) + L"|" + std::to_wstring(tray->exeOrdinal) + L"|" +
+               std::to_wstring(tray->order) + L"|" + std::to_wstring(tray->index);
+        for (int id : tray->runtimeId)
+            key += L"|" + std::to_wstring(id);
+    } else {
+        key += L"|slot|" + std::to_wstring(slot);
+    }
+    return key;
 }
 
 void MenuBar::PruneSlotBitmaps()
@@ -515,8 +631,38 @@ IconImage MenuBarMask(const IconImage& image)
 
 void MenuBar::Paint(Canvas& c)
 {
+    bool finishedHide = false;
+    if (slide_.Step(c.now, finishedHide))
+        c.Continue();
     const MenuBarStyle look = Look();
-    c.halo = look == MenuBarStyle::Transparent;
+    const bool transparent = look == MenuBarStyle::Transparent;
+    const float w = float(rect_.right - rect_.left) / scale_;
+    if (finishedHide) {
+        if (!transparent && hasMonitorAbove_)
+            ClearBackdrop(); // avoid a 1 px acrylic sliver while waiting for kFinishHideTimer
+        else if (!transparent)
+            surface_.Move(slide_.Frame(rect_, false, false).windowRect, true); // park fully above rect_.top
+        if (HWND hwnd = surface_.Hwnd())
+            SetTimer(hwnd, kFinishHideTimer, 0, nullptr);
+        return;
+    }
+    const MenuBarSlideFrame frame = slide_.Frame(rect_, transparent, hasMonitorAbove_);
+    if (frame.reserveFullBuffer)
+        surface_.ReserveResize(D2D1::SizeF(w, kHeight));
+    else if (slide_.value >= 0.999f)
+        surface_.ReserveResize(D2D1::SizeF());
+    if (on_)
+        surface_.Move(frame.windowRect, true);
+
+    c.halo = transparent;
+    StepMediaKeys(c);
+    if (lyrics_.Current() && Shows(L"lyrics")) {
+        lyricMs_ = lyricClock_.PositionMs(c.now);
+        if (const size_t line = lyrics_.LineAt(lyricMs_); line != lyricLine_) { // another line: the entry takes its width
+            lyricLine_ = line;
+            Layout();
+        }
+    }
     if (musicShown_ && musicFeed_ && Shows(L"nowplaying")) { // the bars move while the music plays
         const double dt = musicMs_ > 0 ? c.now - musicMs_ : 0;
         musicMs_ = c.now;
@@ -526,23 +672,53 @@ void MenuBar::Paint(Canvas& c)
         else
             musicMs_ = 0; // settled: the next frame starts afresh (WakeMusic)
     }
-    const float w = float(rect_.right - rect_.left) / scale_;
-    if (look != MenuBarStyle::Transparent) // a hairline under the bar, as macOS draws it
+    const bool groupTransform = frame.contentOffsetPx != 0 || frame.contentAlpha < 0.999f;
+    if (groupTransform)
+        c.BeginGroup(frame.contentAlpha, 1.f, 0.f, 0.f, 0.f, float(frame.contentOffsetPx) / scale_);
+    if (!transparent) // a hairline under the bar, as macOS draws it
         c.Fill(D2D1::RectF(0, kHeight - 0.5f, w, kHeight), 0,
                Rgba(0x000000, look == MenuBarStyle::Light ? design::kInkDivider.dark : design::kInkBorder.light));
     // Use the grid for voting and background correction only. Primitives and one-colour tray
     // bitmaps must both see the same group colour, including during a transition.
     InkField field;
     std::swap(field, c.ink);
-    if (look != MenuBarStyle::Transparent || c.panel) {
+    if (!transparent || c.panel) {
         c.inkDark = look == MenuBarStyle::Light ? 1.f : 0.f;
         field.dark.clear();
         titleInk_.set = statusInk_.set = false;
     }
+    const bool dragMoving = AdvanceDragMotion(c);
     const float fallback = c.inkDark;
     PaintGroup(c, field, 0, titleCount_, titleInk_);
     c.inkDark = fallback;
     PaintGroup(c, field, titleCount_, items_.size(), statusInk_);
+    if (groupTransform)
+        c.EndGroup();
+    if (dragMoving)
+        c.Continue();
+    else if (!dragOffsets_.empty()) {
+        dragOffsets_.clear();
+        dragMotionMs_ = 0;
+    }
+}
+
+bool MenuBar::AdvanceDragMotion(Canvas& c)
+{
+    const double dragDt = dragMotionMs_ > 0 ? std::clamp(c.now - dragMotionMs_, 0.0, 100.0) : 0;
+    if (!dragOffsets_.empty())
+        dragMotionMs_ = c.now;
+    bool dragMoving = false;
+    for (const Item& it : items_) {
+        const std::wstring motionKey = it.motionKey.empty() ? it.key : it.motionKey;
+        if (auto offset = dragOffsets_.find(motionKey); offset != dragOffsets_.end()) {
+            float value = MenuBarAnimationsEnabled() ? motion::Approach(offset->second, 0.f, dragDt, 16) : 0.f;
+            if (std::abs(value) < 0.05f)
+                value = 0;
+            offset->second = value;
+            dragMoving |= value != 0;
+        }
+    }
+    return dragMoving;
 }
 
 namespace {
@@ -605,10 +781,30 @@ void MenuBar::PaintGroup(Canvas& c, const InkField& field, size_t begin, size_t 
     const float inset = std::floor(kPlateInset * c.scale) / c.scale;
     for (size_t i = begin; i < end; ++i) {
         const Item& it = items_[i];
+        Item drawn = it;
+        const std::wstring motionKey = it.motionKey.empty() ? it.key : it.motionKey;
+        if (auto offset = dragOffsets_.find(motionKey); offset != dragOffsets_.end()) {
+            drawn.left += offset->second;
+            drawn.right += offset->second;
+        }
+        if (it.key == L"#app-hole") {
+            D2D1_COLOR_F p = c.theme.hover;
+            p.a *= 0.5f;
+            const D2D1_RECT_F hole = D2D1::RectF(drawn.left + 2, inset, drawn.right - 2, kHeight - inset);
+            c.Fill(hole, design::kRadiusXs, p);
+            D2D1_COLOR_F edge = c.theme.text;
+            edge.a *= 0.20f;
+            c.Stroke(hole, design::kRadiusXs, edge, 1);
+            continue;
+        }
+        if (it.key == L"#lyrics") { // its keys have their own plates
+            PaintEntry(c, drawn, c.theme.text);
+            continue;
+        }
         const kit::State st = states_.Of(c, it.key, int(i) == hover_, int(i) == pressed_);
         if (const D2D1_COLOR_F plate = kit::Plate(c.theme, st); plate.a > 0)
-            c.Fill(D2D1::RectF(it.left, inset, it.right, kHeight - inset), design::kRadiusXs, plate);
-        PaintEntry(c, it, c.theme.text);
+            c.Fill(D2D1::RectF(drawn.left, inset, drawn.right, kHeight - inset), design::kRadiusXs, plate);
+        PaintEntry(c, drawn, c.theme.text);
     }
 }
 
@@ -709,6 +905,20 @@ void MenuBar::PaintNetSpeed(Canvas& c, const Item& it, D2D1_COLOR_F ink)
     }
 }
 
+// The value of the system entry at x (0 CPU, 1 GPU, 2 RAM).
+int MenuBar::MetricAt(const Item& it, float x) const
+{
+    float end = it.left + kPad - kGroupGap / 2;
+    for (const auto& [name, metric] : {std::pair{L"CPU", 0}, {L"GPU", 1}}) {
+        if (metric == 1 && sysMon_.gpu < 0)
+            continue;
+        end += std::ceil(TextWidth(name, false)) + kPairGap + it.text + kGroupGap;
+        if (x < end)
+            return metric;
+    }
+    return 2;
+}
+
 // Each name in the secondary ink, its value right-aligned in "100%".
 void MenuBar::PaintSysMon(Canvas& c, const Item& it, D2D1_COLOR_F ink)
 {
@@ -720,10 +930,101 @@ void MenuBar::PaintSysMon(Canvas& c, const Item& it, D2D1_COLOR_F ink)
         EntryText(c, std::to_wstring(std::clamp(pct, 0, 100)) + L"%", x, it.text, ink, 2);
         x += it.text + kGroupGap;
     };
+    c.BeginInkArea(D2D1::RectF(it.left, 0, it.right, kHeight)); // one ink for the whole entry
     metric(L"CPU", sysMon_.cpu);
     if (sysMon_.gpu >= 0)
         metric(L"GPU", sysMon_.gpu);
     metric(L"RAM", sysMon_.ram);
+    c.EndInkArea();
+}
+
+// What is sung in the bar's ink, the rest in its grey; a line longer than the room scrolls under soft ends.
+void MenuBar::PaintLyrics(Canvas& c, const Item& it, D2D1_COLOR_F ink)
+{
+    // The words dissolve before the keys are quite there, and the other way round.
+    const auto ease = [](float t) {
+        t = std::clamp(t, 0.f, 1.f);
+        return t * t * (3 - 2 * t);
+    };
+    const float gone = ease(keys_ / 0.7f), shown = ease((keys_ - 0.3f) / 0.7f);
+    if (shown > 0)
+        PaintMediaKeys(c, it, shown);
+    if (gone >= 1 || !lyrics_.Current())
+        return;
+    ink.a *= 1 - gone;
+    const float left = it.left + kPad, right = left + lyricRoom_;
+    ink.a *= slide_.value;
+    LyricInk colors{.colors = {ink, ink, ink}};
+    colors.shadow = Look() == MenuBarStyle::Transparent ? 0.3f * (1 - c.inkDark) * (1 - gone) : 0;
+    colors.blur = 2.5f * gone;
+    const float all = lyricRoom_ + kPad, soft = kPad / all;
+    const D2D1_GRADIENT_STOP ends[] = {
+        {0, D2D1::ColorF(0, 0, 0, 0)}, {soft, D2D1::ColorF(0, 0, 0, 1)}, {1 - 2 * soft, D2D1::ColorF(0, 0, 0, 1)}, {1, D2D1::ColorF(0, 0, 0, 0)}};
+    if (lyricLong_)
+        c.BeginFade(D2D1::Point2F(left - kPad, 0), D2D1::Point2F(right, 0), ends, D2D1::RectF(left - kPad, 0, right, kHeight));
+    const double next = lyrics_.Paint(c, left, lyricLong_ ? right - 2 * kPad : right, kMid, lyricMs_, lyricClock_.Playing(), colors);
+    if (lyricLong_)
+        c.EndFade();
+    if (next == 0)
+        c.Continue();
+    else if (next > 0)
+        SetTimer(surface_.Hwnd(), kLyricTimer, UINT(std::min(next, 60000.0)), nullptr);
+}
+
+// The pointer at rest on the lyrics brings the keys, once it has left the words come back.
+void MenuBar::StepMediaKeys(Canvas& c)
+{
+    const bool hover = hover_ >= 0 && items_[size_t(hover_)].key == L"#lyrics";
+    if (hover != lyricHover_) {
+        lyricHover_ = hover;
+        lyricHoverMs_ = keysMs_ = c.now;
+    }
+    const float to = hover && c.now - lyricHoverMs_ >= kKeyDwellMs ? 1.f : 0.f;
+    const float step = MenuBarAnimationsEnabled() ? float((c.now - keysMs_) / kKeyFadeMs) : 1.f;
+    keys_ = to > keys_ ? std::min(to, keys_ + step) : std::max(to, keys_ - step);
+    keysMs_ = c.now;
+    if (keys_ != (hover ? 1.f : 0.f))
+        c.Continue();
+    const bool held = hover || keys_ > 0;
+    if (held == lyricHeld_)
+        return;
+    lyricHeld_ = held;
+    if (!held)
+        Layout();
+}
+
+int MenuBar::MediaKeyAt(float x) const
+{
+    const int i = FindItemIndex(L"#lyrics");
+    if (i < 0 || keys_ < 0.5f)
+        return -1;
+    const Item& it = items_[size_t(i)];
+    const int key = int(std::floor((x - (it.left + it.right) / 2) / kKeyStep + 1.5f));
+    return key >= 0 && key < 3 && MediaKeyWorks(key) ? key : -1;
+}
+
+// Previous, play or pause, next: the card's marks at the bar's size, in the middle of the entry.
+void MenuBar::PaintMediaKeys(Canvas& c, const Item& it, float shown)
+{
+    constexpr float kMark = 0.62f; // of the card's
+    const float inset = std::floor(kPlateInset * c.scale) / c.scale;
+    const int under = lyricHover_ ? MediaKeyAt(pointerX_) : -1;
+    for (int key = 0; key < 3; ++key) {
+        const float cx = (it.left + it.right) / 2 + float(key - 1) * kKeyStep;
+        kit::State s = states_.Of(c, L"#lyrics:" + std::to_wstring(key), key == under, key == under && pressed_ == hover_ && key == mediaKeyDown_);
+        s.disabled = !MediaKeyWorks(key);
+        c.BeginGroup(shown * slide_.value, 0.9f + 0.1f * shown, cx, kMid);
+        const D2D1_RECT_F plate = D2D1::RectF(cx - kKeyStep / 2, inset, cx + kKeyStep / 2, kHeight - inset);
+        c.Fill(plate, design::kRadiusXs, kit::Plate(c.theme, s));
+        D2D1_COLOR_F ink = s.disabled ? c.theme.faint : c.theme.text;
+        const float opacity = std::exchange(ink.a, 1.f); // over the whole mark: its shapes overlap
+        c.BeginGroup(opacity, kMark * kit::PressScale(s.press), cx, kMid);
+        c.BeginInkArea(plate);
+        PaintMediaMark(c, D2D1::Point2F(cx, kMid), key == 1, lyricClock_.Playing(), key - 1, ink);
+        c.EndInkArea();
+        c.EndGroup();
+        c.EndGroup();
+    }
 }
 
 void MenuBar::PaintEntry(Canvas& c, const Item& it, D2D1_COLOR_F ink)
@@ -741,6 +1042,8 @@ void MenuBar::PaintEntry(Canvas& c, const Item& it, D2D1_COLOR_F ink)
         text(Tr(L"Settings"), left, it.text, ink);
     else if (it.key == L"#files")
         text(Tr(L"Files"), left, it.text, ink);
+    else if (it.key == L"#lyrics")
+        PaintLyrics(c, it, ink);
     else if (it.key == L"#clock")
         text(clock_, left, it.text, ink);
     else if (it.key == L"#ime")
@@ -825,7 +1128,7 @@ void MenuBar::ShowHoverTip()
     float wDip = 120.f, hDip = kTipMinH;
     winrt::com_ptr<IDWriteTextFormat> fmt;
     winrt::com_ptr<IDWriteTextLayout> layout;
-    if (dwrite_ && SUCCEEDED(UiTextFormat(dwrite_.get(), kTipFontPx * scale_, DWRITE_FONT_WEIGHT_NORMAL, fmt.put()))) {
+    if (dwrite_ && SUCCEEDED(UiTextFormat(dwrite_.get(), kTipFontPx * scale_, DWRITE_FONT_WEIGHT_MEDIUM, fmt.put()))) {
         fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
         if (SUCCEEDED(UiTextLayout(dwrite_.get(), text, fmt.get(), (kMaxW - 2 * kTipPadX) * scale_, 10000 * scale_, layout.put()))) {
             DWRITE_TEXT_METRICS tm{};
@@ -903,6 +1206,24 @@ void MenuBar::SetMusic(std::shared_ptr<MusicFeed> feed, bool shown, std::wstring
     surface_.Invalidate();
 }
 
+void MenuBar::SetLyrics(std::shared_ptr<const Lyrics> lyrics, const MediaSnapshot& media)
+{
+    media_ = media;
+    lyricClock_.Set(media.timeline);
+    const bool other = lyrics != lyrics_.Current();
+    if (other) {
+        lyricClock_.Reset();
+        lyricMs_ = lyricClock_.PositionMs(ClockMs());
+        lyricLine_ = SIZE_MAX;
+    }
+    lyrics_.SetLyrics(std::move(lyrics));
+    if (!on_ || !Shows(L"lyrics"))
+        return;
+    if (other)
+        Layout();
+    surface_.Invalidate();
+}
+
 void MenuBar::WakeMusic()
 {
     if (on_ && musicShown_ && Shows(L"nowplaying"))
@@ -954,23 +1275,34 @@ void MenuBar::SetSysMon(const MenuBarSysMon& usage)
     }
 }
 
+// A pinned app acts like its tray icon when it has one.
+void MenuBar::PressApp(size_t slot, RECT anchor)
+{
+    if (const auto tray = TrayForSlot(slot); tray && onTrayClick) {
+        onTrayClick(*tray, anchor, false);
+        return;
+    }
+    const size_t appIdx = slot < appSlots_.size() ? appSlots_[slot].appIndex : slot;
+    if (appIdx < apps_.size() && onApp)
+        onApp(apps_[appIdx]);
+}
+
 // A right-hand entry: its panel opens below it.
+void MenuBar::PressMediaKey()
+{
+    if (const int at = MediaKeyAt(pressX_); at >= 0 && at == mediaKeyDown_)
+        onMediaKey(at == 0 ? MediaCommand::Previous : at == 1 ? MediaCommand::PlayPause : MediaCommand::Next);
+}
+
 void MenuBar::Press(int index)
 {
     if (index < 0 || size_t(index) >= items_.size())
         return;
     const std::wstring key = items_[size_t(index)].key;
     const RECT anchor = EntryRect(key);
-    if (key.starts_with(L"#app:")) { // its tray icon's click when it has one, as in the tray; else the app
-        const size_t slot = std::stoul(key.substr(5));
-        if (const auto tray = TrayForSlot(slot); tray && onTrayClick) {
-            onTrayClick(*tray, anchor, false);
-            return;
-        }
-        const size_t appIdx = slot < appSlots_.size() ? appSlots_[slot].appIndex : slot;
-        if (appIdx < apps_.size() && onApp)
-            onApp(apps_[appIdx]);
-    } else if (key == L"#atrium" && onAtrium)
+    if (key.starts_with(L"#app:"))
+        PressApp(std::stoul(key.substr(5)), anchor);
+    else if (key == L"#atrium" && onAtrium)
         onAtrium();
     else if (key == L"#settings" && onSettings)
         onSettings();
@@ -988,6 +1320,8 @@ void MenuBar::Press(int index)
         onTray(anchor, rect_);
     else if (key == L"#nowplaying" && onNowPlaying)
         onNowPlaying(anchor, rect_);
+    else if (key == L"#lyrics")
+        PressMediaKey();
     else if (key == L"#spotlight" && onSpotlight)
         onSpotlight();
     else if (key == L"#screenshot" && onScreenshot)
@@ -996,6 +1330,10 @@ void MenuBar::Press(int index)
         onWeather(anchor, rect_);
     else if (key == L"#netspeed" && onNetSpeed)
         onNetSpeed(anchor, rect_);
+    else if (key == L"#battery" && onBattery)
+        onBattery(anchor, rect_);
+    else if (key == L"#sysmon" && onSysMon)
+        onSysMon(anchor, rect_, MetricAt(items_[size_t(index)], pressX_));
     else if (key == L"#ime" && onIme)
         onIme();
 }

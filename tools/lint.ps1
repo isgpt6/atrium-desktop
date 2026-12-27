@@ -424,7 +424,7 @@ $banned = [ordered]@{
 # Counted per file; a file may never hold more than its baseline.
 $ratcheted = [ordered]@{
     'catch-all'      = @('catch\s*\(\.\.\.\)', 'catch what can be thrown, at the boundary that can act on it')
-    'try'            = @('\btry\s*\{', 'exceptions belong at API boundaries (WinRT, std::stoi), not around internal calls')
+    'try'            = @('\btry\s*\{', 'handle only WinRT errors or return a fallback on allocation failure')
     'sleep'          = @('\bSleep\s*\(', 'wait on an event or a timer')
     'goto'           = @('\bgoto\b', 'structure the loop')
     'detach'         = @('\.detach\s*\(', 'join threads on shutdown or manage lifetime explicitly')
@@ -436,6 +436,9 @@ $catchStartRx = [regex]::new('\G\s*(catch\s*\()', [System.Text.RegularExpression
 $winRtCatchRx = [regex]::new('^catch\s*\(\s*(?:const\s+)?(?:winrt::)?hresult_error(?:\s*[&*]|\s+\w+|\s*\))',
     [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
 
+# C++/WinRT maps E_OUTOFMEMORY to std::bad_alloc. Allow explicit fallback returns only.
+$allocCatchRx = [regex]::new('^catch\s*\(\s*const\s+std::bad_alloc\s*&\s*\w*\s*\)$', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+
 function Find-BalancedClose([string]$text, [int]$openIdx, [char]$open, [char]$close) {
     $depth = 0
     for ($i = $openIdx; $i -lt $text.Length; $i++) {
@@ -446,7 +449,7 @@ function Find-BalancedClose([string]$text, [int]$openIdx, [char]$open, [char]$cl
     -1
 }
 
-function Count-NonWinRtTry([string[]]$codeLines) {
+function Count-NonBoundaryTry([string[]]$codeLines) {
     $text = $codeLines -join "`n"
     $tryMatches = $tryStartRx.Matches($text)
     if (-not $tryMatches.Count) { return 0 }
@@ -456,25 +459,27 @@ function Count-NonWinRtTry([string[]]$codeLines) {
         if ($pos -lt 0) { $count++; continue }
         $pos++
         $catchCount = 0
-        $allWinRt = $true
+        $boundaryOnly = $true
         while ($true) {
             $cm = $catchStartRx.Match($text, $pos)
             if (-not $cm.Success) { break }
             $catchStart = $cm.Groups[1].Index
             $parenClose = Find-BalancedClose $text ($catchStart + $cm.Groups[1].Length - 1) '(' ')'
-            if ($parenClose -lt 0) { $allWinRt = $false; break }
-            if (-not $winRtCatchRx.IsMatch($text.Substring($catchStart, $parenClose - $catchStart + 1))) {
-                $allWinRt = $false
-            }
+            if ($parenClose -lt 0) { $boundaryOnly = $false; break }
+            $handler = $text.Substring($catchStart, $parenClose - $catchStart + 1)
             $catchCount++
             $pos = $parenClose + 1
             while ($pos -lt $text.Length -and [char]::IsWhiteSpace($text[$pos])) { $pos++ }
-            if ($pos -ge $text.Length -or $text[$pos] -ne '{') { $allWinRt = $false; break }
+            if ($pos -ge $text.Length -or $text[$pos] -ne '{') { $boundaryOnly = $false; break }
             $bodyClose = Find-BalancedClose $text $pos '{' '}'
-            if ($bodyClose -lt 0) { $allWinRt = $false; break }
+            if ($bodyClose -lt 0) { $boundaryOnly = $false; break }
+            if (-not $winRtCatchRx.IsMatch($handler)) {
+                $body = $text.Substring($pos + 1, $bodyClose - $pos - 1)
+                if (-not $allocCatchRx.IsMatch($handler) -or $body -cnotmatch '\breturn\s+[^;\s][^;]*;\s*$') { $boundaryOnly = $false }
+            }
             $pos = $bodyClose + 1
         }
-        if ($catchCount -eq 0 -or -not $allWinRt) { $count++ }
+        if ($catchCount -eq 0 -or -not $boundaryOnly) { $count++ }
     }
     $count
 }
@@ -492,7 +497,7 @@ foreach ($rel in $native) {
     if ($rel -match '^native/(core|indexer)/') {
         $source = $codeLines -join "`n"
         $thread = '\bstd::j?thread\s*(?:\w+\s*)?[({]'
-        $post = '(?:\.|->)Post\s*\(\s*(?:\{\s*\}\s*,\s*)?'
+        $post = '(?:(?:\.|->)Post|\bQueueShellJob)\s*\(\s*(?:\{\s*\}\s*,\s*)?'
         $worker = "(?:$thread|$post)\s*\[\s*&\s*(?=,|\])"
         foreach ($hit in [regex]::Matches($source, $worker)) {
             $lineNumber = 1 + [regex]::Matches($source.Substring(0, $hit.Index), "`n").Count
@@ -601,7 +606,7 @@ foreach ($rel in $native) {
     foreach ($rule in $ratcheted.Keys) {
         if ($rule -eq 'detach' -and -not $coreRel) { continue }
         $n = if ($rule -eq 'try') {
-            Count-NonWinRtTry $codeLines
+            Count-NonBoundaryTry $codeLines
         } else {
             $targetLines = if ($rule -eq 'commented-code') { $lines } else { $codeLines }
             @($targetLines | Where-Object { $_ -cmatch $ratcheted[$rule][0] }).Count
@@ -625,6 +630,64 @@ function Find-HeaderCycle([string]$u, [string[]]$stack) {
     $cycleState[$u] = 2
 }
 foreach ($h in ($headerEdges.Keys | Sort-Object)) { if (-not $cycleState.ContainsKey($h)) { Find-HeaderCycle $h @($h) } }
+
+# --- Icons: each master in the icon library's tables, drawn by its rules, generated, and named rightly in code --
+# In the generator's order: the file names, ordinal.
+$iconFiles = [string[]]@(Get-ChildItem (Join-Path $Root 'assets/icons') -Filter *.svg | ForEach-Object Name)
+[Array]::Sort($iconFiles, [StringComparer]::Ordinal)
+$iconNames = @($iconFiles | ForEach-Object { $_ -replace '\.svg$', '' })
+$iconEnum = [ordered]@{}
+foreach ($n in $iconNames) { $iconEnum[(($n -split '-' | ForEach-Object { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1) }) -join '')] = $n }
+foreach ($doc in 'docs/ICONS.md', 'docs/ICONS_EN.md') {
+    $listed = @{}
+    foreach ($line in [IO.File]::ReadAllLines((Join-Path $Root $doc))) {
+        if ($line -match '^\| (`[^|]+) \|') { foreach ($m in [regex]::Matches($Matches[1], '`([a-z0-9-]+)`')) { $listed[$m.Groups[1].Value] = $true } }
+    }
+    foreach ($n in $iconNames) { if (-not $listed.ContainsKey($n)) { Fail "assets/icons/$n.svg" 'icon-meaning' "not in the meanings of $doc" } }
+    foreach ($n in $listed.Keys) { if ($iconNames -notcontains $n) { Fail $doc 'icon-meaning' "$n has no master in assets/icons" } }
+}
+foreach ($n in $iconNames) {
+    $rel = "assets/icons/$n.svg"
+    $text = [IO.File]::ReadAllText((Join-Path $Root $rel))
+    $svg = [regex]::Match($text, '<svg\b[^>]*>').Value
+    $attr = @{}
+    foreach ($m in [regex]::Matches($svg, '\s([\w:-]+)="([^"]*)"')) { $attr[$m.Groups[1].Value] = $m.Groups[2].Value }
+    if ($attr['width'] -ne '24' -or $attr['height'] -ne '24' -or $attr['viewBox'] -ne '0 0 24 24') {
+        Fail $rel 'icon-drawing' 'the 24 grid: width and height 24, viewBox 0 0 24 24'
+    }
+    if ($attr['fill'] -eq 'none') {
+        foreach ($want in @('stroke=currentColor', 'stroke-width=2', 'stroke-linecap=round', 'stroke-linejoin=round')) {
+            $k, $v = $want -split '='
+            if ($attr[$k] -ne $v) { Fail $rel 'icon-drawing' "an outline icon has $k=`"$v`"" }
+        }
+        if ($text -match 'stroke-width="(?!2")') { Fail $rel 'icon-drawing' 'one stroke, 2, for every path' }
+    } elseif ($n -notmatch '-filled$' -and $text -notmatch '<!-- Atrium:') {
+        Fail $rel 'icon-drawing' 'a solid icon is a -filled state, or says why in an Atrium: comment'
+    }
+}
+$iconGenerated = @(
+    @('settings/Atrium.Settings/IconData.cs', '(?s)public enum Icon\s*\{(.*?)\}'),
+    @('native/core/render/icon_data.h', '(?s)enum class Icon : uint8_t \{(.*?)\}')
+)
+foreach ($gen in $iconGenerated) {
+    $m = [regex]::Match([IO.File]::ReadAllText((Join-Path $Root $gen[0])), $gen[1])
+    $names = @([regex]::Matches($m.Groups[1].Value, '(\w+),') | ForEach-Object { $_.Groups[1].Value })
+    if (($names -join ',') -ne (@($iconEnum.Keys) -join ',')) {
+        Fail $gen[0] 'icon-generated' 'out of step with assets/icons: run python3 tools/generate-icons.py'
+    }
+}
+$iconUsers = $files | Where-Object {
+    $_ -match '^(native/core|native/tests|settings/Atrium\.Settings)/.*\.(cpp|h|cs|xaml)$' -and $_ -notmatch '(icon_data\.h|IconData\.cs)$'
+}
+foreach ($rel in $iconUsers) {
+    $lines = [IO.File]::ReadAllLines((Join-Path $Root $rel))
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        foreach ($m in [regex]::Matches($lines[$i], '(?<![\w.])Icon(?:::|\.)([A-Z]\w*)|\bIcon="([A-Z]\w*)"')) {
+            $name = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+            if (-not $iconEnum.Contains($name)) { Fail "${rel}:$($i + 1)" 'icon-name' "no icon $name in assets/icons" }
+        }
+    }
+}
 
 # --- One version: the native project, the settings app, manifests and resource file ----------------------------
 $versionChecks = @(

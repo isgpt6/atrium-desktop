@@ -74,7 +74,6 @@ public:
     // The amount of dark ink (0..1) the glass under `r` takes now, region by region as Text does.
     float DarkAt(D2D1_RECT_F r) const;
     void Callout(D2D1_RECT_F body, float radius, float tipX, float halfWidth, float tailHeight, float tailInset, D2D1_COLOR_F color);
-    void CalloutStroke(D2D1_RECT_F body, float radius, float tipX, float halfWidth, float tailHeight, float tailInset, D2D1_COLOR_F color, float width = 1);
     // Draws what follows faded, scaled and turned (clockwise, radians) around (cx, cy), moved by
     // (dx, dy); DIP. Groups nest.
     void BeginGroup(float opacity, float k, float cx, float cy, float dx = 0, float dy = 0, float turn = 0);
@@ -104,6 +103,8 @@ public:
     void Crescent(float cx, float cy, float radius, float dx, float dy, float cut, D2D1_COLOR_F c);
     // A filled polygon; `round` > 0 rounds its corners, growing it by that much on every side.
     void Polygon(std::span<const D2D1_POINT_2F> points, D2D1_COLOR_F c, float round = 0);
+    // A line through `points`, `width` wide (0: the area they enclose), in one stroke of a gradient along `from` to `to`.
+    void Path(std::span<const D2D1_POINT_2F> points, float width, D2D1_POINT_2F from, D2D1_POINT_2F to, std::span<const D2D1_GRADIENT_STOP> stops);
     // A circular arc with round ends, clockwise from a0 to a1 (degrees from the right, y down).
     void Arc(float cx, float cy, float radius, float a0, float a1, D2D1_COLOR_F c, float width);
     // Text in `r`; align: 0 left, 1 centre, 2 right. One line, trimmed with an ellipsis unless wrap.
@@ -142,7 +143,7 @@ public:
     // What is drawn between the two, blurred by `radius` (DIP, the standard deviation; 0: sharp).
     // No nesting; clips pushed inside are popped inside.
     void BeginBlur();
-    void EndBlur(float radius);
+    void EndBlur(float radius, bool fine = false); // fine: a smoother edge, for more of the frame's time
     // What is drawn between the two fades along the line `from` to `to` (DIP): `stops` give the
     // opacity (their colour's alpha) at positions 0..1 of it. May sit inside a blur.
     void BeginFade(D2D1_POINT_2F from, D2D1_POINT_2F to, std::span<const D2D1_GRADIENT_STOP> stops, D2D1_RECT_F contentBounds = D2D1::InfiniteRect());
@@ -190,6 +191,8 @@ public:
     // Whether popups may show in screenshots: true while the bar's backdrop
     // (Desktop Duplication) leaves them out by itself. UI thread.
     static void SetCaptureVisible(bool visible);
+    // Clicks reach what is below, or the window takes them (as the constructor's clickThrough).
+    void SetClickThrough(bool on);
     // Never in screenshots (notification cards with their text hidden).
     void SetPrivate(bool on);
 
@@ -242,6 +245,13 @@ public:
             bitmaps_.erase(it);
         }
     }
+    // Drops every image Canvas::Image cached (the active icon pack changed): the bitmaps drawn
+    // before are stale, and the caller paints again, re-reading the icons from the catalog.
+    void ForgetImages()
+    {
+        bitmaps_.clear();
+        bitmapBytes_ = 0;
+    }
 
 private:
     friend class Canvas;
@@ -258,7 +268,7 @@ private:
     void ResetDevice();
     void RecoverDevice();
     void RetryFrame();
-    void Place(RECT rect, bool keepZOrder = false); // texture = content + margin; desktop HWND stays stationary
+    void UpdateBounds(RECT rect); // texture = content + margin; desktop HWND stays stationary
     void ApplyPlacement(bool keepZOrder = false);
     void ApplyRegion();
     void PublishPanel();
@@ -343,8 +353,6 @@ private:
     winrt::com_ptr<ID2D1SolidColorBrush> brush_;
     winrt::com_ptr<ID2D1Bitmap> calloutMask_; // one current label mask, only allocated for the plain fallback
     std::array<float, 7> calloutMaskKey_{};
-    winrt::com_ptr<ID2D1Bitmap> calloutStrokeMask_;
-    std::array<float, 8> calloutStrokeMaskKey_{};
     winrt::com_ptr<ID2D1Effect> blur_; // Canvas::EndBlur; of the current device context only
     int failedFrames_ = 0;             // in a row, each on a fresh device (RetryFrame)
     winrt::com_ptr<ID2D1CommandList> roundedMask_;

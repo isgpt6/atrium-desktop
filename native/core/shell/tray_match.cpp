@@ -302,8 +302,8 @@ void MatchRunningPrograms(const std::vector<Button>& buttons, const std::vector<
             item.method = Method::Running;
     }
 }
-void AttachRemaining(const std::vector<Button>& buttons, const std::vector<Record>& records, const std::vector<size_t>& live, std::vector<bool>& used,
-                     Result& out)
+void AttachRemainingByName(const std::vector<Button>& buttons, const std::vector<Record>& records, const std::vector<size_t>& live, std::vector<bool>& used,
+                           Result& out)
 {
     for (size_t r : live) {
         if (used[r])
@@ -329,6 +329,11 @@ void AttachRemaining(const std::vector<Button>& buttons, const std::vector<Recor
                 AssignMatch(out, used, hit, r, Method::Name);
         }
     }
+}
+void AttachRemaining(const std::vector<Button>& buttons, const std::vector<Record>& records, const std::vector<size_t>& live, std::vector<bool>& used,
+                     Result& out)
+{
+    AttachRemainingByName(buttons, records, live, used, out);
     for (bool promoted : {true, false}) {
         size_t ub = kNone, ur = kNone, nb = 0, nr = 0;
         for (size_t b = 0; b < buttons.size(); ++b)
@@ -558,6 +563,9 @@ bool HostedSuppressesDuplicateExe(const std::vector<HostedEntry>& hosted, const 
     return std::ranges::any_of(hosted, [&](const HostedEntry& h) { return !h.exe.empty() && h.exe == exp.exe && h.pid == expPid; });
 }
 } // namespace
+
+bool ParseExplorerRecordId(std::wstring_view recordId, uint32_t& pid, uint64_t& hwnd, uint64_t& uid) { return ParseExplorerUidKey(recordId, pid, hwnd, uid); }
+
 std::wstring RepairMojibakeTip(const std::wstring& tip)
 {
     if (tip.empty() || std::ranges::all_of(tip, [](wchar_t ch) { return ch < 0x80; }))

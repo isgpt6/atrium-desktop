@@ -5,18 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace Atrium.Settings;
 
-// One pinned app of the bar. Either Path (.lnk / .exe) or Aumid identifies it.
-internal sealed record PinnedApp(string Name, string Path, string Args, string Aumid, bool? MultipleWindows = null)
-{
-    public bool AllowsMultipleWindows(string? resolvedPath = null)
-    {
-        if (MultipleWindows is bool multiple) return multiple;
-        string exe = System.IO.Path.GetFileNameWithoutExtension(resolvedPath ?? Path).ToLowerInvariant();
-        return exe is "explorer" or "chrome" or "msedge" or "firefox" or "brave" or "opera" or "vivaldi" or "chromium" ||
-               Aumid.Equals("Microsoft.Windows.Explorer", StringComparison.OrdinalIgnoreCase);
-    }
-}
-
+// One pinned app of the bar lives in PinnedApp.cs.
 // What a piece of glass belongs to; MaterialSurface in native/core/settings.h. Each but Global may
 // have a material of its own; without one it takes the global material, as the other popups do.
 internal enum MaterialSurface { Global, Taskbar, Start, Launchpad, Spotlight, Widgets }
@@ -75,6 +64,7 @@ internal sealed partial class BarSettings
     public bool ShowNotifications { get; set; } = true;
     public bool ShowDesktop { get; set; }              // the Show Desktop slot at the bar's right end
     public bool ShowRunning { get; set; } = true;
+    public bool BarCombine { get; set; } = true;       // an app's windows share its icon; off: each window has one (#503)
     public bool Launchpad { get; set; } = true;
     public bool ShowLaunchpad { get; set; } = true;
     public bool LaunchpadOnTaskbar => Launchpad && ShowLaunchpad;
@@ -84,14 +74,37 @@ internal sealed partial class BarSettings
     public bool LaunchpadHideLabels { get; set; }      // hide app/folder names under Launchpad tiles
     public bool Spotlight { get; set; } = true;            // Spotlight: apps, settings, files and folders
     public bool ShowSpotlight { get; set; } = true;
+    public bool SpotlightWsl { get; set; } = true;
     public bool SpotlightOnTaskbar => Spotlight && ShowSpotlight;
     public string SpotlightShortcut { get; set; } = "alt+space"; // alt+space | ctrl+space | off
+    public bool Sidebar { get; set; }
+    public bool SidebarOnLeft { get; set; }
+    public bool SidebarClipboard { get; set; } = true;
+    public bool SidebarRecent { get; set; } = true;
+    public bool SidebarShelf { get; set; } = true;
+    public string SidebarShortcut { get; set; } = "ctrl+alt+v"; // ctrl+alt+v | alt+v | off
+    public string SidebarClipboardSource { get; set; } = "system"; // system | atrium
+    public string SidebarClipboardLimit { get; set; } = "200"; // 100 | 200 | 500 | 1000
+    public bool SidebarClipboardPaused { get; set; }
+    public string SidebarRecentLimit { get; set; } = "100"; // 50 | 100 | 200
+    public string IconPack { get; set; } = ""; // a folder under Icons, or "" for Windows icons
     public bool ShowNowPlaying { get; set; } = true;
     public bool NowPlayingShowPaused { get; set; } = true;
     public string NowPlayingMotion { get; set; } = "normal"; // off | subtle | normal | vivid
     public string NowPlayingRhythm { get; set; } = "live"; // live | loop
     public string NowPlayingAppMode { get; set; } = "all";   // all | allow | block
     public List<string> NowPlayingApps { get; set; } = [];
+    public string NowPlayingLyrics { get; set; } = "player"; // player | atrium (its own desktop lyrics)
+    public bool DesktopLyrics { get; set; } = true;
+    public bool DesktopLyricsLocked { get; set; } = true;    // clicks go through; off: dragged to another place
+    public bool DesktopLyricsTranslation { get; set; } = true;
+    public string DesktopLyricsSize { get; set; } = "medium"; // small | medium | large
+    public string DesktopLyricsStyle { get; set; } = "flow"; // flow | skyline
+    public string DesktopLyricsFont { get; set; } = "sans"; // sans | serif
+    public int DesktopLyricsX { get; set; } = 500;           // its place on the display, thousandths; set by dragging it
+    public int DesktopLyricsY { get; set; } = 940;
+    public bool DesktopLyricsImmersive { get; set; }         // along the bottom edge, the taskbar away, while music plays
+    public string DesktopLyricsDisplay { get; set; } = "";
     public bool ShowFolderStacks { get; set; }
     public string FolderStackLayout { get; set; } = "fan";   // fan | column
     public int FolderStackMax { get; set; } = 8;
@@ -109,6 +122,9 @@ internal sealed partial class BarSettings
     public string BarEdge { get; set; } = "bottom"; // bottom | top | left | right
     public string StatusStyle { get; set; } = "ring"; // ring | icons (network, volume, battery as on the Windows taskbar)
     public bool MenuBar { get; set; }                        // the menu bar at the top of the main display
+    public string MenuBarAutoHide { get; set; } = "never"; // never | fullscreen | always (as the taskbar's AutoHide)
+    public bool MenuBarDodge { get; set; }                   // also hide whenever a window overlaps the bar (never / fullscreen)
+    public bool MenuBarFullscreenHide { get; set; } = true;  // never mode: a full-screen app steps it aside; games always do
     public bool MenuBarMonochrome { get; set; } = true;
     public string MenuBarStyle { get; set; } = "light";      // light | dark | transparent | system (Windows' light or dark)
     public const int MaxMenuBarTitleLength = 20;
@@ -116,8 +132,8 @@ internal sealed partial class BarSettings
     // The menu bar's entries, in this order; kMenuBarItems in native/core/settings.h. The fixed ones are always on it; optional monitors default off.
     public static readonly string[] MenuBarItemIds =
     [
-        "atrium", "settings", "files", "sysmon", "netspeed", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control", "nowplaying",
-        "clock",
+        "atrium", "settings", "files", "lyrics", "sysmon", "netspeed", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control",
+        "nowplaying", "clock",
     ];
     public static readonly string[] MenuBarDefaultItemIds =
         ["atrium", "settings", "files", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control", "nowplaying", "clock"];
@@ -125,14 +141,16 @@ internal sealed partial class BarSettings
     public List<string> MenuBarItems { get; set; } = [.. MenuBarDefaultItemIds];
     public const int MaxMenuBarApps = 16;
     public List<PinnedApp> MenuBarApps { get; set; } = []; // apps kept on the menu bar, left of its entries
-    // The control centre's optional modules; kControlModules in native/core/control_rows.h. The switches, then the actions.
+    public bool MenuBarAppsRunningOnly { get; set; } // on: a kept app only while it has a live tray icon; off: always shown as a shortcut
+    // The control centre's optional modules, in the order of kControlModules in native/core/control_rows.h.
     public static readonly string[] ControlModuleIds =
-        ["stage", "energysaver", "darkmode", "hotspot", "dnd", "airplane", "hideicons", "screenshot", "record", "calculator", "settings"];
-    public static readonly string[] ControlActionIds = ["screenshot", "record", "calculator", "settings"];
+        ["stage", "energysaver", "darkmode", "hotspot", "dnd", "airplane", "hideicons", "vpn", "studio", "screenshot", "record", "livecaptions",
+            "calculator", "settings"];
+    public static readonly string[] ControlActionIds = ["screenshot", "record", "livecaptions", "calculator", "settings"];
     // The modules in rows (ControlRows.cs): "layout:id,id,…".
     public List<string> ControlRows { get; set; } = ["wide:stage"];
     public int ControlButtonSize { get; set; } = 56; // a round button's diameter, DIP (56, 64 or 72)
-    public string DockDisplayMode { get; set; } = "follow"; // primary | follow | fixed | all
+    public string DockDisplayMode { get; set; } = "follow"; // follow | all: the displays set to it (Displays)
     public double DockDisplayDelay { get; set; } = 450; // milliseconds at another display's bottom edge
     public string DockDisplay { get; set; } = "";
     public string DesktopDisplay { get; set; } = ""; // empty follows the system primary
@@ -153,7 +171,8 @@ internal sealed partial class BarSettings
     public bool NotifyShowIcon { get; set; } = true;   // show the sender's app icon on notification cards
     public bool NotifyFullscreen { get; set; }         // popups also over full-screen apps (never games)
     public bool ImeStatus { get; set; } = true;        // the status icon shows the foreground window's input language
-    public bool ImeBubble { get; set; } = true;        // with ImeStatus: a bubble from the bottom announces a change while the bar is hidden
+    public bool ImeBubble { get; set; } = true;        // with ImeStatus: a bubble from the bottom announces a change
+    public bool ImeBubbleWithBar { get; set; }         // with ImeBubble: also show the bubble while the taskbar is visible
     public bool NotifyListener { get; set; } = true;   // Windows notifications as Atrium cards
     public bool NotifyFeishu { get; set; } = true;     // Feishu messages as Atrium cards (its own popup, read only)
     public bool NotifyWeChat { get; set; } = true;     // WeChat messages as Atrium cards (its chat list, read only)
@@ -277,6 +296,7 @@ internal sealed partial class BarSettings
         var copy = (BarSettings)MemberwiseClone();
         copy.Materials = [.. Materials];
         copy.Pins = Pins == null ? null : [.. Pins];
+        copy.Displays = Displays == null ? null : [.. Displays];
         copy.StageExcluded = [.. StageExcluded];
         copy.NowPlayingApps = [.. NowPlayingApps];
         copy.FolderStacks = [.. FolderStacks];
@@ -317,13 +337,22 @@ internal sealed partial class BarSettings
         StartStatus == o.StartStatus && StartCentered == o.StartCentered && StartWithBar == o.StartWithBar &&
         StartHideLabels == o.StartHideLabels && StartSize == o.StartSize && StartIcon == o.StartIcon &&
         ShowStatus == o.ShowStatus && ShowNotifications == o.ShowNotifications && ShowDesktop == o.ShowDesktop &&
-        ShowRunning == o.ShowRunning && Launchpad == o.Launchpad && ShowLaunchpad == o.ShowLaunchpad &&
+        ShowRunning == o.ShowRunning && BarCombine == o.BarCombine && Launchpad == o.Launchpad && ShowLaunchpad == o.ShowLaunchpad &&
         LaunchpadMaterial == o.LaunchpadMaterial && LaunchpadLayout == o.LaunchpadLayout &&
         LaunchpadShortcut == o.LaunchpadShortcut && LaunchpadHideLabels == o.LaunchpadHideLabels &&
-        Spotlight == o.Spotlight && ShowSpotlight == o.ShowSpotlight && SpotlightShortcut == o.SpotlightShortcut &&
+        Spotlight == o.Spotlight && ShowSpotlight == o.ShowSpotlight && SpotlightWsl == o.SpotlightWsl && SpotlightShortcut == o.SpotlightShortcut &&
+        Sidebar == o.Sidebar && SidebarOnLeft == o.SidebarOnLeft && SidebarClipboard == o.SidebarClipboard &&
+        SidebarRecent == o.SidebarRecent && SidebarShelf == o.SidebarShelf && SidebarShortcut == o.SidebarShortcut &&
+        SidebarClipboardSource == o.SidebarClipboardSource && SidebarClipboardLimit == o.SidebarClipboardLimit &&
+        SidebarClipboardPaused == o.SidebarClipboardPaused && SidebarRecentLimit == o.SidebarRecentLimit &&
+        IconPack == o.IconPack &&
         ShowNowPlaying == o.ShowNowPlaying &&
         NowPlayingShowPaused == o.NowPlayingShowPaused && NowPlayingMotion == o.NowPlayingMotion && NowPlayingRhythm == o.NowPlayingRhythm &&
         NowPlayingAppMode == o.NowPlayingAppMode && NowPlayingApps.SequenceEqual(o.NowPlayingApps, StringComparer.OrdinalIgnoreCase) &&
+        NowPlayingLyrics == o.NowPlayingLyrics && DesktopLyrics == o.DesktopLyrics && DesktopLyricsLocked == o.DesktopLyricsLocked &&
+        DesktopLyricsTranslation == o.DesktopLyricsTranslation && DesktopLyricsSize == o.DesktopLyricsSize &&
+        DesktopLyricsStyle == o.DesktopLyricsStyle && DesktopLyricsFont == o.DesktopLyricsFont && DesktopLyricsImmersive == o.DesktopLyricsImmersive &&
+        DesktopLyricsX == o.DesktopLyricsX && DesktopLyricsY == o.DesktopLyricsY && DesktopLyricsDisplay == o.DesktopLyricsDisplay &&
         ShowFolderStacks == o.ShowFolderStacks &&
         FolderStackLayout == o.FolderStackLayout && FolderStackMax == o.FolderStackMax &&
         FolderStacks.SequenceEqual(o.FolderStacks, StringComparer.OrdinalIgnoreCase) &&
@@ -334,11 +363,13 @@ internal sealed partial class BarSettings
         DesktopWhitelist.SequenceEqual(o.DesktopWhitelist, StringComparer.OrdinalIgnoreCase) &&
         BarEdge == o.BarEdge && StatusStyle == o.StatusStyle && MenuBar == o.MenuBar && MenuBarStyle == o.MenuBarStyle &&
         MenuBarTitle == o.MenuBarTitle &&
+        MenuBarAutoHide == o.MenuBarAutoHide && MenuBarDodge == o.MenuBarDodge && MenuBarFullscreenHide == o.MenuBarFullscreenHide &&
         MenuBarMonochrome == o.MenuBarMonochrome && MenuBarItems.SequenceEqual(o.MenuBarItems) && MenuBarApps.SequenceEqual(o.MenuBarApps) &&
+        MenuBarAppsRunningOnly == o.MenuBarAppsRunningOnly &&
         ControlRows.SequenceEqual(o.ControlRows) && ControlButtonSize == o.ControlButtonSize && NotifyTimeout == o.NotifyTimeout &&
         NotifyAlways == o.NotifyAlways &&
         NotifyHideBody == o.NotifyHideBody && NotifyShowIcon == o.NotifyShowIcon && NotifyFullscreen == o.NotifyFullscreen &&
-        ImeStatus == o.ImeStatus && ImeBubble == o.ImeBubble &&
+        ImeStatus == o.ImeStatus && ImeBubble == o.ImeBubble && ImeBubbleWithBar == o.ImeBubbleWithBar &&
         NotifyListener == o.NotifyListener && NotifyWeChat == o.NotifyWeChat &&
         WeChatBlockOfficial == o.WeChatBlockOfficial && WeChatReadDb == o.WeChatReadDb && NotifyFeishu == o.NotifyFeishu &&
         NotifyQQ == o.NotifyQQ && NotifyWeCom == o.NotifyWeCom && NotifyDingTalk == o.NotifyDingTalk &&
@@ -366,6 +397,7 @@ internal sealed partial class BarSettings
         TaskbarApps == o.TaskbarApps && TaskbarRightPrimaryOnly == o.TaskbarRightPrimaryOnly &&
         WindowsContextMenu == o.WindowsContextMenu && ClickWindowPicker == o.ClickWindowPicker && TaskbarAppVolume == o.TaskbarAppVolume &&
         TaskbarAppVolumeStep == o.TaskbarAppVolumeStep && TouchGestures == o.TouchGestures && NotifyPlacement == o.NotifyPlacement &&
+        (Displays ?? []).SequenceEqual(o.Displays ?? []) &&
         (Pins == o.Pins || (Pins != null && o.Pins != null && Pins.SequenceEqual(o.Pins)));
 
     public bool SameMaterial(BarSettings o) =>

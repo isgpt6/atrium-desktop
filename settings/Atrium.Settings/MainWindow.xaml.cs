@@ -70,7 +70,7 @@ public sealed partial class MainWindow : Window, IDisposable
         Loc.T("Material"), Loc.T("Shape"), Loc.T("Taskbar"), Loc.T("Notifications"), Loc.T("Widgets"),
         Loc.T("Stage Manager"), Loc.T("Displays"), Loc.T("System"), Loc.T("Design language"), Loc.T("About"),
         Loc.T("Start menu"), Loc.T("Tray"), Loc.T("Status bar"), Loc.T("Time"), Loc.T("Input method"), Loc.T("Now Playing"), Loc.T("File Stacks"),
-        Loc.T("Launchpad"), Loc.T("Menu bar"), Loc.T("Spotlight"), Loc.T("Desktop"),
+        Loc.T("Launchpad"), Loc.T("Menu bar"), Loc.T("Spotlight"), Loc.T("Sidebar"), Loc.T("App icons"), Loc.T("Desktop"),
     ];
 
     private readonly CoreClient _client = new();
@@ -95,6 +95,8 @@ public sealed partial class MainWindow : Window, IDisposable
 
     public MainWindow(int startPage = -1)
     {
+        // Let the pipe connection (including its offline timeout) overlap XAML construction.
+        var connection = _client.ConnectAsync(800);
         InitializeComponent();
         SettingsSearch.PlaceholderText = Loc.T("Search settings");
         AutomationProperties.SetName(SettingsSearch, Loc.T("Search settings"));
@@ -114,18 +116,13 @@ public sealed partial class MainWindow : Window, IDisposable
         Title = App.WindowTitle;
         RootGrid.Language = Loc.Tag;
         Loc.Localize(RootGrid);
-        // The inspector lives in its own ScrollViewer; localize it directly as
-        // well, and again when a page (re)appears below.
-        Loc.Localize(InspectorStack);
-        Loc.Localize(FoldedInspector);
         LocalizeNav();
         RootGrid.Loaded += (_, _) =>
         {
-            Loc.Localize(RootGrid);
-            Loc.Localize(InspectorStack);
             ContinuousCorners.Install(RootGrid);
-            LoadStageArt(); // the Stage Manager page's pictures, ready before it opens
 #if ATRIUM_DEVELOPMENT
+            if (Environment.GetCommandLineArgs().Contains("--export-stage-art"))
+                LoadStageArt();
             ExportStageArtIfAsked();
 #endif
             if (!_windowLoaded) { _windowLoaded = true; ActivateCurrentPageAfterLoad(); }
@@ -152,8 +149,19 @@ public sealed partial class MainWindow : Window, IDisposable
         VisibilityChanged += OnWindowVisibilityChanged;
         _updateMessage = (handle, message, wparam, lparam, id, data) =>
         {
-            if (message == App.OpenPageMessage) { if (wparam.ToUInt64() < (ulong)_mains.Length) SelectPage((int)wparam.ToUInt64()); return IntPtr.Zero; }
+            if (message == App.OpenPageMessage)
+            {
+                if (wparam.ToUInt64() < (ulong)_mains.Length) SelectPage((int)wparam.ToUInt64());
+                if (lparam != 0) SelectWidget(lparam);
+                return IntPtr.Zero;
+            }
             if (message == App.CloseForUninstallMessage) { _client.Dispose(); Close(); return IntPtr.Zero; }
+            if (message == App.QuitFromMenuMessage)
+            {
+                if (!_client.Connected || wparam.ToUInt64() != (ulong)_client.ProcessId) return IntPtr.Zero;
+                // Acknowledge before displaying a dialog or calling back into the core.
+                return DispatcherQueue.TryEnqueue(() => _ = CloseRequestedAsync(quitCore: true)) ? new IntPtr(1) : IntPtr.Zero;
+            }
             if (message == 0x02E0) UpdateWindowMinimumSize((uint)(wparam.ToUInt64() & 0xFFFF), lparam);
             if (message is 0x007E or 0x02E0 || (message == 0x001A && wparam.ToUInt64() == 0x002F))
             {
@@ -194,14 +202,16 @@ public sealed partial class MainWindow : Window, IDisposable
         [
             MainMaterial, MainShape, MainDock, MainNotify, MainWidgets, MainStage, MainDisplays, MainSystem, DesignStack, MainAbout,
             MainStart, MainTray, MainStatus, MainClock, MainIme, ExtrasPage(NowPlayingPage), ExtrasPage(StacksPage), ExtrasPage(LaunchpadPage), MainMenuBar,
-            ExtrasPage(SpotlightPage), MainDesktop,
+            ExtrasPage(SpotlightPage), ExtrasPage(SidebarPage), IconPacksPageContent(), MainDesktop,
         ];
         _sides =
         [
-            SideMaterial, SideShape, SideDock, SideNotify, SideWidgets, SideStage, null, null, null, null,
-            SideStart, SideTray, SideStatus, SideClock, SideIme, ExtrasSide(NowPlayingPage), ExtrasSide(StacksPage), ExtrasSide(LaunchpadPage), SideMenuBar,
-            ExtrasSide(SpotlightPage), null,
+            SideMaterial, SideShape, SideDock, SideNotify, SideWidgets, SideStage, SideDisplays, null, null, null,
+            SideStart, SideTray, SideStatus, SideClock, SideIme, null, null, null, SideMenuBar, null, null, null, null,
         ];
+        // Keep the control instances for settings bindings and search. Attach inspectors on first
+        // use so the first layout, templates and corner visuals only pay for the selected page.
+        InspectorStack.Children.Clear();
         InitDisplays();
         InitUpdates();
         LoupeSwitch.IsOn = true;
@@ -218,6 +228,7 @@ public sealed partial class MainWindow : Window, IDisposable
             if (_page == 4) RefreshGallery();
             if (_page == 3) ShowNotifyPreview(false);
             if (_page == 5) ShowStagePreview(false);
+            ShowDisplay();
             if (_page >= 10) ShowModulePreview(_page);
             if (MaterialScenePage >= 0) ShowModulePreview(MaterialScenePage);
         };
@@ -227,18 +238,31 @@ public sealed partial class MainWindow : Window, IDisposable
         ShowStatus(false);
         // `--page widgets` (the widgets' menu): open on that page.
         int page = startPage >= 0 ? startPage : App.PageFromArgs(Environment.GetCommandLineArgs()) ?? 0;
+        SelectWidget(WidgetTarget.FromArgs(Environment.GetCommandLineArgs()));
         SelectPage(page);
         // Publish the handle only once the page message handler and navigation are ready.
         SetProp(hwnd, App.WindowProp, 1);
-        _ = ConnectAndLoadAsync();
+        _ = ConnectAndLoadAsync(connection);
     }
 
     private void BindPages()
     {
-        MainSystem.Bind(() => CurrentSettings, () => _loading, Changed);
+        MainSystem.Bind(() => CurrentSettings, () => _loading, () =>
+        {
+            if (NotifyHideBannersSwitch.IsOn != CurrentSettings.HideBanners)
+            {
+                bool was = _loading;
+                _loading = true;
+                NotifyHideBannersSwitch.IsOn = CurrentSettings.HideBanners;
+                _loading = was;
+            }
+            Changed();
+        });
         SideStart.Bind(() => CurrentSettings, () => _loading, Changed);
         SideStage.Bind(() => CurrentSettings, () => _loading, refreshPreview =>
         {
+            if (CurrentSettings.StageManager && CurrentSettings.Sidebar && CurrentSettings.SidebarOnLeft != CurrentSettings.StageOnRight)
+                CurrentSettings.SidebarOnLeft = CurrentSettings.StageOnRight;
             Changed();
             if (refreshPreview && _page == 5) ShowStagePreview(true);
         });
@@ -252,8 +276,8 @@ public sealed partial class MainWindow : Window, IDisposable
                 Changed();
             },
             () => { Changed(); if (WidgetMapShown) ShowWidgetMap(); if (_page == 4) RefreshGallery(); },
-            () => { Changed(); if (WidgetMapShown) ShowWidgetMap(); if (_page == 4) RefreshGallery(); },
             Changed);
+        SharedLocation.Bind(() => CurrentSettings, () => { Changed(); ShowWidgetMap(); RefreshGallery(); });
     }
 
     // A language switch builds the new settings window while this one is
@@ -430,6 +454,7 @@ public sealed partial class MainWindow : Window, IDisposable
         MagnifyNearSwitch.IsOn = CurrentSettings.MagnifyNear;
         UpdateRiseNearDependent();
         RunningSwitch.IsOn = CurrentSettings.ShowRunning;
+        CombineSwitch.IsOn = CurrentSettings.BarCombine;
         ClickWindowPickerSwitch.IsOn = CurrentSettings.ClickWindowPicker;
         TouchGesturesSwitch.IsOn = CurrentSettings.TouchGestures;
         TaskbarAppVolumeSwitch.IsOn = CurrentSettings.TaskbarAppVolume;
@@ -442,9 +467,12 @@ public sealed partial class MainWindow : Window, IDisposable
         NotifyShowIconSwitch.IsOn = CurrentSettings.NotifyShowIcon;
         HideBodySwitch.IsOn = CurrentSettings.NotifyHideBody;
         NotifyFullscreenSwitch.IsOn = CurrentSettings.NotifyFullscreen;
+        NotifyHideBannersSwitch.IsOn = CurrentSettings.HideBanners;
         ImeStatusSwitch.IsOn = CurrentSettings.ImeStatus;
         ImeBubbleSwitch.IsOn = CurrentSettings.ImeBubble;
         ImeBubbleSwitch.IsEnabled = CurrentSettings.ImeStatus;
+        ImeBubbleWithBarSwitch.IsOn = CurrentSettings.ImeBubbleWithBar;
+        ImeBubbleWithBarSwitch.IsEnabled = CurrentSettings.ImeStatus && CurrentSettings.ImeBubble;
         bool notifyCorner = BarSettings.NotifyCorners.Contains(CurrentSettings.NotifyPlacement);
         if (notifyCorner) _notifyCorner = CurrentSettings.NotifyPlacement;
         (notifyCorner ? NotifyAtCorner : NotifyAtDock).IsChecked = true;
@@ -473,7 +501,7 @@ public sealed partial class MainWindow : Window, IDisposable
         LoadDesktopWhitelist();
         VisibleOptions.Visibility = CurrentSettings.AutoHide == "never" ? Visibility.Visible : Visibility.Collapsed;
         (CurrentSettings.BarEdge switch { "top" => EdgeTop, "left" => EdgeLeft, "right" => EdgeRight, _ => EdgeBottom }).IsChecked = true;
-        LoadDisplayControls();
+        ApplyDisplaySettings();
         (CurrentSettings.TextColor switch { "light" => TextLight, "dark" => TextDark, _ => TextAuto }).IsChecked = true;
         UpdateGallery();
         RebuildPins();
@@ -608,6 +636,7 @@ public sealed partial class MainWindow : Window, IDisposable
         if (_loading) return;
         CurrentSettings.ImeStatus = ImeStatusSwitch.IsOn;
         ImeBubbleSwitch.IsEnabled = ImeStatusSwitch.IsOn; // the bubble announces what the status reads
+        ImeBubbleWithBarSwitch.IsEnabled = ImeBubbleSwitch.IsEnabled && ImeBubbleSwitch.IsOn;
         Changed();
     }
 
@@ -641,8 +670,8 @@ public sealed partial class MainWindow : Window, IDisposable
     private void UpdateWidthSliderRange()
     {
         if (_widthTile is null) return;
-        double maxWidth = DesktopDisplay.ComputeDisplayWidthLimit(
-            _displays, CurrentSettings.DockDisplayMode, CurrentSettings.DockDisplay, CurrentSettings.BarEdge);
+        var shown = CurrentSettings.BarFollowsPointer ? [] : _displays.Where(d => CurrentSettings.ConnectedView(d, _displays).Taskbar).ToList();
+        double maxWidth = DesktopDisplay.ComputeDisplayWidthLimit(shown.Count > 0 ? shown : _displays, "all", "", CurrentSettings.BarEdge);
         bool was = _loading;
         _loading = true;
         _widthTile.SetRange(300, maxWidth);
@@ -655,6 +684,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private void OnRiseNearToggled(object s, RoutedEventArgs e) => Set(x => x.RiseNear = RiseNearSwitch.IsOn);
     private void OnMagnifyNearToggled(object s, RoutedEventArgs e) => Set(x => x.MagnifyNear = MagnifyNearSwitch.IsOn);
     private void OnRunningToggled(object s, RoutedEventArgs e) => Set(x => x.ShowRunning = RunningSwitch.IsOn);
+    private void OnCombineToggled(object s, RoutedEventArgs e) => Set(x => x.BarCombine = CombineSwitch.IsOn);
     private void OnTaskbarAppVolumeToggled(object s, RoutedEventArgs e) => Set(x =>
     {
         x.TaskbarAppVolume = TaskbarAppVolumeSwitch.IsOn;
@@ -668,7 +698,12 @@ public sealed partial class MainWindow : Window, IDisposable
         GenieSpeedRow.Visibility = GenieSwitch.IsOn ? Visibility.Visible : Visibility.Collapsed;
     });
     private void OnGenieSpeedChecked(object s, RoutedEventArgs e) { if (s is RadioButton { Tag: string t }) Set(x => x.GenieSpeed = t); }
-    private void OnImeBubbleToggled(object s, RoutedEventArgs e) => Set(x => x.ImeBubble = ImeBubbleSwitch.IsOn);
+    private void OnImeBubbleToggled(object s, RoutedEventArgs e)
+    {
+        Set(x => x.ImeBubble = ImeBubbleSwitch.IsOn);
+        ImeBubbleWithBarSwitch.IsEnabled = ImeBubbleSwitch.IsEnabled && ImeBubbleSwitch.IsOn;
+    }
+    private void OnImeBubbleWithBarToggled(object s, RoutedEventArgs e) => Set(x => x.ImeBubbleWithBar = ImeBubbleWithBarSwitch.IsOn);
     private void OnBarDodgeToggled(object s, RoutedEventArgs e) => Set(x => x.BarDodge = BarDodgeSwitch.IsOn);
     private void OnBarReserveToggled(object s, RoutedEventArgs e) => Set(x => x.BarReserve = BarReserveSwitch.IsOn);
     private void OnBarFullscreenHideToggled(object s, RoutedEventArgs e) => Set(x => x.BarFullscreenHide = BarFullscreenHideSwitch.IsOn);
@@ -682,7 +717,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private void OnBarEdgeChecked(object s, RoutedEventArgs e)
     {
         if (_loading || s is not RadioButton { Tag: string t }) return;
-        CurrentSettings.BarEdge = t;
+        CurrentSettings.SetEveryBarEdge(t);
         UpdateWidthSliderRange();
         Changed();
     }
@@ -797,7 +832,7 @@ public sealed partial class MainWindow : Window, IDisposable
         else { _session.ApplyCommitSuccess(sent, result.InstanceId, result.Revision); }
         // The settings window's XAML is Chinese source text: re-create it in
         // the new language, carrying edits made while the save was in flight.
-        if (languageChanged)
+        if (languageChanged && !_closePending)
         {
             Loc.Apply(sent.Language);
             App.ReloadWindow(7, _session.Draft, _session.Saved);
@@ -855,6 +890,7 @@ public sealed partial class MainWindow : Window, IDisposable
             CurrentSettings.NotifyShowIcon = d.NotifyShowIcon;
             CurrentSettings.NotifyHideBody = d.NotifyHideBody;
             CurrentSettings.NotifyFullscreen = d.NotifyFullscreen;
+            CurrentSettings.HideBanners = d.HideBanners;
             CurrentSettings.NotifyPlacement = d.NotifyPlacement;
             CurrentSettings.Moonrise = d.Moonrise;
             CurrentSettings.MoonriseGameHide = d.MoonriseGameHide;

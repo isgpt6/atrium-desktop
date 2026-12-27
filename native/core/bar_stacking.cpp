@@ -154,6 +154,55 @@ bool WindowOverlapsBar(const RECT& windowBounds, const RECT& barZone)
     return IntersectRect(&overlap, &windowBounds, &barZone) != FALSE && overlap.right > overlap.left && overlap.bottom > overlap.top;
 }
 
+bool ExplorerFlyouts::Show(HWND window, HWND foreground)
+{
+    if (!foreground || GetWindow(window, GW_OWNER) != foreground)
+        return false;
+    wchar_t cls[64]{};
+    GetClassNameW(window, cls, ARRAYSIZE(cls));
+    if (wcscmp(cls, L"Microsoft.UI.Content.PopupWindowSiteBridge") != 0 && wcscmp(cls, L"Xaml_WindowedPopupClass") != 0)
+        return false;
+    if (!GetClassNameW(foreground, cls, ARRAYSIZE(cls)) || wcscmp(cls, L"CabinetWClass") != 0)
+        return false;
+    SetForeground(foreground);
+    owner_ = foreground;
+    if (std::ranges::find(popups_, window, &Popup::window) == popups_.end())
+        popups_.push_back({window, {}});
+    return Move(window);
+}
+
+bool ExplorerFlyouts::Hide(HWND window)
+{
+    return std::erase_if(popups_, [window](const Popup& popup) { return popup.window == window; }) != 0;
+}
+
+bool ExplorerFlyouts::Move(HWND window)
+{
+    const auto popup = std::ranges::find(popups_, window, &Popup::window);
+    if (popup == popups_.end())
+        return false;
+    RECT bounds{};
+    if (!GetWindowRect(window, &bounds) || !IsWindowVisible(window) || IsCloakedWindow(window))
+        bounds = {};
+    if (EqualRect(&popup->bounds, &bounds))
+        return false;
+    popup->bounds = bounds;
+    return true;
+}
+
+bool ExplorerFlyouts::SetForeground(HWND foreground)
+{
+    if (popups_.empty() || owner_ == foreground)
+        return false;
+    popups_.clear();
+    return true;
+}
+
+bool ExplorerFlyouts::Overlaps(const RECT& bar) const
+{
+    return std::ranges::any_of(popups_, [&](const Popup& popup) { return WindowOverlapsBar(popup.bounds, bar); });
+}
+
 bool IsMeetingShareToolbarBounds(LONG_PTR exStyle, const RECT& bounds, const RECT& barZone, float scale)
 {
     if (!(exStyle & WS_EX_TOPMOST) || ((exStyle & WS_EX_TRANSPARENT) && (exStyle & WS_EX_LAYERED)))
@@ -190,50 +239,56 @@ bool IsWindowMeetingToolbar(HWND window, LONG_PTR ex, const RECT& bounds, const 
     return IsMeetingShareExeStem(file);
 }
 
-bool ShouldSkipCoverWindow(HWND window, DWORD selfPid)
+bool IsNonAppTransientWindow(HWND window, LONG_PTR ex)
 {
-    if (!IsWindowVisible(window) || IsIconic(window))
-        return true;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(window, &pid);
-    if (pid == selfPid)
-        return true;
-    BOOL cloaked = FALSE;
-    DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-    if (cloaked)
-        return true;
-    wchar_t cls[64] = {};
-    GetClassNameW(window, cls, 64);
-    return wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 || wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0;
+    return !(ex & WS_EX_APPWINDOW) && ((ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) || GetWindow(window, GW_OWNER));
 }
 
-bool WindowCoversMonitorTileOrFrame(HWND window, HMONITOR monitor, const RECT& boundsMonitor, const RECT& workRect, std::vector<RECT>& tiles)
+bool WindowHitsBarDodgeZone(HWND window, LONG_PTR ex, bool nonAppTransient, bool checkBarOverlap, bool checkMeetingToolbar, const RECT& zone, float scale)
 {
-    const HMONITOR windowMonitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-    if (windowMonitor != monitor)
+    if (!checkMeetingToolbar && !checkBarOverlap)
         return false;
-    RECT frame{};
-    if (!GetWindowRect(window, &frame))
+    const bool topmost = (ex & WS_EX_TOPMOST) != 0;
+    const bool checkOverlap = checkBarOverlap && !nonAppTransient;
+    if (!topmost && !checkOverlap)
         return false;
-    const std::optional<bool> covered = WindowCoverOnMonitor(windowMonitor, frame, IsZoomed(window) != FALSE, monitor, boundsMonitor);
-    if (!covered)
+    RECT bounds{};
+    if (!TryGetWindowExtendedOrRect(window, bounds))
         return false;
-    if (*covered)
+    if (topmost && IsWindowMeetingToolbar(window, ex, bounds, zone, scale))
         return true;
-    // Snapped side by side, the windows fill the screen as a maximized one does.
-    RECT bounds = frame; // without the invisible resize borders
-    DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds));
-    const int slack = MulDiv(8, int(GetDpiForWindow(window)), 96);
-    if (IsTile(bounds, workRect, slack)) {
-        tiles.push_back(bounds);
-        return TilesFill(tiles, workRect, slack);
+    return checkOverlap && WindowOverlapsBar(EffectiveDodgeBounds(window, bounds), zone);
+}
+
+struct BarCoverDecision {
+    bool covered = false;
+    bool knownFullScreen = false;
+};
+
+template<typename ScanFn> BarCoverDecision EvaluateBarCover(HMONITOR hmonitor, const std::wstring& mode, bool dodge, bool allowFullscreenHide, bool expected,
+                                                            bool thisMonitorGame, ScanFn&& scanCover)
+{
+    if (!allowFullscreenHide) {
+        // Respect autoHide == "never" + barFullscreenHide == false for non-exclusive windows/games;
+        // exclusive D3D fullscreen still owns the display.
+        const bool knownFullScreen = ExclusiveD3dInFront(hmonitor);
+        return {.covered = knownFullScreen || (dodge && std::forward<ScanFn>(scanCover)(false, true, true)), .knownFullScreen = knownFullScreen};
     }
-    return false;
+    if (mode == L"never") {
+        const bool knownFullScreen = thisMonitorGame || FullScreenInFront(hmonitor);
+        return {.covered = knownFullScreen || std::forward<ScanFn>(scanCover)(false, dodge, true), .knownFullScreen = knownFullScreen};
+    }
+    if (mode == L"always")
+        return {.covered = true, .knownFullScreen = thisMonitorGame};
+    return {.covered = thisMonitorGame || expected || std::forward<ScanFn>(scanCover)(true, dodge, true), .knownFullScreen = thisMonitorGame};
 }
 
-bool TryGetWindowExtendedOrRect(HWND window, RECT& out)
+void LogCoverChange(HMONITOR hmonitor, const std::wstring& mode, bool dodge, bool covered)
 {
-    return SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &out, sizeof(out))) || GetWindowRect(window, &out);
+    if (mode == L"fullscreen" || dodge)
+        Log(L"bar: monitor %p %s (%s%s)", hmonitor, covered ? L"covered: auto-hide" : L"clear", mode.c_str(), dodge ? L"+dodge" : L"");
+    else
+        Log(L"bar: auto-hide %s (%s)", covered ? L"always" : L"never", mode.c_str());
 }
 
 } // namespace
@@ -251,8 +306,6 @@ RECT Bar::BarOverlapZone() const
 
 bool Bar::ScanMonitorCover(bool checkAppCover, bool checkBarOverlap, bool checkMeetingToolbar) const
 {
-    if (!checkAppCover && !checkBarOverlap && !checkMeetingToolbar)
-        return false;
     const RECT zone = (checkBarOverlap || checkMeetingToolbar) ? BarOverlapZone() : RECT{};
     const bool checkZone = zone.right > zone.left && zone.bottom > zone.top;
     if (!checkAppCover && !checkZone)
@@ -267,18 +320,11 @@ bool Bar::ScanMonitorCover(bool checkAppCover, bool checkBarOverlap, bool checkM
         if (ShouldSkipCoverWindow(window, selfPid))
             continue;
         const LONG_PTR ex = GetWindowLongPtrW(window, GWL_EXSTYLE);
-        if ((ex & WS_EX_TRANSPARENT) && (ex & WS_EX_LAYERED))
+        if (IsClickThroughLayered(ex))
             continue;
-        const bool nonAppTransient = !(ex & WS_EX_APPWINDOW) && ((ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) || GetWindow(window, GW_OWNER));
-        if (checkZone && (checkMeetingToolbar || checkBarOverlap) && ((ex & WS_EX_TOPMOST) != 0 || (checkBarOverlap && !nonAppTransient))) {
-            RECT bounds{};
-            if (TryGetWindowExtendedOrRect(window, bounds)) {
-                if ((ex & WS_EX_TOPMOST) != 0 && IsWindowMeetingToolbar(window, ex, bounds, zone, scale_))
-                    return true;
-                if (checkBarOverlap && !nonAppTransient && WindowOverlapsBar(bounds, zone))
-                    return true;
-            }
-        }
+        const bool nonAppTransient = IsNonAppTransientWindow(window, ex);
+        if (checkZone && WindowHitsBarDodgeZone(window, ex, nonAppTransient, checkBarOverlap, checkMeetingToolbar, zone, scale_))
+            return true;
         if (checkAppCover && !nonAppTransient && WindowCoversMonitorTileOrFrame(window, hmonitor_, monitor_, mi.rcWork, tiles))
             return true;
     }
@@ -304,23 +350,11 @@ void Bar::UpdateCover()
     const bool dodge = settings_.barDodge && mode != L"always";
     const bool allowFullscreenHide = mode != L"never" || settings_.barFullscreenHide;
     const bool expected = mode != L"never" && GetTickCount64() < expectCoverUntil_;
-    bool knownFullScreen = false;
-    bool covered = false;
-    if (!allowFullscreenHide) {
-        // Respect autoHide == "never" + barFullscreenHide == false for non-exclusive windows/games;
-        // exclusive D3D fullscreen still owns the display.
-        knownFullScreen = ExclusiveD3dInFront(hmonitor_);
-        covered = knownFullScreen || (dodge && ScanMonitorCover(false, true, true));
-    } else if (mode == L"never") {
-        knownFullScreen = thisMonitorGame || FullScreenInFront(hmonitor_);
-        covered = knownFullScreen || ScanMonitorCover(false, dodge, true);
-    } else if (mode == L"always") {
-        knownFullScreen = thisMonitorGame;
-        covered = true;
-    } else {
-        knownFullScreen = thisMonitorGame;
-        covered = knownFullScreen || expected || ScanMonitorCover(true, dodge, true);
-    }
+    const BarCoverDecision decision = EvaluateBarCover(hmonitor_, mode, dodge, allowFullscreenHide, expected, thisMonitorGame,
+                                                       [this](bool checkAppCover, bool checkBarOverlap, bool checkMeetingToolbar) {
+                                                           return ScanMonitorCover(checkAppCover, checkBarOverlap, checkMeetingToolbar);
+                                                       });
+    const bool covered = decision.covered || aside_;
     if (covered == covered_) {
         if (covered_ && revealed_) {
             const bool blocked = BlocksEdgeReveal(hmonitor_);
@@ -329,9 +363,9 @@ void Bar::UpdateCover()
             } else if (!revealedOverGame_ && blocked) {
                 revealed_ = false;
                 leftAt_ = 0;
-                UpdateAutoHide();
             }
         }
+        UpdateAutoHide();
         return;
     }
     covered_ = covered;
@@ -342,13 +376,10 @@ void Bar::UpdateCover()
     GetCursorPos(&p);
     RECT zone = EdgeZone();
     const bool draggingWindow = dodge && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-    revealed_ = covered && !slidOut_ && !draggingWindow && PtInRect(&zone, p) && !(knownFullScreen || FullScreenInFront(hmonitor_));
+    revealed_ = covered && !slidOut_ && !draggingWindow && PtInRect(&zone, p) && !(decision.knownFullScreen || FullScreenInFront(hmonitor_));
     revealedOverGame_ = false;
     leftAt_ = 0;
-    if (mode == L"fullscreen" || dodge)
-        Log(L"bar: monitor %p %s (%s%s)", hmonitor_, covered ? L"covered: auto-hide" : L"clear", mode.c_str(), dodge ? L"+dodge" : L"");
-    else
-        Log(L"bar: auto-hide %s (%s)", covered ? L"always" : L"never", mode.c_str());
+    LogCoverChange(hmonitor_, mode, dodge, covered);
     if (covered)
         SetTimer(input_, kPointerTimer, kPointerMs, nullptr);
     else
@@ -410,9 +441,12 @@ void Bar::PlaceWindows(const RECT& win, bool shown)
     const bool wantTopmost = shown && !belowTray_ && (becomingVisible || (GetWindowLongPtrW(visual_, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0);
     const bool canRaise = wantTopmost && !ScanAboveVisual(win, ShellTaskbar(), allowFs).ignoredCover;
     const UINT visualZ = canRaise ? 0 : SWP_NOZORDER;
-    SetWindowPos(visual_, HWND_TOPMOST, win.left, win.top, win.right - win.left, win.bottom - win.top, SWP_NOACTIVATE | show | visualZ);
+    // Like a closed Surface, a hidden Dock must leave no HWND bounds over other apps.
+    const int width = shown ? win.right - win.left : 0;
+    const int height = shown ? win.bottom - win.top : 0;
+    SetWindowPos(visual_, HWND_TOPMOST, win.left, win.top, width, height, SWP_NOACTIVATE | show | visualZ);
     // Input window right below the visual one, region = the rounded shape.
-    SetWindowPos(input_, visual_, win.left, win.top, win.right - win.left, win.bottom - win.top, SWP_NOACTIVATE | show);
+    SetWindowPos(input_, visual_, win.left, win.top, width, height, SWP_NOACTIVATE | show);
     applied_ = win;
     appliedVisible_ = shown;
     if (becomingVisible)

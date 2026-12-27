@@ -256,14 +256,22 @@ internal sealed partial class CoreClient : IDisposable
         string pipeName, int timeoutMs, CancellationToken ct)
     {
         var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-        await pipe.ConnectAsync(timeoutMs, ct);
-        if (OperatingSystem.IsWindows()) pipe.ReadMode = PipeTransmissionMode.Message;
-        // The name is session-wide; only this distribution's executable owns our settings.
-        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out uint pid)) { pipe.Dispose(); return (null, 0, false); }
-        string? expected = _expectedServerExe ?? CoreExe();
-        if (expected == null || !string.Equals(TryGetProcessPath(pid), expected, StringComparison.OrdinalIgnoreCase))
-        { pipe.Dispose(); return (null, 0, true); }
-        return (pipe, pid, false);
+        try
+        {
+            await pipe.ConnectAsync(timeoutMs, ct);
+            if (OperatingSystem.IsWindows()) pipe.ReadMode = PipeTransmissionMode.Message;
+            // The name is session-wide; only this distribution's executable owns our settings.
+            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out uint pid)) { pipe.Dispose(); return (null, 0, false); }
+            string? expected = _expectedServerExe ?? CoreExe();
+            if (expected == null || !string.Equals(TryGetProcessPath(pid), expected, StringComparison.OrdinalIgnoreCase))
+            { pipe.Dispose(); return (null, 0, true); }
+            return (pipe, pid, false);
+        }
+        catch
+        {
+            pipe.Dispose();
+            throw;
+        }
     }
 
     public async Task<bool> ConnectAsync(int timeoutMs)
@@ -373,6 +381,8 @@ internal sealed partial class CoreClient : IDisposable
                 true);
         }
         var file = await ReadFileSerializedAsync();
+        if (file.Displays == null && OperatingSystem.IsWindows())
+            file.MigrateDisplays(DesktopDisplay.Read());
         return new CoreState(file, file.Clone(), null, 0, false);
     }
 
@@ -553,10 +563,16 @@ internal sealed partial class CoreClient : IDisposable
     public async Task<bool> QuitCoreAsync() =>
         (await RequestAsync(new JsonObject { ["op"] = "quit" }))?["op"]?.GetValue<string>() == "ok";
 
-    // Puts a desktop widget in the first free place ("clock", "medium"); null on success.
-    public async Task<string?> AddWidgetAsync(string kind, string size)
+    // Puts a desktop widget in the first free place of a display ("clock", "medium"); null on success.
+    public Task<string?> AddWidgetAsync(string kind, string size, string display) =>
+        WidgetAsync(new JsonObject { ["op"] = "add-widget", ["kind"] = kind, ["size"] = size, ["options"] = new JsonObject { ["display"] = display } });
+
+    // A widget's own settings, all of them, with its id; applied and kept at once. Null on success.
+    public Task<string?> SetWidgetAsync(JsonObject options) => WidgetAsync(new JsonObject { ["op"] = "set-widget", ["options"] = options });
+
+    private async Task<string?> WidgetAsync(JsonObject request)
     {
-        var r = await RequestAsync(new JsonObject { ["op"] = "add-widget", ["kind"] = kind, ["size"] = size });
+        var r = await RequestAsync(request);
         if (r == null) return Loc.T("Atrium is not running");
         return r["op"]?.GetValue<string>() == "ok" ? null : r["message"]?.GetValue<string>() ?? "error";
     }

@@ -35,8 +35,13 @@ constexpr UINT WM_GAME_WATCH = WM_APP + 28;      // watched game process exited 
 constexpr UINT WM_JUMP_LIST_READY = WM_APP + 29; // lParam: async jump list payload ready for open GlassMenu
 constexpr UINT WM_OPEN_SETTINGS_QUEUED = WM_APP + 30; // host-owned queue wakeup for LifecycleServer open-settings
 constexpr UINT WM_TOAST_ACTIVATED = WM_APP + 31; // wParam: card ID, lParam: original toast action accepted
-constexpr UINT WM_PERIPHERAL_BATTERIES = WM_APP + 32; // shared Bluetooth + 2.4 GHz HID batteries updated
-constexpr UINT WM_EARBUDS = WM_APP + 33;              // the earphones' session has a new reading
-constexpr UINT WM_PREVIEW_EARBUDS = WM_APP + 34;      // debug/preview trigger: show the earbuds card on screen
+constexpr UINT WM_ICON_PACK_READY = WM_APP + 32; // the icon pack loader has a result (IconPackLoader::TakeResult)
+// Sent by the pipe thread (set-widget): a widget's own settings wait in SettingsServer::TakeWidgetOptions.
+constexpr UINT WM_ATRIUM_SET_WIDGET = WM_APP + 33;
+constexpr UINT WM_WIN_KEY_FALLBACK = WM_APP + 34; // wParam: WinKeyFallback, lParam: foreground PID at key-down
+// Fork-only messages sit above the upstream range so a new upstream message cannot collide with them.
+constexpr UINT WM_PERIPHERAL_BATTERIES = WM_APP + 35; // shared Bluetooth + 2.4 GHz HID batteries updated
+constexpr UINT WM_EARBUDS = WM_APP + 36;              // the earphones' session has a new reading
+constexpr UINT WM_PREVIEW_EARBUDS = WM_APP + 37;      // debug/preview trigger: show the earbuds card on screen
 
 } // namespace atrium

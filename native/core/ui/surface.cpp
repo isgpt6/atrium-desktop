@@ -471,7 +471,10 @@ LRESULT CALLBACK Surface::Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             self->scale_ = PopupScale(self->rect_);
             return 0;
         }
-        self->Place(self->rect_);
+        self->UpdateBounds(self->rect_);
+        if (!self->visible_ && !self->hiding_)
+            return 0;
+        self->ApplyPlacement();
         self->PublishPanel();
         self->Invalidate();
         return 0;
@@ -483,13 +486,12 @@ LRESULT CALLBACK Surface::Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
 }
 
-void Surface::Place(RECT rect, bool keepZOrder)
+void Surface::UpdateBounds(RECT rect)
 {
     rect_ = rect;
     scale_ = PopupScale(rect);
     int inset = InsetPx();
     window_ = RECT{rect.left - inset, rect.top - inset, rect.right + inset, rect.bottom + inset};
-    ApplyPlacement(keepZOrder);
 }
 
 void Surface::ApplyPlacement(bool keepZOrder)
@@ -573,7 +575,8 @@ void Surface::ApplyRegion()
 void Surface::Show(RECT rect, bool activate, POINT anchor, bool pop, bool raiseTopmost)
 {
     KillTimer(hwnd_, kHideTimer);
-    Place(rect, !raiseTopmost);
+    UpdateBounds(rect);
+    ApplyPlacement(!raiseTopmost);
     anchor_ = anchor;
     const bool wasVisible = visible_;
     const bool wasHiding = hiding_;
@@ -637,7 +640,9 @@ void Surface::Move(RECT rect, bool keepZOrder)
     if (!monitorChanged && EqualRect(&rect, &rect_))
         return;
     bool resized = rect.right - rect.left != rect_.right - rect_.left || rect.bottom - rect.top != rect_.bottom - rect_.top;
-    Place(rect, keepZOrder);
+    UpdateBounds(rect);
+    if (visible_ || hiding_)
+        ApplyPlacement(keepZOrder);
     if (visible_) {
         PublishPanel();
         if (resized || desktopLayer_) // desktop translation travels with the pixel buffer
@@ -669,6 +674,17 @@ void Surface::ReserveResize(D2D1_SIZE_F sizeDip)
     }
 }
 
+void Surface::SetClickThrough(bool on)
+{
+    if (std::exchange(clickThrough_, on) == on)
+        return;
+    constexpr LONG_PTR kClickThrough = WS_EX_TRANSPARENT | WS_EX_LAYERED;
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, on ? ex | kClickThrough : ex & ~kClickThrough);
+    if (on)
+        SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
+}
+
 void Surface::SetHiding(bool hiding)
 {
     if (std::exchange(hiding_, hiding) == hiding || clickThrough_ || desktopLayer_)
@@ -686,8 +702,11 @@ void Surface::Hide(bool animate)
 {
     KillTimer(hwnd_, kGlassWaitTimer);
     KillTimer(hwnd_, kPresentFallbackTimer);
-    if (!visible_)
+    if (!visible_) {
+        if (!animate && hiding_)
+            FinishHide();
         return;
+    }
     visible_ = false;
     presentPending_ = false;
     presentedWindow_ = {};
@@ -714,9 +733,12 @@ void Surface::FinishHide()
     KillTimer(hwnd_, kPresentFallbackTimer);
     visible_ = false;
     glassReady_ = false;
-    ShowWindow(hwnd_, SW_HIDE);
+    // WinUI can retain a resize cursor over a hidden popup's HWND bounds,
+    // even with an empty window region. Show restores the native bounds.
+    SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     SetHiding(false);
     PublishPanel(); // not visible: the glass layer goes too
+    nativeWindow_ = {};
     ResetDevice();  // the swap chain is recreated on the next Show
 }
 
@@ -767,7 +789,6 @@ void Surface::ResetDevice()
     swap_ = nullptr;
     brush_ = nullptr;
     calloutMask_ = nullptr;
-    calloutStrokeMask_ = nullptr;
     roundedMask_ = nullptr;
     blur_ = nullptr; // an effect belongs to the device context that made it
     bitmaps_.clear();

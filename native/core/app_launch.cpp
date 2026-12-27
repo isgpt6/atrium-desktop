@@ -15,8 +15,14 @@
 
 #include <shellapi.h>
 
+#include <cerrno>
 #include <chrono>
+#include <cstdint>
+#include <cwchar>
+#include <cwctype>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace atrium {
@@ -155,7 +161,83 @@ bool ActivateSettingsWindow(HWND window)
     return GetForegroundWindow() == window;
 }
 
-void OpenSettingsImpl(const wchar_t* page, bool showErrorUi)
+std::optional<int> SettingsPageIndex(const wchar_t* page)
+{
+    if (!page || !*page)
+        return std::nullopt;
+    static constexpr std::pair<std::wstring_view, int> kPages[] = {
+        {L"material", 0}, {L"shape", 1},      {L"dock", 2},     {L"notify", 3},     {L"widgets", 4},  {L"stage", 5},  {L"displays", 6}, {L"system", 7},
+        {L"design", 8},   {L"about", 9},      {L"start", 10},   {L"tray", 11},      {L"status", 12},  {L"clock", 13}, {L"ime", 14},     {L"nowplaying", 15},
+        {L"stacks", 16},  {L"launchpad", 17}, {L"menubar", 18}, {L"spotlight", 19}, {L"sidebar", 20}, {L"icons", 21},
+        {L"desktop", 22},
+    };
+    const std::wstring_view id(page);
+    for (const auto& [name, index] : kPages) {
+        if (name == id)
+            return index;
+    }
+    return std::nullopt;
+}
+
+LPARAM SettingsWidgetTarget(const std::wstring& widget, bool addFrom)
+{
+    if (widget.empty() || widget.size() > 8)
+        return 0;
+    for (wchar_t ch : widget) {
+        if (!std::iswxdigit(ch))
+            return 0;
+    }
+    errno = 0;
+    wchar_t* end = nullptr;
+    const unsigned long parsed = std::wcstoul(widget.c_str(), &end, 16);
+    if (errno == ERANGE || end != widget.c_str() + widget.size())
+        return 0;
+    const auto id = static_cast<uint32_t>(parsed);
+    return id == 0 ? 0 : (addFrom ? -static_cast<LPARAM>(id) : static_cast<LPARAM>(id));
+}
+
+bool ActivateExistingSettingsWindow(const std::wstring& exe, const wchar_t* page, const std::wstring& widget, bool addFrom)
+{
+    struct Match {
+        const std::wstring* exe = nullptr;
+        HWND sameExe = nullptr;
+        HWND any = nullptr;
+    };
+    Match match{&exe, nullptr, nullptr};
+    EnumWindows(
+        [](HWND hwnd, LPARAM data) -> BOOL {
+            if (!IsWindow(hwnd) || !GetPropW(hwnd, L"Atrium.Settings.Window"))
+                return TRUE;
+            auto* m = reinterpret_cast<Match*>(data);
+            if (!m->sameExe && SameExecutableWindow(hwnd, *m->exe)) {
+                m->sameExe = hwnd;
+                return FALSE;
+            }
+            if (!m->any)
+                m->any = hwnd;
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&match));
+    // The copy next to this Atrium comes first; any other open Settings window (an upgrade in place,
+    // a development build) is still better than starting a second process.
+    HWND window = match.sameExe ? match.sameExe : match.any;
+    if (!window || !IsWindow(window))
+        return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (pid)
+        AllowSetForegroundWindow(pid);
+    if (!ActivateSettingsWindow(window))
+        return false;
+    if (const auto pageIndex = SettingsPageIndex(page)) {
+        constexpr UINT kOpenPageMessage = WM_APP + 31; // App.OpenPageMessage
+        if (!PostMessageW(window, kOpenPageMessage, static_cast<WPARAM>(*pageIndex), SettingsWidgetTarget(widget, addFrom)))
+            return false;
+    }
+    return true;
+}
+
+void OpenSettingsImpl(const wchar_t* page, bool showErrorUi, const std::wstring& widget = {}, bool addFrom = false)
 {
     const std::wstring dir = ExeDir();
     std::vector<std::wstring> candidates = {dir + L"\\Settings\\Atrium.Settings.exe", dir + L"\\Atrium.Settings.exe"};
@@ -166,18 +248,14 @@ void OpenSettingsImpl(const wchar_t* page, bool showErrorUi)
             break;
         up.resize(pos);
     }
-    const std::wstring args = FormatSettingsLaunchArgs(page, DataDirectoryArgs());
-    // An open settings window comes to the front directly: no second settings process is started, so the
-    // click works at once and does not rely on a fresh process winning the foreground for it.
-    if (HWND existing = FindExistingSettingsWindow()) {
-        Log(L"settings: bringing the open window 0x%p to the front", existing);
-        if (ActivateSettingsWindow(existing))
-            return;
-        Log(L"settings: the open window did not take the foreground");
-    }
     for (const std::wstring& exe : candidates) {
         if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES)
             continue;
+        if (ActivateExistingSettingsWindow(exe, page, widget, addFrom))
+            return;
+        std::wstring args = FormatSettingsLaunchArgs(page, DataDirectoryArgs());
+        if (!widget.empty())
+            args += (addFrom ? L" --add-from " : L" --widget ") + widget;
         // Start the settings app directly with this process's own token. The shell launch below can
         // report success while the child exits at once without a window; a direct start is what the
         // guard process uses and it hands the app over reliably.
@@ -226,7 +304,7 @@ void OpenSettingsImpl(const wchar_t* page, bool showErrorUi)
 std::wstring ExeDir() { return ParentDirectoryPath(ModulePath()); }
 
 // page: the settings app opens on it ("widgets"); an open window just comes to the front.
-void OpenSettings(const wchar_t* page) { OpenSettingsImpl(page, true); }
+void OpenSettings(const wchar_t* page, const std::wstring& widget, bool addFrom) { OpenSettingsImpl(page, true, widget, addFrom); }
 
 void OpenSettingsQuiet(const wchar_t* page) { OpenSettingsImpl(page, false); }
 

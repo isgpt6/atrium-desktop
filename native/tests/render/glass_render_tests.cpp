@@ -1,6 +1,7 @@
 #include "warp_harness.h"
 
 #include "bar_edge.h"
+#include "ui/surface.h"
 
 #include <algorithm>
 #include <array>
@@ -190,6 +191,52 @@ winrt::com_ptr<ID3D11Texture2D> MakeSolidFp16Texture(const Gpu& gpu, int width, 
     winrt::com_ptr<ID3D11Texture2D> tex;
     winrt::check_hresult(gpu.device->CreateTexture2D(&td, &init, tex.put()));
     return tex;
+}
+
+TEST(GlassRenderTest, AppNamesStayReadableAcrossLightAndDarkWindows)
+{
+    const Gpu gpu = Gpu::ForWarp();
+    auto target = atrium::render_test::CreateWarpD2dTarget(gpu, 420, 192);
+    atrium::Surface surface(GetModuleHandleW(nullptr), L"Atrium text contrast", false, 0);
+    atrium::Canvas c(surface, target.d2d.get(), 1.5f);
+    c.theme = atrium::Theme::For(false);
+    c.halo = false;
+    c.ink = {14, 1, 30, 192, {1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+    target.d2d->SetTarget(target.target.get());
+    target.d2d->BeginDraw();
+    target.d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    c.BeginGroup(1, 1, 0, 0, 20, 0);
+    c.Text(L"App", D2D1::RectF(0, 0, 260, 32), 16, c.theme.text);
+    c.Text(L"Application Launcher", D2D1::RectF(0, 32, 260, 64), 16, c.theme.text);
+    c.Text(L"Application Launcher", D2D1::RectF(0, 64, 260, 96), 16, c.theme.accentText);
+    // Light window on the right, with a centered, truncated name.
+    for (float& dark : c.ink.dark)
+        dark = 1 - dark;
+    c.Text(L"Application Launcher Settings", D2D1::RectF(0, 96, 125, 128), 16, c.theme.text, DWRITE_FONT_WEIGHT_NORMAL, 1);
+    c.EndGroup();
+    ASSERT_TRUE(SUCCEEDED(target.d2d->EndDraw()));
+    target.d2d->SetTarget(nullptr);
+    const BgraImage image = ReadbackBgra(gpu, target.texture.get());
+    auto checkInk = [&](int row, int left, int right, bool dark) {
+        int count = 0, wrong = 0;
+        for (int y = row * 48; y < (row + 1) * 48; ++y)
+            for (int x = left; x < right; ++x) {
+                const auto pixel = image.At(x, y);
+                if (pixel.a < 100)
+                    continue;
+                ++count;
+                if ((2 * pixel.r < pixel.a) != dark)
+                    ++wrong;
+            }
+        EXPECT_GT(count, 0);
+        EXPECT_EQ(wrong, 0) << "row " << row << ", x " << left << " to " << right;
+    };
+    checkInk(0, 30, 150, true); // empty space in the row must not affect the label
+    checkInk(1, 20, 140, true); // each word in one ink, changing in the gap between them
+    checkInk(1, 165, 420, false);
+    checkInk(2, 30, 150, false); // the selection's white ink stays white on accent
+    checkInk(3, 20, 140, false);
+    checkInk(3, 165, 420, true);
 }
 
 TEST(GlassRenderTest, SolidBackdropOpaqueInteriorAndShadow)
@@ -387,6 +434,40 @@ TEST(GlassRenderTest, MeltedPartsAndCapsulesAndWaves)
     const BgraImage leftEdge = RenderOffscreen(gpu, leftGlass, bg.get(), 64, 64, areaParams);
     EXPECT_TRUE(leftEdge.AllPremultipliedValid());
     EXPECT_EQ(leftEdge.At(48, 128).a, 255);
+}
+
+TEST(GlassRenderTest, MergedPanelKeepsRimLightAndInteriorRipple)
+{
+    const Gpu gpu = Gpu::ForWarp();
+    GlassRenderer glass(GlassRenderer::Offscreen{}, gpu, kDefaultW, kDefaultH);
+    const auto checker = MakeCheckerBgraTexture(gpu, kFrameW, kFrameH, 4, {30, 30, 30, 255}, {180, 180, 180, 255});
+
+    GlassParams p = MakeDefaultParams();
+    p.refract = 9;
+    p.highlight = 1;
+    p.rippleX = 128;
+    p.rippleY = 48;
+    p.rippleR = 14;
+    p.rippleA = 0.8f;
+    const auto single = RenderOffscreen(gpu, glass, checker.get(), 64, 64, p);
+
+    // At the end of the transition the two parts have become the same card.
+    // Compare straight edges and interior, away from the different corner coverage equations.
+    p.partCount = 2;
+    p.partMix = 1;
+    p.melt = 12;
+    for (int i = 0; i < 2; ++i) {
+        p.parts[i][0] = i == 0 ? 12.f : 132.f;
+        p.parts[i][1] = 12;
+        p.parts[i][2] = i == 0 ? 124.f : 244.f;
+        p.parts[i][3] = 84;
+        std::ranges::fill(p.partRadii[i], p.radius);
+    }
+    const auto merged = RenderOffscreen(gpu, glass, checker.get(), 64, 64, p);
+    EXPECT_EQ(CountDifferingPixels(single, merged, 54, 0, 202, kDefaultH, 1), 0);
+    p.rippleA = 0;
+    const auto still = RenderOffscreen(gpu, glass, checker.get(), 64, 64, p);
+    EXPECT_GT(CountDifferingPixels(still, merged, 110, 34, 146, 62, 15), 20);
 }
 
 TEST(GlassRenderTest, PressRippleDisplacesRim)

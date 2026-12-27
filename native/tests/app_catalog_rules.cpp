@@ -87,6 +87,74 @@ TEST(AppCatalogRulesTest, StartMenuShortcutMergeAndDedup)
     EXPECT_EQ(apps[4].name, L"Browser App B") << "merged entries must preserve display names and distinct args";
 }
 
+TEST(AppCatalogRulesTest, MergeStartMenuShortcutsTargetParsingAumidAndWin32SameName)
+{
+    std::vector<atrium::CatalogApp> apps{
+        {L"Store App", L"Vendor.StoreApp_8wekyb3d8bbwe!StoreApp.exe", L"Vendor.StoreApp_8wekyb3d8bbwe!StoreApp.exe", L"", L"", 0, false},
+        {L"Packaged Only", L"Vendor.Packaged_8wekyb3d8bbwe!App", L"Vendor.Packaged_8wekyb3d8bbwe!App", L"", L"", 0, false},
+    };
+    const std::vector<atrium::CatalogApp> shortcuts{
+        // Shortcut whose PKEY_Link_TargetParsingPath put the packaged AUMID into target with empty aumid -> duplicate, skip.
+        {L"Store App", L"C:\\Desktop\\StoreApp.lnk", L"", L"vendor.storeapp_8wekyb3d8bbwe!storeapp.exe", L"", 100, false},
+        // Real Win32 exe shortcut sharing the Store app's display name -> keep distinct entry.
+        {L"Store App", L"C:\\Start\\StoreAppWin32.lnk", L"", L"C:\\Program Files\\Vendor\\StoreApp\\StoreApp.exe", L"", 100, false},
+        // Unseen packaged AUMID in target -> keep first, deduplicate second via seenAumids.
+        {L"New Bridged", L"C:\\Start\\NewBridged.lnk", L"", L"Vendor.NewBridged_1234!Main.exe", L"", 100, false},
+        {L"New Bridged", L"C:\\Desktop\\NewBridged.lnk", L"", L"VENDOR.NEWBRIDGED_1234!MAIN.EXE", L"", 200, false},
+    };
+
+    const bool added = atrium::MergeStartMenuShortcuts(apps, shortcuts, &atrium::AppCatalog::IsLaunchable);
+    EXPECT_TRUE(added);
+    ASSERT_EQ(apps.size(), 4u) << "must skip packaged AUMID duplicate while preserving same-name Win32 exe and first unseen packaged target";
+    EXPECT_EQ(apps[2].id, L"C:\\Start\\StoreAppWin32.lnk");
+    EXPECT_EQ(apps[3].id, L"C:\\Start\\NewBridged.lnk");
+
+    // Also verify non-.exe AUMID in target is deduplicated against seenAumids using real AppCatalog::IsLaunchable.
+    const std::vector<atrium::CatalogApp> nonExeAumidShortcuts{
+        {L"Packaged Only", L"C:\\Desktop\\PackagedOnly.lnk", L"", L"vendor.packaged_8wekyb3d8bbwe!app", L"", 100, false},
+        {L"New Packaged Only", L"C:\\Start\\NewPackagedOnly.lnk", L"", L"Vendor.NewPackaged_8wekyb3d8bbwe!App", L"", 100, false},
+    };
+    EXPECT_TRUE(atrium::MergeStartMenuShortcuts(apps, nonExeAumidShortcuts, &atrium::AppCatalog::IsLaunchable));
+    ASSERT_EQ(apps.size(), 5u) << "unseen non-.exe packaged AUMID shortcut must pass AppCatalog::IsLaunchable while seen one is deduplicated";
+    EXPECT_EQ(apps[4].id, L"C:\\Start\\NewPackagedOnly.lnk");
+}
+
+TEST(AppCatalogRulesTest, DeduplicateCatalogAppsAndLongPathHelper)
+{
+    std::vector<atrium::CatalogApp> apps{
+        // Duplicate (name, target, args): second entry has non-empty aumid and must win.
+        {L"WeChat", L"C:\\ProgramData\\Start\\WeChat.lnk", L"", L"C:\\Program Files\\Tencent\\WeChat\\WeChat.exe", L"", 0, false},
+        {L"wechat", L"Tencent.WeChat", L"Tencent.WeChat", L"c:/program files/tencent/wechat/wechat.exe", L" --source-shortcut-location=start-menu ", 0, false},
+        // Duplicate where first already has aumid -> keep first.
+        {L"Editor", L"Vendor.Editor", L"Vendor.Editor", L"C:\\Apps\\Editor\\editor.exe", L"", 0, false},
+        {L"Editor", L"C:\\Start\\Editor.lnk", L"", L"C:\\Apps\\Editor\\editor.exe", L"", 0, false},
+        // Different names sharing the exact same launcher exe and empty args -> keep both.
+        {L"Tool Alpha", L"C:\\Start\\Alpha.lnk", L"", L"C:\\Tools\\launcher.exe", L"", 0, false},
+        {L"Tool Beta", L"C:\\Start\\Beta.lnk", L"", L"C:\\Tools\\launcher.exe", L"", 0, false},
+        // Same name and target with distinct args -> keep both.
+        {L"Browser", L"C:\\Start\\Profile1.lnk", L"", L"C:\\Apps\\browser.exe", L"--profile=1", 0, false},
+        {L"Browser", L"C:\\Start\\Profile2.lnk", L"", L"C:\\Apps\\browser.exe", L"--profile=2", 0, false},
+        // Packaged app with empty target -> untouched.
+        {L"Settings", L"windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", L"", L"", L"", 0, false},
+    };
+
+    atrium::DeduplicateCatalogApps(apps);
+    ASSERT_EQ(apps.size(), 7u);
+    EXPECT_EQ(apps[0].aumid, L"Tencent.WeChat") << "duplicate collapses preferring non-empty aumid";
+    EXPECT_EQ(apps[1].id, L"Vendor.Editor") << "keeps first entry when it already has aumid";
+    EXPECT_EQ(apps[2].name, L"Tool Alpha") << "different names sharing a launcher exe stay separate";
+    EXPECT_EQ(apps[3].name, L"Tool Beta") << "different names sharing a launcher exe stay separate";
+    EXPECT_EQ(apps[4].args, L"--profile=1");
+    EXPECT_EQ(apps[5].args, L"--profile=2");
+    EXPECT_EQ(apps[6].name, L"Settings");
+
+    EXPECT_EQ(atrium::CanonicalizeExistingLongPath(L"Vendor.App!Id"), L"Vendor.App!Id") << "non-filesystem path stays unchanged";
+    EXPECT_EQ(atrium::CanonicalizeExistingLongPath(L"C:\\Program Files\\App\\app.exe"), L"C:\\Program Files\\App\\app.exe")
+        << "path without tilde stays unchanged";
+    EXPECT_EQ(atrium::CanonicalizeExistingLongPath(L"C:\\NONEXI~1\\missing_12345.exe"), L"C:\\NONEXI~1\\missing_12345.exe")
+        << "missing 8.3 path falls back to original path";
+}
+
 TEST(AppCatalogRulesTest, PinIdentityAndEmbeddedIcons)
 {
     // #156: AppCatalog::PinFor preserves aumid alongside desktop exe target/args.
@@ -301,6 +369,57 @@ TEST(AppCatalogRulesTest, StartLayoutCacheRoundTripAndValidation)
         false, stamp10, parsed));
     EXPECT_FALSE(atrium::ParseStartLayoutCache(
         atrium::SerializeStartLayoutCache(false, stamp10, L"<LayoutModificationTemplate>A & B</LayoutModificationTemplate>"), false, stamp10, parsed));
+}
+
+TEST(AppCatalogRulesTest, CatalogFileLocationCandidateAndCustomTileDisposition)
+{
+    using namespace atrium;
+    const CatalogApp desktop{L"Tool", L"C:\\Start\\Tool.lnk", L"", L"C:\\Tools\\tool.exe", L""};
+    EXPECT_EQ(CatalogFileLocationCandidate(desktop), L"C:\\Tools\\tool.exe") << "prefers filesystem target over shortcut id";
+
+    const CatalogApp shortcutOnly{L"Tool", L"C:\\Start\\Tool.lnk", L"", L"", L""};
+    EXPECT_EQ(CatalogFileLocationCandidate(shortcutOnly), L"C:\\Start\\Tool.lnk") << "falls back to filesystem id when target is empty";
+
+    const CatalogApp uncApp{L"Share Tool", L"\\\\nas\\apps\\tool.lnk", L"", L"\\\\nas\\apps\\tool.exe", L""};
+    EXPECT_EQ(CatalogFileLocationCandidate(uncApp), L"\\\\nas\\apps\\tool.exe") << "recognises UNC target without filesystem I/O";
+
+    const CatalogApp packaged{L"Notepad", L"Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", L"", L"", L""};
+    EXPECT_TRUE(CatalogFileLocationCandidate(packaged).empty()) << "packaged AUMID has no file location";
+
+    CatalogApp controlPanel{L"Sound", L"::{26EE0668-A00A-44D7-9371-BEB064C98683}", L"", L"shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}", L""};
+    controlPanel.searchOnly = true;
+    EXPECT_TRUE(CatalogFileLocationCandidate(controlPanel).empty()) << "Control Panel shell: target has no file location";
+
+    CatalogApp place{L"Downloads", L"shell:Downloads", L"", L"shell:Downloads", L""};
+    place.searchOnly = true;
+    EXPECT_TRUE(CatalogFileLocationCandidate(place).empty()) << "Windows shell: place has no file location";
+
+    CatalogApp setting{L"Display", L"system-setting:display", L"", L"ms-settings:display", L""};
+    setting.searchOnly = true;
+    EXPECT_TRUE(CatalogFileLocationCandidate(setting).empty()) << "ms-settings: URI has no file location";
+
+    CatalogApp adminTool{L"Registry Editor", L"C:\\Windows\\regedit.exe", L"", L"C:\\Windows\\regedit.exe", L""};
+    adminTool.searchOnly = true;
+    EXPECT_EQ(CatalogFileLocationCandidate(adminTool), L"C:\\Windows\\regedit.exe") << "system tool executable keeps file location";
+
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"Missing.App!Id", false, false, std::nullopt), CustomTileDisposition::Keep)
+        << "unloaded catalog keeps custom tiles until ready";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"C:\\Tools\\app.exe", false, false, std::nullopt), CustomTileDisposition::Keep)
+        << "unloaded catalog skips probing local paths";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", true, false, std::nullopt), CustomTileDisposition::Keep)
+        << "shell namespace CLSID stays without probing";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"Missing.App!Id", true, false, std::nullopt), CustomTileDisposition::Drop)
+        << "missing AUMID drops once catalog is loaded";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"\\\\nas\\share\\app.exe", true, true, std::nullopt), CustomTileDisposition::Keep)
+        << "remote UNC custom tile stays without probing";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"Z:\\share\\app.exe", true, true, std::nullopt), CustomTileDisposition::Keep)
+        << "remote mapped drive custom tile stays without probing";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"D:\\portable\\app.exe", true, false, std::nullopt), CustomTileDisposition::ProbeLocal)
+        << "uncached local custom tile queues async probe";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"D:\\portable\\app.exe", true, false, true), CustomTileDisposition::Keep)
+        << "confirmed existing local custom tile stays";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"D:\\portable\\app.exe", true, false, false), CustomTileDisposition::Drop)
+        << "confirmed missing local custom tile drops";
 }
 
 } // namespace

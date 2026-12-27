@@ -36,6 +36,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -180,9 +181,10 @@ struct HostIcon {
     std::wstring key;  // "guid:{...}" or "hwnd:<hwnd>:<uid>"
     HWND hwnd = nullptr;
     UINT uid = 0;
-    UINT callback = 0; // 0: the app takes no clicks
-    UINT version = 0;  // NOTIFYICON_VERSION; 0 for the oldest protocol
-    bool showTip = false; // NIF_SHOWTIP: a version 4 app wants the standard tooltip, no popup requests
+    UINT callback = 0;       // 0: the app takes no clicks
+    UINT version = 0;        // NOTIFYICON_VERSION; 0 for the oldest protocol
+    bool versionExplicit = false; // true once NIM_SETVERSION set `version`
+    bool showTip = false;    // NIF_SHOWTIP: a version 4 app wants the standard tooltip, no popup requests
     std::wstring tip;
     std::wstring exe;           // lower-case full path of the window's process
     std::wstring packageFamily; // lower-case MSIX package family name when known
@@ -251,6 +253,10 @@ template<class IconT> inline void ApplyHostOwnerAndResetStaleArtwork(IconT& icon
 {
     if (ApplyHostOwnerIdentity(icon.hwnd, icon.pid, icon.exe, icon.packageFamily, msgHwnd, livePid, didQuery, queriedPid, std::move(queriedExe),
                                std::move(queriedFamily))) {
+        icon.callback = 0;
+        icon.version = 0;
+        icon.versionExplicit = false;
+        icon.showTip = false;
         icon.image.reset();
         icon.imageVersion = 0;
         icon.imageIsFallback = false;
@@ -258,6 +264,40 @@ template<class IconT> inline void ApplyHostOwnerAndResetStaleArtwork(IconT& icon
         icon.flash = {};
         icon.flashUntil = 0;
     }
+}
+
+struct RememberedCallback {
+    HWND hwnd = nullptr;
+    DWORD pid = 0;
+    UINT callback = 0;
+};
+
+// Never overwrite a known non-zero callback with 0 when an app re-adds/modifies its icon (#592).
+inline void ApplyHostIconCallback(UINT& callback, UINT flags, UINT incoming)
+{
+    if ((flags & NIF_MESSAGE) && (incoming != 0 || callback == 0))
+        callback = incoming;
+}
+
+template<class RememberMap> inline void RememberHostCallback(RememberMap& remembered, const std::wstring& key, HWND hwnd, DWORD pid, UINT callback)
+{
+    if (callback != 0 && hwnd && pid != 0)
+        remembered[key] = {hwnd, pid, callback};
+}
+
+template<class RememberMap> inline void SyncRememberedHostCallback(RememberMap& remembered, const std::wstring& key, HWND hwnd, DWORD pid, UINT& callback)
+{
+    if (callback != 0) {
+        RememberHostCallback(remembered, key, hwnd, pid, callback);
+        return;
+    }
+    const auto it = remembered.find(key);
+    if (it == remembered.end())
+        return;
+    if (it->second.hwnd == hwnd && it->second.pid == pid && pid != 0)
+        callback = it->second.callback;
+    else
+        remembered.erase(it);
 }
 
 struct FallbackArtworkJob {
@@ -371,6 +411,37 @@ template<class IconMap> inline std::vector<FlashingTrayIcon> CollectFlashingIcon
     return out;
 }
 
+// Explorer's Shell_TrayWnd properties read by SHCore!GetDpiForShellUIComponent;
+// missing on the first Shell_TrayWnd makes it fall back to 96 DPI.
+inline constexpr const wchar_t* kTaskbarDpiProps[] = {
+    L"TaskbarDPI_AllTaskbars",
+    L"TaskbarDPI_NotificationArea",
+    L"TaskbarDPI_Deskband",
+};
+
+inline void MirrorTaskbarDpiProps(HWND target, HWND source)
+{
+    if (!target)
+        return;
+    for (const wchar_t* prop : kTaskbarDpiProps) {
+        const HANDLE want = source ? GetPropW(source, prop) : nullptr;
+        if (want == GetPropW(target, prop))
+            continue;
+        if (want)
+            SetPropW(target, prop, want);
+        else
+            RemovePropW(target, prop);
+    }
+}
+
+inline void RemoveTaskbarDpiProps(HWND target)
+{
+    if (!target)
+        return;
+    for (const wchar_t* prop : kTaskbarDpiProps)
+        RemovePropW(target, prop);
+}
+
 } // namespace tray
 
 class TrayHost {
@@ -477,6 +548,7 @@ private:
     mutable std::mutex mutex_;
     tray::TrayRestore restore_;
     std::map<std::wstring, HostIcon> icons_;
+    std::unordered_map<std::wstring, tray::RememberedCallback> rememberedCallbacks_;
     uint64_t nextAdded_ = 0, nextImage_ = 0;
     RECT anchor_{}, clicked_{}, hovered_{};
     std::wstring clickedKey_;

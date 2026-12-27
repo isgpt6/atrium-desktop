@@ -2,9 +2,11 @@
 #include "settings.h"
 #include "shell/displays.h"
 #include "shell/rustdesk_session.h"
+#include "shell/shell_taskbar.h"
 #include "shell/uu_session.h"
 #include "shell/system_chrome.h"
 #include "shell/task_model.h"
+#include "shell/task_split.h"
 #include "ui/notification_layout.h"
 #include "ui/desktop_widgets.h"
 #include "ui/widget_stacking.h"
@@ -325,6 +327,17 @@ TEST(DisplaySettingsTest, MenuBarMonochromeRoundTrip)
     EXPECT_TRUE(parsed.menuBarMonochrome);
 }
 
+TEST(DisplaySettingsTest, MenuBarAppsRunningOnlyDefaultsToShowingEveryPinnedApp)
+{
+    Settings settings, parsed;
+    EXPECT_FALSE(settings.menuBarAppsRunningOnly) << "kept apps show as shortcuts by default";
+    EXPECT_TRUE(Settings::FromJson(LR"({})", Settings{}, parsed) && !parsed.menuBarAppsRunningOnly) << "a missing key keeps the default";
+    settings.menuBarAppsRunningOnly = true;
+    EXPECT_TRUE(Settings::FromJson(settings.ToJson(), Settings{}, parsed) && parsed.menuBarAppsRunningOnly) << "survives a round trip";
+    EXPECT_TRUE(Settings::FromJson(LR"({})", settings, parsed) && parsed.menuBarAppsRunningOnly) << "a partial update keeps it";
+    EXPECT_TRUE(Settings::FromJson(LR"({"menuBarAppsRunningOnly":false})", settings, parsed) && !parsed.menuBarAppsRunningOnly) << "an explicit false is read";
+}
+
 TEST(DisplaySettingsTest, MenuBarItemsKeepTheirOrderAndTheSystemsEntries)
 {
     Settings parsed;
@@ -364,10 +377,26 @@ TEST(DisplaySettingsTest, StageDragMergeAndFlags)
     EXPECT_TRUE(defaults.imeBubble && Settings::FromJson(LR"({"imeBubble":false})", Settings{}, parsed) && !parsed.imeBubble &&
                 Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && !parsed.imeBubble)
         << "imeBubble is on by default, and off survives saving";
+    EXPECT_FALSE(defaults.imeBubbleWithBar) << "imeBubbleWithBar is off by default";
+    EXPECT_TRUE(Settings::FromJson(LR"({"imeBubbleWithBar":true})", Settings{}, parsed) && parsed.imeBubbleWithBar &&
+                Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && parsed.imeBubbleWithBar)
+        << "imeBubbleWithBar survives saving";
+    EXPECT_TRUE(Settings::FromJson(LR"({})", parsed, parsed) && parsed.imeBubbleWithBar) << "partial updates retain enabled imeBubbleWithBar";
     EXPECT_TRUE(defaults.barReserve && defaults.barFullscreenHide &&
                 Settings::FromJson(LR"({"barReserve":false,"barFullscreenHide":false})", Settings{}, parsed) && !parsed.barReserve &&
                 !parsed.barFullscreenHide && Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && !parsed.barReserve && !parsed.barFullscreenHide)
         << "barReserve and barFullscreenHide are on by default, and off survives saving";
+    EXPECT_TRUE(defaults.menuBarFullscreenHide && Settings::FromJson(LR"({"menuBarFullscreenHide":false})", Settings{}, parsed) &&
+                !parsed.menuBarFullscreenHide && Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && !parsed.menuBarFullscreenHide)
+        << "menuBarFullscreenHide is on by default, and off survives saving";
+    EXPECT_TRUE(defaults.menuBarAutoHide == L"never" && Settings::FromJson(LR"({"menuBarAutoHide":"fullscreen"})", Settings{}, parsed) &&
+                parsed.menuBarAutoHide == L"fullscreen" && Settings::FromJson(LR"({"menuBarAutoHide":"always"})", Settings{}, parsed) &&
+                parsed.menuBarAutoHide == L"always" && Settings::FromJson(LR"({"menuBarAutoHide":"__invalid__"})", Settings{}, parsed) &&
+                parsed.menuBarAutoHide == L"never" && Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && parsed.menuBarAutoHide == L"never")
+        << "menuBarAutoHide defaults to never, fullscreen/always survive saving, and bad values fall back to never";
+    EXPECT_TRUE(!defaults.menuBarDodge && Settings::FromJson(LR"({"menuBarDodge":true})", Settings{}, parsed) && parsed.menuBarDodge &&
+                Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && parsed.menuBarDodge)
+        << "menuBarDodge is off by default, and on survives saving";
     EXPECT_TRUE(defaults.windowPeek && Settings::FromJson(LR"({"windowPeek":false})", Settings{}, parsed) && !parsed.windowPeek &&
                 Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && !parsed.windowPeek)
         << "windowPeek is on by default, and off survives saving";
@@ -443,6 +472,19 @@ TEST(DisplaySettingsTest, ExtrasSettings)
                 parsed.nowPlayingMotion == L"normal" && parsed.nowPlayingAppMode == L"all" && parsed.nowPlayingApps.empty() && !parsed.showFolderStacks &&
                 parsed.folderStackLayout == L"fan" && parsed.folderStackMax == 8 && parsed.folderStacks.empty() && parsed.folderStackFiles.empty())
         << "old settings receive extras defaults";
+
+    EXPECT_TRUE(defaults.iconPack.empty() && Settings::FromJson(LR"({})", Settings{}, parsed) && parsed.iconPack.empty())
+        << "no icon pack is active by default and for old settings";
+    Settings pack;
+    pack.iconPack = L"My Pack";
+    EXPECT_TRUE(Settings::FromJson(pack.ToJson(), Settings{}, parsed) && parsed.iconPack == L"My Pack") << "an icon pack survives saving";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":"  MyPack  "})", Settings{}, parsed) && parsed.iconPack == L"MyPack") << "an icon pack id is trimmed";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":"../evil"})", Settings{}, parsed) && parsed.iconPack.empty()) << "an icon pack id cannot leave Icons";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":"a\\b"})", Settings{}, parsed) && parsed.iconPack.empty()) << "an icon pack id is one folder name";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":".."})", Settings{}, parsed) && parsed.iconPack.empty()) << "an icon pack id is never a parent folder";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":".hidden"})", Settings{}, parsed) && parsed.iconPack.empty()) << "an icon pack id never starts with a dot";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":false})", pack, parsed) && parsed.iconPack == pack.iconPack)
+        << "a malformed icon pack retains the current value";
 
     Settings custom;
     custom.showLaunchpad = false;
@@ -618,6 +660,33 @@ TEST(DisplaySettingsTest, TaskDistribution)
     EXPECT_TRUE(items[1].windows.size() == 2 && items[0].active) << "per-display filtering leaves the shared model intact";
 }
 
+TEST(DisplaySettingsTest, SplitPinsFollowLocalWindows)
+{
+    const auto primary = reinterpret_cast<HMONITOR>(INT_PTR(1)), other = reinterpret_cast<HMONITOR>(INT_PTR(2));
+    const HWND first = reinterpret_cast<HWND>(INT_PTR(11)), second = reinterpret_cast<HWND>(INT_PTR(22));
+    TaskItem app;
+    app.key = L"app";
+    app.running = app.pinned = true;
+    app.badge = 3;
+    app.windows = {first, second};
+    const auto split = SplitTaskWindows({app}, [](HWND w) { return reinterpret_cast<uintptr_t>(w); }, [](HWND) { return L""; });
+    auto shown = TaskItemsForDisplay(split, L"window", false, other, first, [&](HWND) { return primary; });
+    ASSERT_EQ(shown.size(), 1u);
+    EXPECT_EQ(shown.front().key, app.key);
+    EXPECT_FALSE(shown.front().running);
+    EXPECT_EQ(shown.front().badge, 3);
+    shown = TaskItemsForDisplay(split, L"window", false, other, second, [&](HWND w) { return w == first ? primary : other; });
+    ASSERT_EQ(shown.size(), 1u);
+    EXPECT_EQ(shown.front().windows, std::vector<HWND>{second});
+    EXPECT_TRUE(shown.front().active && shown.front().running);
+    EXPECT_EQ(shown.front().badge, 3);
+    EXPECT_EQ(TaskItemsForDisplay(split, L"window", false, other, second, [&](HWND) { return other; }).size(), 2u);
+    app.windows.clear();
+    const auto tray = TaskItemsForDisplay({app}, L"window", false, other, nullptr, [&](HWND) { return primary; });
+    ASSERT_EQ(tray.size(), 1u);
+    EXPECT_TRUE(tray.front().running);
+}
+
 TEST(DisplaySettingsTest, FullscreenCoverage)
 {
     auto* const primary = reinterpret_cast<HMONITOR>(INT_PTR(1));
@@ -742,6 +811,45 @@ TEST(DisplaySettingsTest, TaskbarReshowGuard)
     for (ULONGLONG i = 0; i < 7; ++i)
         EXPECT_FALSE(guard.Record(9000 + i * 350)) << "spread-out re-shows stay below threshold";
     EXPECT_TRUE(!guard.Record(12000) && !guard.ShouldBackOff(12000)) << "evicting events older than 2000ms avoids false trip";
+
+    // Single layout-pass micro-bursts (< 40ms) coalesce into one recorded show.
+    TaskbarReshowGuard burst;
+    EXPECT_FALSE(burst.Record(10000));
+    for (ULONGLONG dt = 0; dt < TaskbarReshowGuard::kCoalesceMs; dt += 5)
+        EXPECT_FALSE(burst.Record(10000 + dt)) << "events within 40ms of the last recorded show coalesce";
+    EXPECT_FALSE(burst.ShouldBackOff(10039));
+    for (ULONGLONG i = 1; i < 7; ++i)
+        EXPECT_FALSE(burst.Record(10000 + i * TaskbarReshowGuard::kCoalesceMs)) << "events 40ms apart count as distinct shows";
+    EXPECT_TRUE(burst.Record(10000 + 7 * TaskbarReshowGuard::kCoalesceMs)) << "eighth distinct show at 40ms spacing trips backoff";
+    EXPECT_TRUE(burst.ShouldBackOff(10000 + 7 * TaskbarReshowGuard::kCoalesceMs));
+    burst.Reset();
+    EXPECT_FALSE(burst.Record(10280)) << "Reset clears lastRecorded_ so an immediate show starts a fresh count";
+    EXPECT_FALSE(burst.ShouldBackOff(10280));
+
+    // Sustained rapid re-shows (e.g. every 25ms) still trip backoff because coalesced events do not slide lastRecorded_.
+    TaskbarReshowGuard sustained;
+    bool tripped = false;
+    for (ULONGLONG i = 0; i < 20; ++i)
+        tripped = tripped || sustained.Record(20000 + i * 25);
+    EXPECT_TRUE(tripped && sustained.ShouldBackOff(20475)) << "genuine sustained re-show loop still trips backoff";
+}
+
+TEST(DisplaySettingsTest, TrayNotifyForwardGrace)
+{
+    const ULONGLONG saved = g_lastTrayNotifyForwardAt.exchange(0, std::memory_order_acq_rel);
+    EXPECT_FALSE(InTrayNotifyForwardGrace(0)) << "zero forward timestamp is never in grace";
+    EXPECT_FALSE(InTrayNotifyForwardGrace(1000)) << "fresh state before any forward is not in grace";
+
+    g_lastTrayNotifyForwardAt.store(5000, std::memory_order_release);
+    EXPECT_FALSE(InTrayNotifyForwardGrace(4999)) << "timestamp before forward is not in grace";
+    EXPECT_TRUE(InTrayNotifyForwardGrace(5000)) << "exact forward timestamp is in grace";
+    EXPECT_TRUE(InTrayNotifyForwardGrace(5349)) << "within default 350ms window is in grace";
+    EXPECT_FALSE(InTrayNotifyForwardGrace(5350)) << "default 350ms grace expires at +350ms";
+    EXPECT_TRUE(InTrayNotifyForwardGrace(5350, 500)) << "custom grace window is honored";
+    EXPECT_FALSE(InTrayNotifyForwardGrace(5500, 500)) << "custom grace window expires at boundary";
+    EXPECT_FALSE(InTrayNotifyForwardGrace(5000, 0)) << "zero grace window is never active";
+
+    g_lastTrayNotifyForwardAt.store(saved, std::memory_order_release);
 }
 
 TEST(DisplaySettingsTest, NotificationLayout)

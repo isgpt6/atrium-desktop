@@ -89,11 +89,23 @@ public sealed partial class MainWindow
     {
         if (_page == 8 && index != 8) StopDesignAnimations();
         if (index != MaterialPage) ReturnLent(); // its page shows the stage lent to the material page
-        _page = index;
-        for (int i = 0; i < _mains.Length; i++)
+        if (_page != index)
         {
-            _mains[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
-            if (_sides[i] is { } side) side.Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+            _mains[_page].Visibility = Visibility.Collapsed;
+            if (_sides[_page] is { } previous) previous.Visibility = Visibility.Collapsed;
+        }
+        _page = index;
+        _mains[index].Visibility = Visibility.Visible;
+        if (SideFor(index) is { } side)
+        {
+            LoadExtras();
+            if (side.Parent == null)
+            {
+                if (!_windowLoaded) Loc.Localize(side);
+                InspectorStack.Children.Add(side);
+                ContinuousCorners.Install(side);
+            }
+            side.Visibility = Visibility.Visible;
         }
         PageTitle.Text = PageTitles[index];
         HeroBlock.Visibility = HeroShown(index) ? Visibility.Visible : Visibility.Collapsed;
@@ -115,6 +127,7 @@ public sealed partial class MainWindow
         UpdateHero();
         UpdateCustomSwatch();
         if (_page == 3) ShowNotifyPreview(false);
+        if (fromLoad && _page == IconPackPage) RefreshIconPacks(); // the settings arrived after the page was built
         if (fromLoad && _page == 4) { ShowWidgetMap(); RefreshGallery(); }
         if (_page == MaterialPage && _materialSurface == MaterialSurface.Widgets) ShowWidgetMap(); // its glass follows the material
         if (MaterialScenePage >= 0) ShowModulePreview(MaterialScenePage);
@@ -139,7 +152,11 @@ public sealed partial class MainWindow
             else RefreshGallery();
             ShowWidgetMap();
         }
-        if (_mains[index] == MainNotify) ShowNotifyPreview(true);
+        if (_mains[index] == MainNotify)
+        {
+            LoadSourceIcons();
+            ShowNotifyPreview(true);
+        }
         if (_mains[index] == MainStatus)
         {
             if (ModuleGallery.Children.Count == 0) BuildModuleGallery();
@@ -148,6 +165,7 @@ public sealed partial class MainWindow
         if (_mains[index] == MainStage) ShowStagePreview(true);
         if (_mains[index] == MainDisplays) RefreshDisplays();
         if (_mains[index] == MainSystem) EnsureAdminCard();
+        if (index == IconPackPage) RefreshIconPacks();
         if (_mains[index] == MainMenuBar) RefreshMenuBarPreview();
         if (index >= 10) EnterModulePage(index);
         else LeaveModulePages();
@@ -157,11 +175,9 @@ public sealed partial class MainWindow
         // one being shown now, so a language switch does not wait for a restart.
         Loc.Localize(_mains[index]);
         if (_sides[index] is { } pageSide) Loc.Localize(pageSide);
-        Loc.Localize(InspectorStack);
-        Loc.Localize(FoldedInspector);
         CenterScroll.ChangeView(null, 0, null, true);
         InspectorScroll.ChangeView(null, 0, null, true);
-        if (HeroShown(index)) UpdateHero();
+        if (index != MaterialPage && HeroShown(index)) UpdateHero();
         if (index == 0) UpdateCustomSwatch();
         AnimateIn(_mains[index]);
         if (_sides[index] is { } shown) AnimateIn(shown);
@@ -259,16 +275,21 @@ public sealed partial class MainWindow
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        // Let AppWindow finish a normal close. Calling Window.Close synchronously from
+        // its own Closing callback can tear down the WinUI window while it is still dispatching.
+        if (!_closePending && !_coreChanging && _dialog == null && !_session.HasUnsavedChanges && _restartUpdate == null)
+            return;
         args.Cancel = true;
         await CloseRequestedAsync();
     }
 
     // Window.Close does not raise AppWindow.Closing. Both the title-bar close
     // and update button explicitly use the same save/exit path before calling it.
-    private async Task CloseRequestedAsync()
+    private async Task CloseRequestedAsync(bool quitCore = false)
     {
         if (_closePending) return;
         if (_coreChanging) { _closeAfterCore = true; return; }
+        if (quitCore && (_session.HasUnsavedChanges || _dialog != null)) Activate();
         if (_dialog != null) // a close while a dialog is up dismisses the dialog
         {
             _dialog.Hide();
@@ -304,6 +325,7 @@ public sealed partial class MainWindow
                     return;
                 }
             }
+            if (quitCore) await _client.QuitCoreAsync();
             _client.Dispose(); // the core reverts any unsaved preview on disconnect
             Close();
         }

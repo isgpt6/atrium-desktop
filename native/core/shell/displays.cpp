@@ -1,13 +1,19 @@
 #include "displays.h"
 #include "shell/games.h"
 #include "shell/task_model.h"
+#include "shell/task_split.h"
 #include "win32_path.h"
 
 #include <dwmapi.h>
+#include <setupapi.h>
 #include <shellapi.h>
+#include <shellscalingapi.h>
 
 #include <algorithm>
 #include <array>
+#include <map>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace atrium {
 
@@ -238,6 +244,178 @@ bool CoversMonitor(HWND window, const RECT& r)
            r.right >= mi.rcMonitor.right && r.bottom >= mi.rcMonitor.bottom;
 }
 
+namespace {
+
+bool HasMonitorSerial(const std::vector<BYTE>& edid)
+{
+    if (edid.size() < 128)
+        return false;
+    DWORD serial = 0;
+    memcpy(&serial, edid.data() + 12, sizeof(serial));
+    if (serial && serial != MAXDWORD)
+        return true;
+    // Some panels carry a serial only in a text descriptor in the base block.
+    for (size_t i = 54; i < 126; i += 18) {
+        if (edid[i] || edid[i + 1] || edid[i + 2] || edid[i + 3] != 0xff)
+            continue;
+        for (size_t j = i + 5; j < i + 18; ++j)
+            if (edid[j] > ' ' && edid[j] != '0')
+                return true;
+    }
+    return false;
+}
+
+} // namespace
+
+std::vector<BYTE> MonitorIdentity(const std::wstring& interfacePath)
+{
+    // Ask SetupAPI for the device behind the saved interface, without parsing its opaque path.
+    HDEVINFO set = SetupDiCreateDeviceInfoList(nullptr, nullptr);
+    if (set == INVALID_HANDLE_VALUE)
+        return {};
+    std::vector<BYTE> edid;
+    SP_DEVICE_INTERFACE_DATA iface{sizeof(iface)};
+    if (SetupDiOpenDeviceInterfaceW(set, interfacePath.c_str(), 0, &iface)) {
+        SP_DEVINFO_DATA device{sizeof(device)};
+        // The size query populates device even though no path buffer was supplied.
+        SetupDiGetDeviceInterfaceDetailW(set, &iface, nullptr, 0, nullptr, &device);
+        HKEY key = SetupDiOpenDevRegKey(set, &device, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_QUERY_VALUE);
+        if (key != INVALID_HANDLE_VALUE) {
+            DWORD size = 0;
+            if (RegGetValueW(key, nullptr, L"EDID", RRF_RT_REG_BINARY, nullptr, nullptr, &size) == ERROR_SUCCESS && size) {
+                edid.resize(size);
+                if (RegGetValueW(key, nullptr, L"EDID", RRF_RT_REG_BINARY, nullptr, edid.data(), &size) != ERROR_SUCCESS || !HasMonitorSerial(edid))
+                    edid.clear();
+            }
+            RegCloseKey(key);
+        }
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return edid;
+}
+
+std::wstring MonitorHardwareId(std::wstring_view interfacePath)
+{
+    constexpr std::wstring_view kPrefix = L"DISPLAY";
+    for (size_t pos = 0; pos + kPrefix.size() + 2 <= interfacePath.size(); ++pos) {
+        if (pos > 0) {
+            const wchar_t prev = interfacePath[pos - 1];
+            if (prev != L'\\' && prev != L'/' && prev != L'#')
+                continue;
+        }
+        if (!EqualsIgnoreCase(interfacePath.substr(pos, kPrefix.size()), kPrefix))
+            continue;
+        const wchar_t sep = interfacePath[pos + kPrefix.size()];
+        if (sep != L'#' && sep != L'\\')
+            continue;
+        const size_t start = pos + kPrefix.size() + 1;
+        const size_t end = interfacePath.find_first_of(L"#\\", start);
+        if (end == std::wstring_view::npos || end <= start)
+            return {};
+        std::wstring hwid(interfacePath.substr(start, end - start));
+        for (wchar_t& ch : hwid)
+            if (ch >= L'a' && ch <= L'z')
+                ch = wchar_t(ch - (L'a' - L'A'));
+        if (hwid.empty() || hwid == L"DEFAULT_MONITOR")
+            return {};
+        return hwid;
+    }
+    return {};
+}
+
+namespace {
+
+bool AreEdidsCompatible(const std::vector<BYTE>& a, const std::vector<BYTE>& b) { return a.empty() || b.empty() || a == b; }
+
+template<class Key, class KeyFn> std::map<Key, std::vector<std::wstring>> BucketDisplayIds(const std::vector<std::wstring>& ids,
+                                                                                           const std::unordered_set<std::wstring>* excluded, const KeyFn& keyOf)
+{
+    std::map<Key, std::vector<std::wstring>> buckets;
+    for (const std::wstring& id : ids) {
+        if (excluded && excluded->contains(id))
+            continue;
+        if (decltype(auto) key = keyOf(id); !key.empty())
+            buckets[std::forward<decltype(key)>(key)].push_back(id);
+    }
+    return buckets;
+}
+
+template<class Key, class CompatibilityFn>
+void CollectUniqueDisplayRebinds(const std::map<Key, std::vector<std::wstring>>& savedByKey, const std::map<Key, std::vector<std::wstring>>& onlineByKey,
+                                 std::unordered_set<std::wstring>& occupiedOnline, std::unordered_set<std::wstring>* matchedOffline,
+                                 std::vector<std::pair<std::wstring, std::wstring>>& rebinds, const CompatibilityFn& isCompatible)
+{
+    for (const auto& [key, sources] : savedByKey) {
+        const auto target = onlineByKey.find(key);
+        if (sources.size() != 1 || target == onlineByKey.end() || target->second.size() != 1)
+            continue;
+        const std::wstring& src = sources.front();
+        const std::wstring& dst = target->second.front();
+        if (occupiedOnline.contains(dst) || !isCompatible(src, dst))
+            continue;
+        rebinds.emplace_back(src, dst);
+        if (matchedOffline)
+            matchedOffline->insert(src);
+        occupiedOnline.insert(dst);
+    }
+}
+
+} // namespace
+
+std::vector<std::pair<std::wstring, std::wstring>> PlanDisplayIdRebinds(const std::vector<std::wstring>& savedIds, const std::vector<std::wstring>& onlineIds,
+                                                                        const std::function<std::vector<BYTE>(const std::wstring&)>& identity)
+{
+    std::vector<std::wstring> uniqueOnline;
+    std::unordered_set<std::wstring> onlineSet;
+    for (const std::wstring& id : onlineIds) {
+        if (!id.empty() && onlineSet.insert(id).second)
+            uniqueOnline.push_back(id);
+    }
+    if (uniqueOnline.empty())
+        return {};
+
+    std::vector<std::wstring> offline;
+    std::unordered_set<std::wstring> offlineSet;
+    std::unordered_set<std::wstring> occupiedOnline;
+    for (const std::wstring& id : savedIds) {
+        if (id.empty())
+            continue;
+        if (onlineSet.contains(id))
+            occupiedOnline.insert(id);
+        else if (offlineSet.insert(id).second)
+            offline.push_back(id);
+    }
+    if (offline.empty() || occupiedOnline.size() == uniqueOnline.size())
+        return {};
+
+    // Query SetupAPI at most once per unique display path.
+    std::unordered_map<std::wstring, std::vector<BYTE>> idCache;
+    idCache.reserve(offline.size() + uniqueOnline.size());
+    auto lookupIdentity = [&](const std::wstring& id) -> const std::vector<BYTE>& {
+        auto [it, inserted] = idCache.try_emplace(id);
+        if (inserted && identity)
+            it->second = identity(id);
+        return it->second;
+    };
+
+    std::vector<std::pair<std::wstring, std::wstring>> rebinds;
+    std::unordered_set<std::wstring> matchedOffline;
+
+    // Tier 1: exact non-empty EDID identity (with serial), counting all online displays for ambiguity.
+    const auto savedByEdid = BucketDisplayIds<std::vector<BYTE>>(offline, nullptr, lookupIdentity);
+    const auto onlineByEdid = BucketDisplayIds<std::vector<BYTE>>(uniqueOnline, nullptr, lookupIdentity);
+    CollectUniqueDisplayRebinds(savedByEdid, onlineByEdid, occupiedOnline, &matchedOffline, rebinds,
+                                [](const std::wstring&, const std::wstring&) { return true; });
+
+    // Tier 2: 1-to-1 MonitorHardwareId fallback for zero-serial eDP / purged / MUX-switched paths.
+    const auto savedByHwid = BucketDisplayIds<std::wstring>(offline, &matchedOffline, MonitorHardwareId);
+    const auto onlineByHwid = BucketDisplayIds<std::wstring>(uniqueOnline, nullptr, MonitorHardwareId);
+    CollectUniqueDisplayRebinds(savedByHwid, onlineByHwid, occupiedOnline, nullptr, rebinds,
+                                [&](const std::wstring& src, const std::wstring& dst) { return AreEdidsCompatible(lookupIdentity(src), lookupIdentity(dst)); });
+
+    return rebinds;
+}
+
 std::vector<DisplayInfo> ConnectedDisplays()
 {
     std::vector<DisplayInfo> displays;
@@ -330,6 +508,74 @@ bool TilesFill(const std::vector<RECT>& tiles, const RECT& work, int slack)
     return true;
 }
 
+bool ShouldSkipCoverWindow(HWND window, DWORD selfPid)
+{
+    if (!IsWindowVisible(window) || IsIconic(window))
+        return true;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (pid == selfPid)
+        return true;
+    BOOL cloaked = FALSE;
+    DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+    if (cloaked)
+        return true;
+    wchar_t cls[64] = {};
+    GetClassNameW(window, cls, 64);
+    return wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 || wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0;
+}
+
+bool WindowCoversMonitorTileOrFrame(HWND window, HMONITOR monitor, const RECT& boundsMonitor, const RECT& workRect, std::vector<RECT>& tiles)
+{
+    const HMONITOR windowMonitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    if (windowMonitor != monitor)
+        return false;
+    RECT frame{};
+    if (!GetWindowRect(window, &frame))
+        return false;
+    const std::optional<bool> covered = WindowCoverOnMonitor(windowMonitor, frame, IsZoomed(window) != FALSE, monitor, boundsMonitor);
+    if (!covered)
+        return false;
+    if (*covered)
+        return true;
+    // Snapped side by side, the windows fill the screen as a maximized one does.
+    RECT bounds = frame; // without the invisible resize borders
+    DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds));
+    const int slack = MulDiv(8, int(GetDpiForWindow(window)), 96);
+    if (IsTile(bounds, workRect, slack)) {
+        tiles.push_back(bounds);
+        return TilesFill(tiles, workRect, slack);
+    }
+    return false;
+}
+
+bool TryGetWindowExtendedOrRect(HWND window, RECT& out)
+{
+    return SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &out, sizeof(out))) || GetWindowRect(window, &out);
+}
+
+RECT EffectiveDodgeBounds(HWND window, const RECT& bounds)
+{
+    if (!window || !IsZoomed(window))
+        return bounds;
+    const HMONITOR mon = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    if (!mon || !GetMonitorInfoW(mon, &mi))
+        return bounds;
+    UINT dpiX = 96, dpiY = 96;
+    if (FAILED(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) || dpiX == 0) {
+        const UINT winDpi = GetDpiForWindow(window);
+        dpiX = dpiY = winDpi ? winDpi : 96;
+    }
+    const UINT effY = dpiY ? dpiY : dpiX;
+    // Cap at 14 DIP so an extreme custom BorderWidth registry tweak can never swallow the 24 DIP MenuBar.
+    const LONG maxX = std::max<LONG>(0, MulDiv(14, int(std::min<UINT>(dpiX, 960)), 96));
+    const LONG maxY = std::max<LONG>(0, MulDiv(14, int(std::min<UINT>(effY, 960)), 96));
+    const LONG padX = std::clamp<LONG>(LONG(GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpiX)) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpiX) + 2, 0, maxX);
+    const LONG padY = std::clamp<LONG>(LONG(GetSystemMetricsForDpi(SM_CYSIZEFRAME, effY)) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, effY) + 2, 0, maxY);
+    return ClampZoomedDodgeBounds(bounds, mi.rcWork, mi.rcMonitor, true, padX, padY);
+}
+
 bool AtDisplayEdge(BarEdge edge, POINT pointer, const RECT& bounds, LONG margin)
 {
     if (margin <= 0 || !PtInRect(&bounds, pointer))
@@ -363,6 +609,13 @@ bool FullScreenInFront(HMONITOR monitor)
     if (!fills && MonitorFromWindow(root, MONITOR_DEFAULTTONULL) != monitor)
         return false;
     return IsFullscreenGameWindow(root, monitor) || fills;
+}
+
+bool GameOrExclusiveInFront(HMONITOR monitor)
+{
+    if (!monitor)
+        return false;
+    return GameInFront(monitor) || IsExclusiveD3dOnMonitor(monitor);
 }
 
 bool BlocksEdgeReveal(HMONITOR monitor)
@@ -505,18 +758,32 @@ bool FillsScreen(HWND window)
 std::vector<TaskItem> TaskItemsForDisplay(const std::vector<TaskItem>& items, const std::wstring& mode, bool primary, HMONITOR monitor, HWND foreground,
                                           const std::function<HMONITOR(HWND)>& monitorOf)
 {
-    auto result = items;
     if (!FilterTasksOnDisplay(mode, primary))
-        return result;
+        return items;
+    std::vector<TaskItem> result;
+    result.reserve(items.size());
     // Keep pins, but restrict running dots, previews and active state to this display.
-    for (TaskItem& item : result) {
+    for (const TaskItem& original : items) {
+        TaskItem item = original;
         const bool hadWindows = !item.windows.empty();
         std::erase_if(item.windows, [&](HWND window) { return monitorOf(window) != monitor; });
         item.active = std::ranges::find(item.windows, foreground) != item.windows.end();
-        if (hadWindows && item.windows.empty())
-            item.attention = false;
+        const size_t suffix = item.key.find(kWindowKeySep);
+        if (item.windows.empty()) {
+            if (!item.pinned || suffix != std::wstring::npos)
+                continue;
+            if (hadWindows)
+                item.running = item.attention = false; // preserve tray-only apps
+        } else if (suffix != std::wstring::npos && !result.empty() && result.back().windows.empty() &&
+                   std::wstring_view(item.key).substr(0, suffix) == result.back().key) {
+            // The first split window was on another screen. Let the first local
+            // window take its pin and badge instead of leaving an empty duplicate.
+            item.key.resize(suffix);
+            item.badge = result.back().badge;
+            result.pop_back();
+        }
+        result.push_back(std::move(item));
     }
-    std::erase_if(result, [](const TaskItem& item) { return !item.pinned && item.windows.empty(); });
     return result;
 }
 

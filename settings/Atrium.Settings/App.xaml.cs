@@ -39,6 +39,7 @@ public partial class App : Application
     internal const string WindowProp = "Atrium.Settings.Window";
     internal const uint OpenPageMessage = 0x8000 + 31;
     internal const uint CloseForUninstallMessage = 0x8000 + 32;
+    internal const uint QuitFromMenuMessage = 0x8000 + 33;
 
     public static string WindowTitle => Loc.T("Atrium Settings");
     internal static MainWindow? CurrentWindow { get; private set; }
@@ -186,6 +187,9 @@ public partial class App : Application
             "launchpad" => 17,
             "menubar" => 18,
             "spotlight" => 19,
+            "sidebar" => 20,
+            "icons" => 21,
+            "desktop" => 22,
             "ime" => 14,
             _ => null,
         };
@@ -203,7 +207,7 @@ public partial class App : Application
         }
         BringToForeground(other);
         if (PageFromArgs(Environment.GetCommandLineArgs()) is int page)
-            PostMessage(other, OpenPageMessage, (UIntPtr)page, IntPtr.Zero);
+            PostMessage(other, OpenPageMessage, (UIntPtr)page, WidgetTarget.FromArgs(Environment.GetCommandLineArgs()));
     }
 
     // Brings the window to the front even when Windows would refuse a background process the foreground:
@@ -323,6 +327,7 @@ public partial class App : Application
         var filter = new ChangeFilterStruct { Size = (uint)Marshal.SizeOf<ChangeFilterStruct>() };
         _ = ChangeWindowMessageFilterEx(hwnd, OpenPageMessage, MsgFltAllow, ref filter);
         _ = ChangeWindowMessageFilterEx(hwnd, CloseForUninstallMessage, MsgFltAllow, ref filter);
+        _ = ChangeWindowMessageFilterEx(hwnd, QuitFromMenuMessage, MsgFltAllow, ref filter);
     }
 
     internal static void SignalStartupReady(bool coreReady)

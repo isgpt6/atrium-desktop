@@ -17,6 +17,7 @@
 #include <memory>
 #include <ranges>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -579,6 +580,9 @@ TEST(TrayMatchTest, HostedArtworkPriorityAndOwnerIdentity)
     hostRec.imageVersion = 42;
     hostRec.imageIsFallback = true;
     hostRec.fallbackAttemptedKey = L"c:\\old\\a.exe\nfam.old";
+    hostRec.version = NOTIFYICON_VERSION_4;
+    hostRec.versionExplicit = true;
+    hostRec.showTip = true;
     atrium::tray::ApplyHostOwnerAndResetStaleArtwork(hostRec, h2, 20, true, 20, L"c:\\new\\b.exe", L"fam.new");
     EXPECT_EQ(hostRec.hwnd, h2) << "same-GUID owner change clears stale fallback image, version, and attempted marker";
     EXPECT_EQ(hostRec.pid, 20u) << "same-GUID owner change clears stale fallback image, version, and attempted marker";
@@ -587,6 +591,9 @@ TEST(TrayMatchTest, HostedArtworkPriorityAndOwnerIdentity)
     EXPECT_EQ(hostRec.imageVersion, 0u) << "same-GUID owner change clears stale fallback image, version, and attempted marker";
     EXPECT_FALSE(hostRec.imageIsFallback) << "same-GUID owner change clears stale fallback image, version, and attempted marker";
     EXPECT_TRUE(hostRec.fallbackAttemptedKey.empty()) << "same-GUID owner change clears stale fallback image, version, and attempted marker";
+    EXPECT_EQ(hostRec.version, 0u) << "same-GUID owner change clears stale protocol version";
+    EXPECT_FALSE(hostRec.versionExplicit) << "same-GUID owner change clears explicit protocol version flag";
+    EXPECT_FALSE(hostRec.showTip) << "same-GUID owner change clears stale showTip flag";
 }
 
 TEST(TrayMatchTest, FallbackArtworkQueueCapAndEvictionConvergence)
@@ -733,6 +740,39 @@ TEST(TrayMatchTest, OverflowSupplementAndTitleRules)
     EXPECT_EQ(Title(L" \r\n Steam \r\n status"), L"Steam") << "tooltip first line";
 }
 
+TEST(TrayMatchTest, DockSkipsDeadOwnersAndButtonlessPackageRecords)
+{
+    const std::wstring exe = L"c:\\apps\\client.exe";
+    std::vector<atrium::TrayIcon> icons(1);
+    auto& icon = icons.front();
+    icon.exe = exe;
+    const auto selected = [&] { return atrium::tray_detail::SelectOpenExistingIcon(icons, exe, 0); };
+    HWND owner = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    ASSERT_NE(owner, nullptr);
+    icon.recordId = L"uid:" + std::to_wstring(GetCurrentProcessId()) + L":" + std::to_wstring(reinterpret_cast<uintptr_t>(owner)) + L":3";
+    EXPECT_EQ(selected(), &icon);
+    icon.hostKey = L"hosted";
+    icon.hostWindow = owner;
+    icon.pid = GetCurrentProcessId();
+    EXPECT_EQ(selected(), &icon);
+    EXPECT_TRUE(DestroyWindow(owner));
+    EXPECT_EQ(selected(), nullptr);
+    icon.hostKey.clear();
+    icon.hostWindow = nullptr;
+    EXPECT_EQ(selected(), nullptr);
+
+    icon.recordId = L"guid:{7120A42D-CB02-4A51-B3B5-58E36E8B14E1}";
+    icon.fromRecord = true;
+    EXPECT_EQ(selected(), &icon);
+    icon.packageFamily = L"client_123";
+    EXPECT_EQ(selected(), nullptr);
+    icon.fromRecord = false;
+    EXPECT_EQ(selected(), &icon);
+    icon.fromRecord = true;
+    icon.hostKey = icon.recordId;
+    EXPECT_EQ(selected(), &icon);
+}
+
 TEST(TrayMatchTest, SelectOpenExistingIconStrictPid)
 {
     atrium::TrayIcon b;
@@ -755,6 +795,12 @@ TEST(TrayMatchTest, SelectOpenExistingIconStrictPid)
     const atrium::TrayIcon* strictPicked = atrium::tray_detail::SelectOpenExistingIcon(icons, L"c:\\wechat\\wechat.exe", 100, false);
     ASSERT_NE(strictPicked, nullptr);
     EXPECT_EQ(strictPicked->pid, 100u);
+
+    icons.back().fromRecord = true;
+    a.hostKey = L"uid:100:120:1";
+    icons.push_back(a);
+    EXPECT_EQ(atrium::tray_detail::SelectOpenExistingIcon(icons, L"c:\\wechat\\wechat.exe", 100, false), &icons.back());
+    EXPECT_EQ(atrium::tray_detail::SelectOpenExistingIcon(icons, L"c:\\wechat\\wechat.exe", 0), &icons.front());
 }
 
 TEST(TrayMatchTest, CallbackZeroHostedIconDoesNotShadowExplorer)
@@ -999,4 +1045,111 @@ TEST(TrayMatchTest, FiltersBuiltInWin11StatusPlaceholders)
     ASSERT_EQ(res.items.size(), 2u) << "#389: live Network/Volume/Power explorer records filtered out";
     EXPECT_EQ(res.items[0].record, 3u) << "Safely Remove Hardware remains visible";
     EXPECT_EQ(res.items[1].record, 4u) << "non-explorer record remains visible";
+}
+
+TEST(TrayMatchTest, GlyphToneSkipsColoredAppTilesAndKeepsMonochromeGlyphs)
+{
+    constexpr int kSize = 16;
+    auto makeIcon = [](auto paint) {
+        std::vector<uint8_t> px(size_t(kSize) * kSize * 4, 0);
+        for (int y = 0; y < kSize; ++y)
+            for (int x = 0; x < kSize; ++x)
+                paint(x, y, px.data() + (size_t(y) * kSize + x) * 4);
+        return atrium::IconImage::FromBgra(kSize, kSize, std::move(px));
+    };
+    auto setBgra = [](uint8_t* p, uint8_t b, uint8_t g, uint8_t r, uint8_t a) { p[0] = b, p[1] = g, p[2] = r, p[3] = a; };
+
+    // Pure white monochrome glyph (outline): adapts on light glass.
+    const auto whiteGlyph = makeIcon([&](int x, int y, uint8_t* p) {
+        if ((x == 4 || x == 11 || y == 2 || y == 13) && x >= 4 && x <= 11 && y >= 2 && y <= 13)
+            setBgra(p, 250, 250, 250, 255);
+    });
+    EXPECT_EQ(atrium::tray_detail::GlyphTone(whiteGlyph), 1);
+
+    // White monochrome glyph with a tiny colored status dot (~8% colorful): still adapts.
+    const auto badgedGlyph = makeIcon([&](int x, int y, uint8_t* p) {
+        if (x >= 11 && x <= 12 && y >= 11 && y <= 12)
+            setBgra(p, 40, 200, 40, 255);
+        else if ((x == 4 || x == 11 || y == 2 || y == 13) && x >= 4 && x <= 11 && y >= 2 && y <= 13)
+            setBgra(p, 250, 250, 250, 255);
+    });
+    EXPECT_EQ(atrium::tray_detail::GlyphTone(badgedGlyph), 1);
+
+    // Pure dark monochrome glyph: adapts on dark glass.
+    const auto darkGlyph = makeIcon([&](int x, int y, uint8_t* p) {
+        if ((x == 4 || x == 11 || y == 2 || y == 13) && x >= 4 && x <= 11 && y >= 2 && y <= 13)
+            setBgra(p, 20, 20, 20, 255);
+    });
+    EXPECT_EQ(atrium::tray_detail::GlyphTone(darkGlyph), -1);
+
+    // Padded white squircle tile + saturated blue mark (~66% opaque, ~22% colorful, like atrium.ico):
+    // must stay full-colour so its white tile is never inverted to black on light glass.
+    const auto whiteColorTile = makeIcon([&](int x, int y, uint8_t* p) {
+        if (x < 2 || x >= 14 || y < 2 || y >= 14)
+            return;
+        if (x >= 5 && x <= 10 && y >= 5 && y <= 10)
+            setBgra(p, 245, 160, 45, 255);
+        else
+            setBgra(p, 248, 248, 248, 255);
+    });
+    EXPECT_EQ(atrium::tray_detail::GlyphTone(whiteColorTile), 0);
+    EXPECT_EQ(atrium::tray_detail::MakeInked(whiteColorTile).first, nullptr);
+
+    // Padded dark tile + colored mark: also stays full-colour.
+    const auto darkColorTile = makeIcon([&](int x, int y, uint8_t* p) {
+        if (x < 2 || x >= 14 || y < 2 || y >= 14)
+            return;
+        if (x >= 5 && x <= 10 && y >= 5 && y <= 10)
+            setBgra(p, 50, 210, 80, 255);
+        else
+            setBgra(p, 24, 24, 24, 255);
+    });
+    EXPECT_EQ(atrium::tray_detail::GlyphTone(darkColorTile), 0);
+}
+
+TEST(TrayMatchTest, HostCallbackNonClobberAndRememberedRestore)
+{
+    // Non-zero callback is not clobbered by NIF_MESSAGE with cb=0, while cb=0 upgrades on non-zero.
+    UINT cb = 0x8001;
+    ApplyHostIconCallback(cb, NIF_MESSAGE, 0);
+    EXPECT_EQ(cb, 0x8001u) << "#592: NIF_MESSAGE with cb=0 must not clobber an existing non-zero callback";
+
+    cb = 0;
+    ApplyHostIconCallback(cb, NIF_TIP, 0x8001);
+    EXPECT_EQ(cb, 0u) << "callback unchanged without NIF_MESSAGE";
+    ApplyHostIconCallback(cb, NIF_MESSAGE, 0x8001);
+    EXPECT_EQ(cb, 0x8001u) << "#592: cb=0 upgrades when later NIF_MESSAGE supplies a non-zero callback";
+    ApplyHostIconCallback(cb, NIF_MESSAGE, 0x8002);
+    EXPECT_EQ(cb, 0x8002u) << "non-zero callback updates to a new non-zero callback";
+
+    // Remembered callback restores on same live (hwnd, pid) across NIM_DELETE + NIM_ADD and rejects mismatches.
+    const HWND h1 = reinterpret_cast<HWND>(static_cast<uintptr_t>(0x1010));
+    const HWND h2 = reinterpret_cast<HWND>(static_cast<uintptr_t>(0x2020));
+    const std::wstring key = L"guid:{11111111-2222-3333-4444-555555555555}";
+    std::unordered_map<std::wstring, RememberedCallback> remembered;
+
+    // Never-seen icon (#317) with cb=0 stays 0.
+    UINT neverSeenCb = 0;
+    SyncRememberedHostCallback(remembered, key, h1, 100, neverSeenCb);
+    EXPECT_EQ(neverSeenCb, 0u) << "#317: icon that never had a non-zero callback stays 0";
+    EXPECT_TRUE(remembered.empty());
+
+    // Record live non-zero callback, then simulate NIM_DELETE + NIM_ADD with cb=0 for the same (hwnd, pid).
+    RememberHostCallback(remembered, key, h1, 100, 0x8001);
+    UINT restoredCb = 0;
+    SyncRememberedHostCallback(remembered, key, h1, 100, restoredCb);
+    EXPECT_EQ(restoredCb, 0x8001u) << "#592: remembered callback restores for same (hwnd, pid)";
+
+    // Different PID drops the stale remembered entry and leaves cb=0.
+    UINT diffPidCb = 0;
+    SyncRememberedHostCallback(remembered, key, h1, 200, diffPidCb);
+    EXPECT_EQ(diffPidCb, 0u) << "#592: recycled HWND with different PID must not inherit old callback";
+    EXPECT_FALSE(remembered.contains(key));
+
+    // Different HWND also drops the stale remembered entry and leaves cb=0.
+    RememberHostCallback(remembered, key, h1, 100, 0x8001);
+    UINT diffHwndCb = 0;
+    SyncRememberedHostCallback(remembered, key, h2, 100, diffHwndCb);
+    EXPECT_EQ(diffHwndCb, 0u) << "#592: different HWND must not inherit old callback";
+    EXPECT_FALSE(remembered.contains(key));
 }

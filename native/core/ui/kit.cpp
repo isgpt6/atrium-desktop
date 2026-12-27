@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace atrium::kit {
 
@@ -23,7 +24,7 @@ D2D1_COLOR_F Ink(const Theme& t, Style style, const State& s, D2D1_COLOR_F norma
 {
     if (s.disabled)
         return t.faint;
-    if (style == Style::Accent || style == Style::OnAccent || s.selected)
+    if (style == Style::Accent || style == Style::OnAccent || style == Style::Destructive || s.selected)
         return t.accentText;
     return style == Style::Raised ? kRaisedInk : normal;
 }
@@ -38,6 +39,7 @@ D2D1_COLOR_F Face(const Theme& t, Style style, const State& s)
     switch (style) {
     case Style::Tinted: return Mix(Mix(t.card, t.cardHot, s.hover), t.press, s.press);
     case Style::OnAccent: return Alpha(t.accentText, 0.18f + 0.14f * s.hover + 0.14f * s.press);
+    case Style::Destructive: return Mix(Mix(Red(t), D2D1::ColorF(1, 1, 1, 1), 0.08f * s.hover), D2D1::ColorF(0, 0, 0, 1), 0.15f * s.press);
     case Style::Raised: {
         const float k = 1 - (1 - kRaisedHover) * s.hover - (kRaisedHover - kRaisedPress) * s.press;
         return D2D1::ColorF(k, k, k, kRaisedFace.a);
@@ -62,7 +64,9 @@ IconSize IconFor(float diameter) { return diameter >= design::kControlIconButton
 
 float States::Step(Canvas& c, Eased& e, bool on, float rateIn, float rateOut)
 {
-    const double dt = e.lastMs > 0 ? std::clamp(c.now - e.lastMs, 0.0, 100.0) : 0;
+    // At rest since the surface last painted: the change starts with this frame, not back then.
+    const bool rested = e.value == 0 || e.value == 1;
+    const double dt = e.lastMs > 0 ? std::clamp(c.now - e.lastMs, 0.0, rested ? 1000.0 / 60 : 100.0) : 0;
     e.lastMs = c.now;
     const float target = on ? 1.f : 0.f;
     e.value = motion::Approach(e.value, target, dt, on ? rateIn : rateOut);
@@ -79,6 +83,14 @@ State States::Of(Canvas& c, const std::wstring& id, bool hovered, bool pressed)
 }
 
 float States::Hover(Canvas& c, const std::wstring& id, bool on) { return Step(c, hover_[id], on, motion::kHoverIn, motion::kHoverOut); }
+
+float States::Toggle(Canvas& c, const std::wstring& id, bool on)
+{
+    auto [it, inserted] = hover_.try_emplace(id, Eased{on ? 1.f : 0.f, c.now});
+    if (inserted)
+        return it->second.value;
+    return Step(c, it->second, on, motion::kHoverIn, motion::kHoverOut);
+}
 
 void States::Clear()
 {
@@ -108,7 +120,7 @@ void Button(Canvas& c, const Theme& t, D2D1_RECT_F r, const std::wstring& label,
     const bool compact = h < (design::kControlButtonHeight + design::kControlButtonHeightSmall) / 2;
     const float size = compact ? design::kTypeFootnote : design::kTypeBody;
     c.Fill(r, radius, Face(t, style, s));
-    const NoHalo plain(c, style == Style::Accent || style == Style::Raised || s.selected);
+    const NoHalo plain(c, style == Style::Accent || style == Style::Raised || style == Style::Destructive || s.selected);
     const D2D1_COLOR_F ink = Ink(t, style, s, t.text);
     const float textW = c.TextWidth(label, size);
     const float iconW = icon ? design::kIconSmBox + (label.empty() ? 0 : design::kControlButtonIconGap) : 0;
@@ -211,9 +223,14 @@ void PaintEditableText(Canvas& c, const Theme& t, const FieldText& f, D2D1_RECT_
     const float available = std::max(0.f, text.right - text.left);
     auto bounds = D2D1::RectF(0, text.top, width + 4, text.bottom);
     const float x = caret == shown.size() ? width : c.Caret(shown, bounds, size, DWRITE_FONT_WEIGHT_NORMAL, caret).left;
-    parts.scroll = std::clamp(f.scroll, 0.f, std::max(0.f, width - available));
-    parts.scroll = std::clamp(parts.scroll, x - available, x);
-    parts.origin = text.left - parts.scroll;
+    if (f.centred && width <= available) {
+        parts.scroll = 0;
+        parts.origin = text.left + (available - width) / 2;
+    } else {
+        parts.scroll = std::clamp(f.scroll, 0.f, std::max(0.f, width - available));
+        parts.scroll = std::clamp(parts.scroll, x - available, x);
+        parts.origin = text.left - parts.scroll;
+    }
     parts.caretX = parts.origin + x;
     bounds.left += parts.origin;
     bounds.right += parts.origin;
@@ -246,6 +263,7 @@ void PaintFieldText(Canvas& c, const Theme& t, const FieldText& f, D2D1_RECT_F t
     const int align = f.centred ? 1 : 0;
     if (!hasText) {
         c.Text(f.placeholder, text, size, t.faint, DWRITE_FONT_WEIGHT_NORMAL, align);
+        parts.origin = start;
         parts.caretX = start;
     } else if (!f.centred && tw > maxW) {
         // Longer than the field: keep its end in view.
@@ -253,9 +271,11 @@ void PaintFieldText(Canvas& c, const Theme& t, const FieldText& f, D2D1_RECT_F t
         c.Clip(text);
         c.Text(shown, D2D1::RectF(x0, text.top, x0 + tw + 4, text.bottom), size, t.text, DWRITE_FONT_WEIGHT_NORMAL, 0);
         c.Unclip();
+        parts.origin = x0;
         parts.caretX = text.right;
     } else {
         c.Text(shown, text, size, t.text, DWRITE_FONT_WEIGHT_NORMAL, align);
+        parts.origin = start;
         parts.caretX = start + std::min(tw, maxW);
         if (!f.password && !f.composition.empty()) {
             const float x0 = start + std::min(c.TextWidth(f.text, size), maxW), y = mid + line * 0.45f;
@@ -274,8 +294,10 @@ FieldParts Field(Canvas& c, const Theme& t, D2D1_RECT_F r, const FieldText& f, b
         c.Stroke(r, h / 2, f.focused ? t.accent : t.border, f.focused ? design::kControlFieldFocusStroke : 1.f);
     }
     const float box = large ? design::kIconMdBox : design::kIconSmBox, inset = large ? design::kControlFieldIconInsetLarge : design::kControlFieldIconInset;
-    if (f.search)
-        c.Icon(Icon::Search, D2D1::RectF(r.left + inset, r.top, r.left + inset + box, r.bottom), large ? kIconMd : kIconSm, t.subtext);
+    const std::optional<Icon> leadIcon = f.icon ? f.icon : (f.search ? std::optional<Icon>(Icon::Search) : std::nullopt);
+    const bool hasClearButton = f.clearButton.value_or(f.search);
+    if (leadIcon)
+        c.Icon(*leadIcon, D2D1::RectF(r.left + inset, r.top, r.left + inset + box, r.bottom), large ? kIconMd : kIconSm, t.subtext);
     FieldParts parts;
     const float trailR = design::kControlIconButtonSmall / 2;
     float right = r.right - design::kSpaceS;
@@ -284,14 +306,14 @@ FieldParts Field(Canvas& c, const Theme& t, D2D1_RECT_F r, const FieldText& f, b
         IconButton(c, t, o, design::kControlIconButtonSmall, f.reveal ? Icon::EyeOff : Icon::Eye, Style::Plain, trail);
         parts.reveal = D2D1::RectF(o.x - trailR, o.y - trailR, o.x + trailR, o.y + trailR);
         right -= design::kControlIconButtonSmall + design::kSpaceXs;
-    } else if (f.search && !f.text.empty()) {
+    } else if (hasClearButton && !f.text.empty()) {
         const D2D1_POINT_2F o = D2D1::Point2F(right - trailR, mid);
         IconButton(c, t, o, design::kControlIconButtonSmall, Icon::X, Style::Plain, trail);
         parts.clear = D2D1::RectF(o.x - trailR, o.y - trailR, o.x + trailR, o.y + trailR);
         right -= design::kControlIconButtonSmall + design::kSpaceXs;
     }
-    const float left = f.search ? r.left + inset + box + (large ? design::kControlFieldTextGapLarge : design::kControlFieldTextGap) : r.left + inset;
-    const D2D1_RECT_F text = D2D1::RectF(left, r.top, f.search || f.password ? right : r.right - inset, r.bottom);
+    const float left = leadIcon ? r.left + inset + box + (large ? design::kControlFieldTextGapLarge : design::kControlFieldTextGap) : r.left + inset;
+    const D2D1_RECT_F text = D2D1::RectF(left, r.top, hasClearButton || f.password ? right : r.right - inset, r.bottom);
     PaintFieldText(c, t, f, text, size, line, parts);
     if (f.focused && f.caretOn)
         c.Fill(D2D1::RectF(parts.caretX, mid - line / 2, parts.caretX + design::kControlFieldCaret, mid + line / 2), design::kControlFieldCaret / 2, t.accent);
@@ -527,17 +549,12 @@ D2D1_SIZE_F TooltipSize(Canvas& c, const std::wstring& text, float maxWidth)
     return {std::min(maxWidth, std::ceil(sz.width) + 2 * kPadX), std::max(kMinH, std::ceil(sz.height) + 2 * kPadY)};
 }
 
-void Tooltip(Canvas& c, const Theme& t, D2D1_RECT_F r, const std::wstring& text, float tailHeight, float tipX)
+void Tooltip(Canvas& c, const Theme& t, D2D1_RECT_F r, const std::wstring& text)
 {
     const float h = r.bottom - r.top;
     const float radius = std::min(h / 2, design::kControlTooltipHeight / 2);
-    if (tailHeight > 0) {
-        c.Callout(r, radius, tipX, 12, tailHeight, 8, Solid(t));
-        c.CalloutStroke(r, radius, tipX, 12, tailHeight, 8, t.border, 1.f);
-    } else {
-        c.Fill(r, radius, Solid(t));
-        c.Stroke(r, radius, t.border, 1.f);
-    }
+    c.Fill(r, radius, Solid(t));
+    c.Stroke(r, radius, t.border, 1.f);
     const NoHalo plain(c, true);
     const bool multi = h > design::kControlTooltipHeight + 1.f || text.find(L'\n') != std::wstring::npos;
     const float padY = multi ? design::kSpaceXs : 0.f;
@@ -676,6 +693,60 @@ void Avatar(Canvas& c, const Theme& t, D2D1_RECT_F r, const std::wstring& name, 
         const NoHalo plain(c, true);
         c.Text(name.substr(0, 1), r, d * 0.45f, t.accentText, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
     }
+}
+
+float TrendArrived(Canvas& c, double sampledMs)
+{
+    const float arrived = motion::EaseOut(float((c.now - sampledMs) / 700));
+    if (arrived < 1)
+        c.Continue();
+    return arrived;
+}
+
+void Trend(Canvas& c, D2D1_RECT_F plot, std::span<const float> levels, int points, float arrived, D2D1_COLOR_F ink, float fill)
+{
+    const size_t n = levels.size();
+    if (n < 2)
+        return;
+    // Slopes that never carry the curve past its points.
+    std::vector<float> slope(n);
+    for (size_t i = 1; i + 1 < n; ++i)
+        if (const float a = levels[i] - levels[i - 1], b = levels[i + 1] - levels[i]; a * b > 0)
+            slope[i] = 2 * a * b / (a + b);
+    const float width = plot.right - plot.left, height = plot.bottom - plot.top, step = width / float(points - 1);
+    const float end = float(n - 2) + arrived; // where the line has got to, in samples
+    auto at = [&](float s) {
+        const size_t i = std::min(size_t(s), n - 2);
+        const float u = s - float(i), v = 1 - u;
+        const float level = v * v * (1 + 2 * u) * levels[i] + u * v * v * slope[i] + u * u * (3 - 2 * u) * levels[i + 1] - u * u * v * slope[i + 1];
+        return D2D1::Point2F(plot.right - (end - s) * step, plot.bottom - height * level);
+    };
+    std::vector<D2D1_POINT_2F> line;
+    const float begin = std::max(0.f, end - float(points - 1));
+    const int quarters = int(std::ceil((end - begin) * 4));
+    line.reserve(size_t(quarters) + 1);
+    for (int i = 0; i < quarters; ++i)
+        line.push_back(at(begin + float(i) / 4));
+    line.push_back(at(end));
+
+    const float x0 = line.front().x, span = std::max(plot.right - x0, 1.f), soft = std::min(48.f, width * 0.15f);
+    const D2D1_GRADIENT_STOP across[] = {{0, D2D1::ColorF(0, 0.f)},
+                                         {std::min(soft / span, 0.5f), D2D1::ColorF(0, 1.f)},
+                                         {std::max(1 - soft * 0.7f / span, 0.5f), D2D1::ColorF(0, 1.f)},
+                                         {1, D2D1::ColorF(0, 0.f)}};
+    const D2D1_GRADIENT_STOP down[] = {{0, Alpha(ink, fill)}, {1, Alpha(ink, 0)}};
+    std::vector<D2D1_POINT_2F> area = line;
+    area.push_back(D2D1::Point2F(plot.right, plot.bottom));
+    area.push_back(D2D1::Point2F(x0, plot.bottom));
+    const float peak = std::ranges::min(line, {}, &D2D1_POINT_2F::y).y;
+    c.BeginFade(D2D1::Point2F(x0, 0), D2D1::Point2F(plot.right, 0), across, plot);
+    c.Path(area, 0, D2D1::Point2F(0, std::min(peak, plot.bottom - height * 0.3f)), D2D1::Point2F(0, plot.bottom), down);
+    c.EndFade();
+    const float stroke = height > 60 ? 2.f : 1.6f;
+    const D2D1_GRADIENT_STOP in[] = {{0, Alpha(ink, 0)}, {1, ink}};
+    c.Path(line, stroke, D2D1::Point2F(x0, 0), D2D1::Point2F(x0 + soft, 0), in);
+    c.Circle(line.back().x, line.back().y, stroke * 3.5f, Alpha(ink, 0.24f));
+    c.Circle(line.back().x, line.back().y, stroke * 1.75f, ink);
 }
 
 void Ring(Canvas& c, const Theme& t, D2D1_POINT_2F centre, float radius, float fraction, D2D1_COLOR_F fill)

@@ -6,6 +6,7 @@
 #include "render/ui_font.h"
 #include "shell/shell_taskbar.h"
 #include "shell/task_rules.h"
+#include "shell/task_split.h"
 #include "ui/surface.h"
 
 #include <shellapi.h>
@@ -375,8 +376,7 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
             RefreshDisplays();
         else
             Relayout();
-        if (beforeMon &&
-            (hmonitor_ != beforeMon || !EqualRect(&monitor_, &beforeRect) || scale_ != beforeScale || edge_ != beforeEdge || settings_.taskbarApps != L"all"))
+        if (beforeMon && (hmonitor_ != beforeMon || !EqualRect(&monitor_, &beforeRect) || scale_ != beforeScale || edge_ != beforeEdge || view_.apps != L"all"))
             GuardStacking(L"display");
         return 0;
     }
@@ -455,8 +455,8 @@ void Bar::BeginDrag(POINT pt)
     for (int i = 0; i < int(scene_.items.size()); ++i)
         if (scene_.items[size_t(i)].key == pressed_)
             from = i;
-    if (from < 0)
-        return;
+    if (from < 0 || WindowOfKey(pressed_))
+        return; // a window's own icon follows its app's, it is not moved on its own
     const auto& plate = scene_.items[size_t(from)].plate;
     if (input_)
         KillTimer(input_, kTouchHoldTimer);
@@ -551,10 +551,12 @@ void Bar::EndDrag(bool commit)
 std::wstring Bar::FileDragOver(POINT screen)
 {
     onInteract();
+    const RECT glass = BarRect();
+    const bool onBar = PtInRect(&glass, screen);
     ScreenToClient(input_, &screen);
-    std::wstring key = HitTest(LayoutPoint(screen));
-    if (IsEntry(key))
-        key.clear();
+    // An app, or anywhere else on the glass the folder stacks.
+    const std::wstring hit = HitTest(LayoutPoint(screen));
+    const std::wstring key = !hit.empty() && !IsEntry(hit) ? hit : onBar ? std::wstring(kStacksKey) : std::wstring();
     if (key != fileHoverKey_) {
         fileHoverKey_ = key;
         scene_.hoverKey = key;
@@ -587,7 +589,7 @@ bool Bar::ApplyRemoteFileDragOver(POINT screen, std::wstring& keyOut)
     if (!visible_ || tucked_ || slidOut_)
         return false;
     keyOut = FileDragOver(screen);
-    return !keyOut.empty() && canOpenFiles && canOpenFiles(keyOut);
+    return keyOut == kStacksKey || (!keyOut.empty() && canOpenFiles && canOpenFiles(keyOut));
 }
 
 void Bar::ApplyRemoteFileDragLeave()
@@ -599,7 +601,7 @@ void Bar::ApplyRemoteFileDragLeave()
 void Bar::ApplyRemoteDropFiles(const std::wstring& key, const std::vector<std::wstring>& files)
 {
     FileDragLeave();
-    if (!key.empty() && !files.empty() && (!canOpenFiles || canOpenFiles(key)) && onDropFiles)
+    if (!key.empty() && !files.empty() && (key == kStacksKey || !canOpenFiles || canOpenFiles(key)) && onDropFiles)
         onDropFiles(key, files);
 }
 
@@ -645,7 +647,8 @@ void Bar::WatchPointer()
         UpdateAutoHide();
         return;
     }
-    if (InEdgeRevealZone(edge_, p, window_, monitor_, scene_.bar, summonPx) || dragging_ || (keepShown && keepShown()) || now < summonGraceUntil_) {
+    if (InEdgeRevealZone(edge_, p, window_, monitor_, scene_.bar, summonPx) || dragging_ || (keepShown && keepShown()) || (previewOpen && previewOpen()) ||
+        now < follow_.graceUntil) {
         leftAt_ = 0;
         return;
     }
@@ -855,21 +858,21 @@ void Bar::ShowTooltip()
         return;
     }
     const int margin = Px(8, scale_);
-    const float maxTextW = std::min(320.f - 2 * kTooltipPadX, float(mi.rcWork.right - mi.rcWork.left - 2 * margin) / scale_ - 2 * kTooltipPadX);
+    const float maxTextW = float(mi.rcWork.right - mi.rcWork.left - 2 * margin) / scale_ - 2 * kTooltipPadX;
     winrt::com_ptr<IDWriteTextFormat> format;
     winrt::com_ptr<IDWriteTextLayout> layout;
     // UiTextFormat/UiTextLayout take physical pixels: the tooltip's size is
     // DIP, so measure at the monitor's scale and divide the metrics back.
-    if (FAILED(UiTextFormat(dwrite_.get(), kTooltipFont * scale_, DWRITE_FONT_WEIGHT_NORMAL, format.put())))
+    if (FAILED(UiTextFormat(dwrite_.get(), kTooltipFont * scale_, kTooltipWeight, format.put())))
         return;
-    format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     if (FAILED(UiTextLayout(dwrite_.get(), text, format.get(), maxTextW * scale_, 1000 * scale_, layout.put())))
         return;
     DWRITE_TEXT_METRICS metrics{};
     layout->GetMetrics(&metrics);
     tooltipText_ = std::move(text);
     tooltipSize_ = D2D1::SizeF(std::min(maxTextW, std::ceil(metrics.widthIncludingTrailingWhitespace / scale_)) + 2 * kTooltipPadX,
-                               std::max(kTooltipMinH, std::ceil(metrics.height / scale_) + 2 * design::kSpaceXs));
+                               std::max(kTooltipMinH, std::ceil(metrics.height / scale_) + 2 * kTooltipPadY));
     const int w = Px(tooltipSize_.width, scale_), h = Px(tooltipSize_.height, scale_);
     const int minX = int(mi.rcWork.left) + margin, maxX = std::max(minX, int(mi.rcWork.right) - margin - w);
     const int minY = int(mi.rcWork.top) + margin, maxY = std::max(minY, int(mi.rcWork.bottom) - margin - h);
@@ -884,7 +887,7 @@ void Bar::ShowTooltip()
         left = std::max(minX, int(tip.x) - w - margin);
     const bool tail = edge_ == BarEdge::Bottom;
     const RECT rect{left, top, left + w, top + h + (tail ? Px(kTooltipTailH, scale_) : 0)};
-    const float radius = std::min(design::kRadiusM, tooltipSize_.height / 2);
+    const float radius = std::min(kTooltipRadius, tooltipSize_.height / 2);
     tooltip_->SetRadius(radius);
     if (tail) {
         tooltipTailX_ = std::clamp(float(tip.x - left) / scale_, 0.f, tooltipSize_.width);

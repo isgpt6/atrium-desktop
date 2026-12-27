@@ -16,11 +16,13 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace atrium {
@@ -66,6 +68,47 @@ inline QuietPlan PlanQuiet(const std::wstring& current, bool hide, bool ours, co
     }
     return plan;
 }
+
+inline bool QuietProfileChangedByUser(std::wstring_view current, std::wstring_view target, bool ours)
+{
+    return !current.empty() && current != target && (ours || current != kQuietProfile);
+}
+
+// Do Not Disturb: the user's selected profile, e.g.
+// "Microsoft.QuietHoursProfile.Unrestricted"; empty if the service is unavailable.
+std::wstring QuietProfile();
+bool SetQuietProfile(const wchar_t* profile);
+
+// Reads QuietProfile() on a worker thread that owns an MTA COM apartment so
+// periodic enforcement on the UI thread never blocks on out-of-proc COM.
+class QuietProfilePoller {
+public:
+    using QueryFn = std::function<std::wstring()>;
+
+    explicit QuietProfilePoller(QueryFn query = QuietProfile, bool initCom = true);
+    ~QuietProfilePoller();
+    QuietProfilePoller(const QuietProfilePoller&) = delete;
+    QuietProfilePoller& operator=(const QuietProfilePoller&) = delete;
+
+    void Request();
+    std::optional<std::wstring> TakeLatest();
+    void Invalidate();
+    void Stop();
+
+private:
+    void Run();
+
+    QueryFn query_;
+    bool initCom_ = true;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    bool stop_ = false;
+    bool pending_ = false;
+    bool inFlight_ = false;
+    uint64_t generation_ = 0;
+    std::optional<std::wstring> latest_;
+    std::thread thread_;
+};
 
 struct ChromeRecord {
     bool taskbarHidden = false;
@@ -212,6 +255,7 @@ struct ShellEnforcePolicy {
 struct TaskbarReshowGuard {
     static constexpr ULONGLONG kWindowMs = 2000;
     static constexpr ULONGLONG kBackoffMs = 5000;
+    static constexpr ULONGLONG kCoalesceMs = 40;
     static constexpr size_t kThreshold = 8;
 
     bool ShouldBackOff(ULONGLONG now) const { return backedOff_ && now < backoffUntil_; }
@@ -222,10 +266,13 @@ struct TaskbarReshowGuard {
             return false;
         if (backedOff_)
             Reset();
+        if (count_ > 0 && now >= lastRecorded_ && now - lastRecorded_ < kCoalesceMs)
+            return false;
         while (count_ > 0 && now - stamps_[head_] > kWindowMs) {
             head_ = (head_ + 1) % kThreshold;
             --count_;
         }
+        lastRecorded_ = now;
         stamps_[(head_ + count_) % kThreshold] = now;
         if (count_ < kThreshold)
             ++count_;
@@ -244,6 +291,7 @@ struct TaskbarReshowGuard {
         stamps_.fill(0);
         head_ = 0;
         count_ = 0;
+        lastRecorded_ = 0;
         backedOff_ = false;
         backoffUntil_ = 0;
     }
@@ -252,6 +300,7 @@ private:
     std::array<ULONGLONG, kThreshold> stamps_{};
     size_t head_ = 0;
     size_t count_ = 0;
+    ULONGLONG lastRecorded_ = 0;
     bool backedOff_ = false;
     ULONGLONG backoffUntil_ = 0;
 };
@@ -326,11 +375,7 @@ private:
     bool refitPending_ = false;
     std::chrono::steady_clock::time_point refitAt_;
     std::thread refitThread_;
+    QuietProfilePoller quietPoller_;
 };
-
-// Do Not Disturb: the user's selected profile, e.g.
-// "Microsoft.QuietHoursProfile.Unrestricted"; empty if the service is unavailable.
-std::wstring QuietProfile();
-bool SetQuietProfile(const wchar_t* profile);
 
 } // namespace atrium

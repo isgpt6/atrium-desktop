@@ -151,13 +151,15 @@ bool Bar::ResolveLayoutTarget(RelayoutTarget& out)
     if (!out.mon)
         return false;
     out.primary = (out.mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
-    filterTasks_ = FilterTasksOnDisplay(settings_.taskbarApps, out.primary);
-    items_ = TaskItemsForDisplay(allItems_, settings_.taskbarApps, out.primary, out.mon, GetAncestor(GetForegroundWindow(), GA_ROOTOWNER),
+    const auto shownOn = std::ranges::find(displays_, out.mon, &DisplayInfo::monitor);
+    view_ = DisplayViewFor(settings_, shownOn != displays_.end() ? shownOn->id : std::wstring_view{}, out.primary);
+    filterTasks_ = FilterTasksOnDisplay(view_.apps, out.primary);
+    items_ = TaskItemsForDisplay(allItems_, view_.apps, out.primary, out.mon, GetAncestor(GetForegroundWindow(), GA_ROOTOWNER),
                                  [](HWND window) { return MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST); });
     UINT dpiX = 96, dpiY = 96;
     GetDpiForMonitor(out.mon, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
     out.scale = float(dpiX) / 96.f;
-    out.edge = ParseBarEdge(settings_.barEdge);
+    out.edge = view_.edge;
     out.edgeChanged = hmonitor_ && out.edge != edge_;
     out.monitorChanged = hmonitor_ && (hmonitor_ != out.mon || !EqualRect(&monitor_, &out.mi.rcMonitor) || scale_ != out.scale || out.edgeChanged);
     if (out.edgeChanged) {
@@ -225,7 +227,7 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     const float s = target.scale;
     LayoutMetrics m;
     // Resolve per-display visibility without changing the user's individual switches.
-    const bool showRight = !st.taskbarRightPrimaryOnly || target.primary;
+    const bool showRight = view_.right;
     m.showClock = showRight && st.showClock;
     m.showTray = showRight && st.showTray;
     m.showIme = showRight && st.imeStatus;
@@ -423,6 +425,8 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
     const int hitTop = 0, hitBottom = m.insetTop + m.barH;
     const float plateTop = float(m.insetTop + m.v);
     const float iconTop = float(m.insetTop) + float(m.barH - m.icon) / 2;
+    // Icons are rendered for their magnified size, so they stay sharp when they grow.
+    const int iconPx = int(std::lround(float(m.icon) * m.mag));
     auto entry = [&](const wchar_t* key, int left, std::optional<Icon> symbol) {
         SceneItem it;
         it.key = key;
@@ -431,6 +435,30 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         it.icon = D2D1::RectF(il, iconTop, il + float(m.icon), iconTop + float(m.icon));
         it.symbol = symbol;
         return it;
+    };
+    // The icon pack's picture for an entry of the bar's own (the logo, Launchpad, the tray, ...).
+    auto builtinPicture = [&](SceneItem& it) {
+        if (!builtinIconProvider || !IsIconPackEntry(it.key))
+            return;
+        IconImage img = builtinIconProvider(it.key, iconPx);
+        if (img.Empty())
+            return;
+        std::shared_ptr<const IconImage> picture;
+        uint64_t id = 0;
+        if (auto found = builtinIcons_.find(it.key);
+            found != builtinIcons_.end() && found->second.px == iconPx && found->second.image && found->second.image->pixels == img.pixels) {
+            picture = found->second.image;
+            id = found->second.id;
+        } else {
+            CachedIcon entryIcon{0, iconPx, nextIconId_++, std::make_shared<const IconImage>(std::move(img))};
+            builtinIcons_[it.key] = entryIcon;
+            picture = entryIcon.image;
+            id = entryIcon.id;
+        }
+        it.image = std::move(picture);
+        it.imageId = id;
+        it.symbol.reset();
+        it.builtinPicture = true;
     };
     const int startLeft = m.insetX + m.pad;
     int cursor = m.insetX + m.barW - m.pad;
@@ -472,8 +500,6 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         hits_.push_back({key, RECT{hitL, hitTop, hitR, hitBottom}});
         ++leftIdx;
     }
-    // Icons are rendered for their magnified size, so they stay sharp when they grow.
-    const int iconPx = int(std::lround(float(m.icon) * m.mag));
     std::map<std::wstring, CachedIcon> keep;
     for (int k = 0; k < m.shownApps; ++k) {
         const int i = order[size_t(k)];
@@ -486,7 +512,7 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         it.plate = D2D1::RectF(left, plateTop, left + float(m.plate), plateTop + float(m.plate));
         float iconLeft = left + float(m.plate - m.icon) / 2;
         it.icon = D2D1::RectF(iconLeft, iconTop, iconLeft + float(m.icon), iconTop + float(m.icon));
-        it.running = !t.windows.empty();
+        it.running = t.running;
         it.active = t.active;
         it.attention = t.attention;
         it.badge = settings_.barBadges ? t.badge : 0;
@@ -513,6 +539,8 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
     scene.statusIcons = settings_.statusStyle == L"icons";
     scene.statusPitch = float(m.pitch);
     PlaceRight(scene, right, EntryMetrics{m.plate, m.gap, m.icon, hitTop, hitBottom, m.insetX + m.barW, plateTop, iconTop}, m.timePx, m.datePx);
+    for (SceneItem& it : scene.extras)
+        builtinPicture(it);
     if (!scene.hoverKey.empty() && std::ranges::none_of(hits_, [&](const Hit& h) { return h.key == scene.hoverKey; }))
         scene.hoverKey.clear(); // the hovered app went away
     // The input method glyph is the foreground window's, not layout: it rides through a rebuild.

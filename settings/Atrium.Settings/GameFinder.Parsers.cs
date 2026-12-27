@@ -25,7 +25,9 @@ internal static partial class GameFinder
         name.StartsWith("Steamworks", StringComparison.OrdinalIgnoreCase) ||
         name.Contains("Redistributable", StringComparison.OrdinalIgnoreCase) ||
         // Sold on Steam, not a game (native/core/shell/games.cpp kStoreApps).
-        name.Equals("Wallpaper Engine", StringComparison.OrdinalIgnoreCase);
+        name.Equals("Wallpaper Engine", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("OBS Studio", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Blender", StringComparison.OrdinalIgnoreCase);
 
     internal static (string Name, string Folder, string LaunchExe)? ParseEpicManifest(string json)
     {
@@ -42,8 +44,10 @@ internal static partial class GameFinder
 
     internal static List<Game> MergeGames(IEnumerable<Game> games)
     {
+        // Game Bar may independently list an executable even when we skipped its Steam manifest.
+        var list = games.Where(g => !g.Entry.Contains(@"\steamapps\common\OBS Studio\", StringComparison.OrdinalIgnoreCase) &&
+                                    !g.Entry.Contains(@"\steamapps\common\Blender\", StringComparison.OrdinalIgnoreCase)).ToList();
         // A program inside a library's folder is that game already.
-        var list = games as IReadOnlyCollection<Game> ?? [.. games];
         var folders = list.Select(g => g.Entry).Where(IsFolder).ToList();
         return [.. list.Where(g => IsFolder(g.Entry) || !folders.Any(f => g.Entry.StartsWith(f, StringComparison.OrdinalIgnoreCase)))
                     .DistinctBy(g => g.Entry, StringComparer.OrdinalIgnoreCase)

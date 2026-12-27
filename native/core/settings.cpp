@@ -186,6 +186,7 @@ void ReadBarSettingsJson(const json::JsonObject& o, Settings& s)
     flag(L"showDesktop", s.showDesktop);
     flag(L"autoWidth", s.autoWidth);
     flag(L"showRunning", s.showRunning);
+    flag(L"barCombine", s.barCombine);
     num(L"notifyTimeout", s.notifyTimeout);
     num(L"taskbarAppVolumeStep", s.taskbarAppVolumeStep);
     flag(L"notifyAlways", s.notifyAlways);
@@ -196,6 +197,7 @@ void ReadBarSettingsJson(const json::JsonObject& o, Settings& s)
     flag(L"notifyFullscreen", s.notifyFullscreen);
     flag(L"imeStatus", s.imeStatus);
     flag(L"imeBubble", s.imeBubble);
+    flag(L"imeBubbleWithBar", s.imeBubbleWithBar);
 }
 
 void ReadModuleSettingsJson(const json::JsonObject& o, Settings& s)
@@ -324,13 +326,40 @@ void ReadExtrasSettingsJson(const json::JsonObject& o, Settings& s)
     flag(L"launchpadHideLabels", s.launchpadHideLabels);
     flag(L"spotlight", s.spotlight);
     flag(L"showSpotlight", s.showSpotlight);
+    flag(L"spotlightWsl", s.spotlightWsl);
     str(L"spotlightShortcut", s.spotlightShortcut);
+    flag(L"sidebar", s.sidebar);
+    flag(L"sidebarOnLeft", s.sidebarOnLeft);
+    flag(L"sidebarClipboard", s.sidebarClipboard);
+    flag(L"sidebarRecent", s.sidebarRecent);
+    flag(L"sidebarShelf", s.sidebarShelf);
+    str(L"sidebarShortcut", s.sidebarShortcut);
+    str(L"sidebarClipboardSource", s.sidebarClipboardSource);
+    str(L"sidebarClipboardLimit", s.sidebarClipboardLimit);
+    flag(L"sidebarClipboardPaused", s.sidebarClipboardPaused);
+    str(L"sidebarRecentLimit", s.sidebarRecentLimit);
+    str(L"iconPack", s.iconPack);
     flag(L"showNowPlaying", s.showNowPlaying);
     flag(L"nowPlayingShowPaused", s.nowPlayingShowPaused);
     str(L"nowPlayingMotion", s.nowPlayingMotion);
     str(L"nowPlayingRhythm", s.nowPlayingRhythm);
     str(L"nowPlayingAppMode", s.nowPlayingAppMode);
     ReadStringArrayJson(o, L"nowPlayingApps", s.nowPlayingApps);
+    str(L"nowPlayingLyrics", s.nowPlayingLyrics);
+    flag(L"desktopLyrics", s.desktopLyrics);
+    flag(L"desktopLyricsLocked", s.desktopLyricsLocked);
+    flag(L"desktopLyricsTranslation", s.desktopLyricsTranslation);
+    str(L"desktopLyricsSize", s.desktopLyricsSize);
+    str(L"desktopLyricsStyle", s.desktopLyricsStyle);
+    str(L"desktopLyricsFont", s.desktopLyricsFont);
+    flag(L"desktopLyricsImmersive", s.desktopLyricsImmersive);
+    str(L"desktopLyricsDisplay", s.desktopLyricsDisplay);
+    const auto place = [&](const wchar_t* k, int& v) {
+        if (o.HasKey(k) && o.GetNamedValue(k).ValueType() == json::JsonValueType::Number)
+            v = int(std::clamp(o.GetNamedNumber(k), 0.0, 1000.0));
+    };
+    place(L"desktopLyricsX", s.desktopLyricsX);
+    place(L"desktopLyricsY", s.desktopLyricsY);
     flag(L"showFolderStacks", s.showFolderStacks);
     str(L"folderStackLayout", s.folderStackLayout);
     if (o.HasKey(L"folderStackMax") && o.GetNamedValue(L"folderStackMax").ValueType() == json::JsonValueType::Number) {
@@ -497,6 +526,7 @@ void WriteBarJson(const json::JsonObject& o, const Settings& s)
     flag(L"showDesktop", s.showDesktop);
     flag(L"autoWidth", s.autoWidth);
     flag(L"showRunning", s.showRunning);
+    flag(L"barCombine", s.barCombine);
 }
 
 void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
@@ -511,13 +541,36 @@ void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
     flag(L"launchpadHideLabels", s.launchpadHideLabels);
     flag(L"spotlight", s.spotlight);
     flag(L"showSpotlight", s.showSpotlight);
+    flag(L"spotlightWsl", s.spotlightWsl);
     str(L"spotlightShortcut", s.spotlightShortcut);
+    flag(L"sidebar", s.sidebar);
+    flag(L"sidebarOnLeft", s.sidebarOnLeft);
+    flag(L"sidebarClipboard", s.sidebarClipboard);
+    flag(L"sidebarRecent", s.sidebarRecent);
+    flag(L"sidebarShelf", s.sidebarShelf);
+    str(L"sidebarShortcut", s.sidebarShortcut);
+    str(L"sidebarClipboardSource", s.sidebarClipboardSource);
+    str(L"sidebarClipboardLimit", s.sidebarClipboardLimit);
+    flag(L"sidebarClipboardPaused", s.sidebarClipboardPaused);
+    str(L"sidebarRecentLimit", s.sidebarRecentLimit);
+    str(L"iconPack", s.iconPack);
     flag(L"showNowPlaying", s.showNowPlaying);
     flag(L"nowPlayingShowPaused", s.nowPlayingShowPaused);
     str(L"nowPlayingMotion", s.nowPlayingMotion);
     str(L"nowPlayingRhythm", s.nowPlayingRhythm);
     str(L"nowPlayingAppMode", s.nowPlayingAppMode);
     WriteStringArrayJson(o, L"nowPlayingApps", s.nowPlayingApps);
+    str(L"nowPlayingLyrics", s.nowPlayingLyrics);
+    flag(L"desktopLyrics", s.desktopLyrics);
+    flag(L"desktopLyricsLocked", s.desktopLyricsLocked);
+    flag(L"desktopLyricsTranslation", s.desktopLyricsTranslation);
+    str(L"desktopLyricsSize", s.desktopLyricsSize);
+    str(L"desktopLyricsStyle", s.desktopLyricsStyle);
+    str(L"desktopLyricsFont", s.desktopLyricsFont);
+    flag(L"desktopLyricsImmersive", s.desktopLyricsImmersive);
+    str(L"desktopLyricsDisplay", s.desktopLyricsDisplay);
+    o.SetNamedValue(L"desktopLyricsX", json::JsonValue::CreateNumberValue(s.desktopLyricsX));
+    o.SetNamedValue(L"desktopLyricsY", json::JsonValue::CreateNumberValue(s.desktopLyricsY));
     flag(L"showFolderStacks", s.showFolderStacks);
     str(L"folderStackLayout", s.folderStackLayout);
     o.SetNamedValue(L"folderStackMax", json::JsonValue::CreateNumberValue(s.folderStackMax));
@@ -525,8 +578,75 @@ void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
     WriteStringArrayJson(o, L"folderStackFiles", s.folderStackFiles);
 }
 
+void WriteDisplaysJson(const json::JsonObject& o, const Settings& s)
+{
+    if (!s.displays)
+        return;
+    json::JsonArray list;
+    for (const DisplaySetup& d : *s.displays) {
+        json::JsonObject e;
+        auto str = [&](const wchar_t* k, const std::wstring& v) {
+            if (!v.empty())
+                e.SetNamedValue(k, json::JsonValue::CreateStringValue(v));
+        };
+        auto flag = [&](const wchar_t* k, const std::optional<bool>& v) {
+            if (v)
+                e.SetNamedValue(k, json::JsonValue::CreateBooleanValue(*v));
+        };
+        str(L"id", d.id);
+        flag(L"taskbar", d.taskbar);
+        str(L"barEdge", d.barEdge);
+        str(L"apps", d.apps);
+        flag(L"right", d.right);
+        flag(L"menuBar", d.menuBar);
+        flag(L"sidebar", d.sidebar);
+        flag(L"sidebarOnLeft", d.sidebarOnLeft);
+        flag(L"stage", d.stage);
+        flag(L"stageRight", d.stageRight);
+        flag(L"widgets", d.widgets);
+        flag(L"widgetsOnRight", d.widgetsOnRight);
+        list.Append(e);
+    }
+    o.SetNamedValue(L"displays", list);
+}
+
+void ReadDisplaysJson(const json::JsonObject& o, Settings& s)
+{
+    if (!o.HasKey(L"displays") || o.GetNamedValue(L"displays").ValueType() != json::JsonValueType::Array)
+        return;
+    std::vector<DisplaySetup> list;
+    for (const auto& v : o.GetNamedArray(L"displays")) {
+        if (v.ValueType() != json::JsonValueType::Object)
+            continue;
+        const json::JsonObject e = v.GetObject();
+        auto str = [&](const wchar_t* k, std::initializer_list<std::wstring_view> known) {
+            std::wstring value(e.GetNamedString(k, L""));
+            return std::ranges::find(known, value) != known.end() ? value : std::wstring{};
+        };
+        auto flag = [&](const wchar_t* k) {
+            return e.HasKey(k) && e.GetNamedValue(k).ValueType() == json::JsonValueType::Boolean ? std::optional(e.GetNamedBoolean(k)) : std::nullopt;
+        };
+        DisplaySetup d{.id = std::wstring(e.GetNamedString(L"id", L"")),
+                       .taskbar = flag(L"taskbar"),
+                       .right = flag(L"right"),
+                       .menuBar = flag(L"menuBar"),
+                       .sidebar = flag(L"sidebar"),
+                       .sidebarOnLeft = flag(L"sidebarOnLeft"),
+                       .stage = flag(L"stage"),
+                       .stageRight = flag(L"stageRight"),
+                       .widgets = flag(L"widgets"),
+                       .widgetsOnRight = flag(L"widgetsOnRight"),
+                       .barEdge = str(L"barEdge", {L"bottom", L"top", L"left", L"right"}),
+                       .apps = str(L"apps", {L"all", L"window"})};
+        if (!d.id.empty() && list.size() < 32 && std::ranges::find(list, d.id, &DisplaySetup::id) == list.end())
+            list.push_back(std::move(d));
+    }
+    s.displays = std::move(list);
+}
+
 void WriteSystemJson(const json::JsonObject& o, const Settings& s)
 {
+    WriteDisplaysJson(o, s);
     auto num = [&](const wchar_t* k, double v) { o.SetNamedValue(k, json::JsonValue::CreateNumberValue(v)); };
     auto flag = [&](const wchar_t* k, bool v) { o.SetNamedValue(k, json::JsonValue::CreateBooleanValue(v)); };
     auto str = [&](const wchar_t* k, const std::wstring& v) { o.SetNamedValue(k, json::JsonValue::CreateStringValue(v)); };
@@ -536,7 +656,11 @@ void WriteSystemJson(const json::JsonObject& o, const Settings& s)
     str(L"barEdge", s.barEdge);
     str(L"statusStyle", s.statusStyle);
     flag(L"menuBar", s.menuBar);
+    str(L"menuBarAutoHide", s.menuBarAutoHide);
+    flag(L"menuBarDodge", s.menuBarDodge);
+    flag(L"menuBarFullscreenHide", s.menuBarFullscreenHide);
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
+    flag(L"menuBarAppsRunningOnly", s.menuBarAppsRunningOnly);
     str(L"menuBarStyle", s.menuBarStyle);
     str(L"menuBarTitle", s.menuBarTitle);
     WriteStringArrayJson(o, L"menuBarItems", s.menuBarItems);
@@ -563,6 +687,7 @@ void WriteSystemJson(const json::JsonObject& o, const Settings& s)
     flag(L"notifyFullscreen", s.notifyFullscreen);
     flag(L"imeStatus", s.imeStatus);
     flag(L"imeBubble", s.imeBubble);
+    flag(L"imeBubbleWithBar", s.imeBubbleWithBar);
     flag(L"notifyListener", s.notifyListener);
     flag(L"notifyWeChat", s.notifyWeChat);
     flag(L"wechatBlockOfficial", s.wechatBlockOfficial);
@@ -662,6 +787,29 @@ void NormalizeLaunchers(Settings& s)
         s.launchpadShortcut = L"alt+backquote";
     if (s.spotlightShortcut != L"ctrl+space" && s.spotlightShortcut != L"off")
         s.spotlightShortcut = L"alt+space";
+    if (s.sidebarShortcut != L"alt+v" && s.sidebarShortcut != L"off")
+        s.sidebarShortcut = L"ctrl+alt+v";
+    if (s.sidebarClipboardSource != L"atrium")
+        s.sidebarClipboardSource = L"system";
+    if (s.sidebarClipboardLimit != L"100" && s.sidebarClipboardLimit != L"500" && s.sidebarClipboardLimit != L"1000")
+        s.sidebarClipboardLimit = L"200";
+    if (s.sidebarRecentLimit != L"50" && s.sidebarRecentLimit != L"200")
+        s.sidebarRecentLimit = L"100";
+}
+
+void NormalizeIconPack(Settings& s)
+{
+    // iconPack names a folder under Icons: trimmed, and never a path of its own.
+    const size_t first = s.iconPack.find_first_not_of(L" \t\r\n\v\f");
+    if (first == std::wstring::npos) {
+        s.iconPack.clear();
+        return;
+    }
+    const size_t last = s.iconPack.find_last_not_of(L" \t\r\n\v\f");
+    s.iconPack = s.iconPack.substr(first, last - first + 1);
+    if (s.iconPack.size() > 64 || s.iconPack[0] == L'.' ||
+        std::ranges::any_of(s.iconPack, [](wchar_t ch) { return ch < 0x20 || ch == L'\\' || ch == L'/' || ch == L':'; }))
+        s.iconPack.clear();
 }
 
 void NormalizeWidgetSettings(Settings& s)
@@ -674,6 +822,26 @@ void NormalizeWidgetSettings(Settings& s)
         s.widgetMaterial = L"glass";
     if (s.widgetLocationMode != L"manual")
         s.widgetLocationMode = L"auto";
+}
+
+void NormalizeNowPlaying(Settings& s)
+{
+    if (s.nowPlayingMotion != L"off" && s.nowPlayingMotion != L"subtle" && s.nowPlayingMotion != L"vivid")
+        s.nowPlayingMotion = L"normal";
+    if (s.nowPlayingRhythm != L"loop")
+        s.nowPlayingRhythm = L"live";
+    if (s.nowPlayingAppMode != L"allow" && s.nowPlayingAppMode != L"block")
+        s.nowPlayingAppMode = L"all";
+    if (s.nowPlayingLyrics != L"atrium")
+        s.nowPlayingLyrics = L"player";
+    if (s.desktopLyricsSize != L"small" && s.desktopLyricsSize != L"large")
+        s.desktopLyricsSize = L"medium";
+    if (s.desktopLyricsStyle != L"skyline")
+        s.desktopLyricsStyle = L"flow";
+    if (s.desktopLyricsFont != L"serif")
+        s.desktopLyricsFont = L"sans";
+    s.desktopLyricsX = std::clamp(s.desktopLyricsX, 0, 1000);
+    s.desktopLyricsY = std::clamp(s.desktopLyricsY, 0, 1000);
 }
 
 } // namespace
@@ -724,6 +892,8 @@ void Settings::Clamp()
         textColor = L"auto";
     if (autoHide != L"never" && autoHide != L"always")
         autoHide = L"fullscreen";
+    if (menuBarAutoHide != L"fullscreen" && menuBarAutoHide != L"always")
+        menuBarAutoHide = L"never";
     if (barEdge != L"top" && barEdge != L"left" && barEdge != L"right")
         barEdge = L"bottom";
     if (statusStyle != L"icons")
@@ -745,13 +915,9 @@ void Settings::Clamp()
     NormalizeWidgetSettings(*this);
     if (genieSpeed != L"fastest" && genieSpeed != L"fast" && genieSpeed != L"slow")
         genieSpeed = L"normal";
-    if (nowPlayingMotion != L"off" && nowPlayingMotion != L"subtle" && nowPlayingMotion != L"vivid")
-        nowPlayingMotion = L"normal";
     NormalizeLaunchers(*this);
-    if (nowPlayingRhythm != L"loop")
-        nowPlayingRhythm = L"live";
-    if (nowPlayingAppMode != L"allow" && nowPlayingAppMode != L"block")
-        nowPlayingAppMode = L"all";
+    NormalizeIconPack(*this);
+    NormalizeNowPlaying(*this);
     if (folderStackLayout != L"column")
         folderStackLayout = L"fan";
     folderStackMax = std::clamp(folderStackMax, 4, 24);
@@ -823,7 +989,11 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
     str(L"barEdge", s.barEdge);
     str(L"statusStyle", s.statusStyle);
     flag(L"menuBar", s.menuBar);
+    str(L"menuBarAutoHide", s.menuBarAutoHide);
+    flag(L"menuBarDodge", s.menuBarDodge);
+    flag(L"menuBarFullscreenHide", s.menuBarFullscreenHide);
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
+    flag(L"menuBarAppsRunningOnly", s.menuBarAppsRunningOnly);
     str(L"menuBarStyle", s.menuBarStyle);
     str(L"menuBarTitle", s.menuBarTitle);
     ReadStringArrayJson(o, L"menuBarItems", s.menuBarItems);
@@ -846,6 +1016,7 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
         ReadStringArrayJson(o, L"controlModules", modules);
         s.controlRows = ControlRowsFromModules(std::move(modules));
     }
+    ReadDisplaysJson(o, s);
     str(L"dockDisplayMode", s.dockDisplayMode);
     num(L"dockDisplayDelay", s.dockDisplayDelay);
     str(L"dockDisplay", s.dockDisplay);

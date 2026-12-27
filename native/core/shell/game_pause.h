@@ -135,8 +135,10 @@ inline Settings EffectiveSettingsForRuntime(const Settings& user, const GamePaus
     s.genieMinimize = false;
     s.imeStatus = false;
     s.imeBubble = false;
+    s.imeBubbleWithBar = false;
     s.trayHost = false;
     s.showNowPlaying = false;
+    s.desktopLyrics = false;
     return s;
 }
 

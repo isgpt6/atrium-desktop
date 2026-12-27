@@ -37,15 +37,38 @@ Require(BarSettings.FromJson(JsonNode.Parse("""{"nearLeave":4}""")!.AsObject(), 
     "A partial four-DIP leave update must not be replaced with the default forty-eight.");
 Require(BarSettings.FromJson([], new()).SameAs(new()), "Old files must receive display defaults.");
 var legacySpotlight = BarSettings.FromJson(new JsonObject { ["spotlight"] = false }, new());
+Require(legacySpotlight.SpotlightWsl, "Existing Spotlight configurations should include WSL files in enhanced search by default.");
 Require(!legacySpotlight.Spotlight && legacySpotlight.ShowSpotlight && !legacySpotlight.SpotlightOnTaskbar,
     "Upgrades must keep disabled Spotlight shortcuts off.");
 foreach (string shortcut in new[] { "alt+space", "ctrl+space", "off" })
 {
-    var search = new BarSettings { Spotlight = true, ShowSpotlight = false, SpotlightShortcut = shortcut };
+    var search = new BarSettings { Spotlight = true, ShowSpotlight = false, SpotlightWsl = false, SpotlightShortcut = shortcut };
     var restored = BarSettings.FromJson(search.ToJson(), new());
+    Require(!restored.SpotlightWsl, "Turning off WSL in mixed search must survive a settings round trip.");
     Require(restored.Spotlight && !restored.SpotlightOnTaskbar && restored.SpotlightShortcut == shortcut,
         "Hiding the Spotlight taskbar icon must preserve the shortcut.");
 }
+var sidebarDefaults = new BarSettings();
+Require(!sidebarDefaults.Sidebar && !sidebarDefaults.SidebarOnLeft && sidebarDefaults.SidebarClipboard &&
+        sidebarDefaults.SidebarRecent && sidebarDefaults.SidebarShelf && sidebarDefaults.SidebarShortcut == "ctrl+alt+v",
+    "Sidebar defaults off on the right with all three sections enabled and Ctrl+Alt+V.");
+foreach (string shortcut in new[] { "ctrl+alt+v", "alt+v", "off" })
+{
+    var sb = new BarSettings
+    {
+        Sidebar = true,
+        SidebarOnLeft = true,
+        SidebarClipboard = false,
+        SidebarRecent = true,
+        SidebarShelf = false,
+        SidebarShortcut = shortcut,
+    };
+    var restored = BarSettings.FromJson(sb.ToJson(), new());
+    Require(sb.SameAs(restored) && !sidebarDefaults.SameAs(restored) && restored.SidebarShortcut == shortcut,
+        "Sidebar preferences must survive a round trip and mark the settings dirty.");
+}
+Require(BarSettings.FromJson(JsonNode.Parse("""{"sidebarShortcut":"__bad__"}""")!.AsObject(), new()).SidebarShortcut == "ctrl+alt+v",
+    "Invalid sidebar shortcut must fall back to Ctrl+Alt+V.");
 var disabledLaunchpad = BarSettings.FromJson(new JsonObject { ["launchpad"] = false }, new());
 Require(!disabledLaunchpad.Launchpad && disabledLaunchpad.ShowLaunchpad && !disabledLaunchpad.LaunchpadOnTaskbar,
     "Disabling Launchpad must hide its taskbar entry while preserving the taskbar preference.");
@@ -64,6 +87,10 @@ var bubbleOff = BarSettings.FromJson(JsonNode.Parse("""{"imeBubble":false}""")!.
 Require(new BarSettings().ImeBubble && !bubbleOff.ImeBubble &&
         !BarSettings.FromJson(bubbleOff.ToJson(), new()).ImeBubble && !new BarSettings().SameAs(bubbleOff),
     "The input method bubble is on by default, and off survives a round trip and marks the settings dirty.");
+var bubbleWithBar = BarSettings.FromJson(JsonNode.Parse("""{"imeBubbleWithBar":true}""")!.AsObject(), new());
+Require(!new BarSettings().ImeBubbleWithBar && bubbleWithBar.ImeBubbleWithBar &&
+        BarSettings.FromJson(bubbleWithBar.ToJson(), new()).ImeBubbleWithBar && !new BarSettings().SameAs(bubbleWithBar),
+    "Showing the bubble with the taskbar is off by default, and on survives a round trip and marks the settings dirty.");
 Require(!BarSettings.FromJson([], new()).HoverRise, "Old files must keep the glass flat.");
 Require(BarSettings.FromJson([], new() { HoverRise = true }).HoverRise, "Partial updates must retain enabled hover rise.");
 Require(!BarSettings.FromJson([], settings).HoverRise, "Partial updates must retain disabled hover rise.");
@@ -93,6 +120,17 @@ var visibleOff = BarSettings.FromJson(JsonNode.Parse("""{"barReserve":false,"bar
 Require(new BarSettings().BarReserve && new BarSettings().BarFullscreenHide && !visibleOff.BarReserve && !visibleOff.BarFullscreenHide &&
         BarSettings.FromJson(visibleOff.ToJson(), new()) is { BarReserve: false, BarFullscreenHide: false } && !new BarSettings().SameAs(visibleOff),
     "The always-shown bar keeps room and hides for full-screen apps by default; both off survive a round trip and mark the settings dirty.");
+var menuBarFsOff = BarSettings.FromJson(JsonNode.Parse("""{"menuBarFullscreenHide":false}""")!.AsObject(), new());
+Require(new BarSettings().MenuBarFullscreenHide && !menuBarFsOff.MenuBarFullscreenHide &&
+        BarSettings.FromJson(menuBarFsOff.ToJson(), new()) is { MenuBarFullscreenHide: false } && !new BarSettings().SameAs(menuBarFsOff),
+    "The menu bar hides for full-screen apps by default, and off survives a round trip and marks the settings dirty.");
+Require(new BarSettings().MenuBarAutoHide == "never" &&
+        BarSettings.FromJson(JsonNode.Parse("""{"menuBarAutoHide":"fullscreen"}""")!.AsObject(), new()) is { MenuBarAutoHide: "fullscreen" } &&
+        BarSettings.FromJson(JsonNode.Parse("""{"menuBarAutoHide":"always"}""")!.AsObject(), new()) is { MenuBarAutoHide: "always" } &&
+        BarSettings.FromJson(JsonNode.Parse("""{"menuBarAutoHide":"__invalid__"}""")!.AsObject(), new()) is { MenuBarAutoHide: "never" } &&
+        BarSettings.FromJson(JsonNode.Parse("""{"menuBarDodge":true}""")!.AsObject(), new()) is { MenuBarDodge: true } &&
+        !new BarSettings().MenuBarDodge,
+    "The menu bar stays visible by default; fullscreen/always and dodge survive round trips and invalid modes fall back to never.");
 var dodgeOn = BarSettings.FromJson(JsonNode.Parse("""{"barDodge":true}""")!.AsObject(), new());
 Require(!new BarSettings().BarDodge && dodgeOn.BarDodge &&
         BarSettings.FromJson(dodgeOn.ToJson(), new()).BarDodge && !new BarSettings().SameAs(dodgeOn) &&
@@ -278,6 +316,7 @@ foreach (var edit in new Action<BarSettings>[]
     s => s.DockDisplayMode = "fixed", s => s.DockDisplayDelay += 50, s => s.DockDisplay += "other",
     s => s.DesktopDisplay += "other", s => s.StageDisplayMode = "all", s => s.StageOuterEdge = true,
     s => s.ShowSpotlight = !s.ShowSpotlight,
+    s => s.SpotlightWsl = !s.SpotlightWsl,
     s => s.TaskbarApps = "all", s => s.NotifyPlacement = "dock",
     s => s.NotifyFullscreen = true, s => s.NotifyAlways = true, s => s.NotifyTimeout = 15, s => s.TaskbarRightPrimaryOnly = false,
     s => s.HoverRise = true, s => s.NearEnter += 2, s => s.NearLeave += 2,
@@ -329,6 +368,46 @@ Require(parsed.NotifyAlways && parsed.NotifyTimeout == 15 && BarSettings.FromJso
         BarSettings.FromJson([], parsed).NotifyAlways &&
         BarSettings.FromJson(JsonNode.Parse("""{"notifyAlways":"bad"}""")!.AsObject(), parsed).NotifyAlways,
     "NotifyAlways and NotifyTimeout survive round-trip, partial update and malformed input.");
+// Disconnecting the preferred screen must not save the temporary placement over its settings.
+var laptop = new DesktopDisplay("built-in", "Laptop", "", true);
+var external = new DesktopDisplay("external", "External", "", false);
+var oldDisplays = new BarSettings
+{
+    DockDisplayMode = "fixed",
+    DockDisplay = external.Id,
+    DesktopDisplay = external.Id,
+    WidgetDisplayMode = "desktop",
+    TaskbarRightPrimaryOnly = true,
+};
+oldDisplays.MigrateDisplays([laptop]);
+oldDisplays.SetDisplay(laptop.Id, d => d with { Sidebar = false });
+var upgraded = BarSettings.FromJson(oldDisplays.ToJson(), new());
+upgraded.MigrateDisplays([laptop, external]);
+Require(upgraded.ViewOf(laptop) is { Taskbar: false, Sidebar: false, Widgets: false } &&
+        upgraded.ViewOf(external) is { Taskbar: true, Widgets: true, Right: false } && upgraded.DockDisplayMode == "fixed",
+    "Editing the sidebar offline before first core startup must keep a disconnected display's bar and widgets.");
+var perScreen = new BarSettings { Displays = [new(laptop.Id) { Taskbar = false }, new(external.Id) { Taskbar = true, BarEdge = "left" }] };
+var persisted = perScreen.ToJson();
+Require(perScreen.ConnectedView(laptop, [laptop]).Taskbar && !perScreen.ViewOf(laptop).Taskbar, "Use the laptop temporarily while unplugged.");
+Require(!perScreen.ConnectedView(laptop, [laptop, external]).Taskbar && perScreen.ViewOf(external).BarEdge == "left" &&
+    JsonNode.DeepEquals(persisted, perScreen.ToJson()), "Replugging must restore the chosen display without rewriting preferences.");
+var offEverywhere = perScreen.Clone();
+offEverywhere.SetDisplay(external.Id, d => d with { Taskbar = false });
+Require(!offEverywhere.ConnectedView(laptop, [laptop]).Taskbar && perScreen.ViewOf(external).Taskbar, "All off is distinct from a detached bar.");
+perScreen.SetDisplay(laptop.Id, d => d with { Sidebar = false });
+perScreen.SetDisplay(external.Id, d => d with { Sidebar = true });
+Require(perScreen.ConnectedView(laptop, [laptop]).Sidebar && !perScreen.ViewOf(laptop).Sidebar &&
+    !perScreen.ConnectedView(laptop, [laptop, external]).Sidebar, "Preview the sidebar on the laptop only while its display is detached.");
+
+nint addFrom = WidgetTarget.FromArgs(["--page", "widgets", "--add-from", "ff010abc"]);
+nint editWidget = WidgetTarget.FromArgs(["--widget", "ff010abc"]);
+Require(addFrom < 0 && editWidget > 0 && WidgetTarget.Id(addFrom) == "ff010abc" && WidgetTarget.Id(editWidget) == "ff010abc",
+    "Both widget menu actions must survive forwarding to a running settings window.");
+var options = new WidgetOptions { Lunar = false, Place = new("manual", "CN", "", "Shanghai", "31,121", "China Standard Time") };
+var calendarOptions = WidgetOptions.Read(options.ToJson());
+Require(!calendarOptions.Lunar && calendarOptions.Place == options.Place && WidgetOptions.Read([]).Lunar,
+    "Independent calendar location and lunar preference.");
+
 var displays = DesktopDisplay.Read();
 Require(displays.Count > 0 && displays.Any(d => d.Primary), "Connected displays and system primary must be discoverable.");
 Require(displays.All(d => d.Id.Length > 0 && d.Scale > 0 && d.Width > 0 && d.WorkWidth > 0), "Display IDs, geometry and scale must be valid.");
@@ -418,6 +497,12 @@ Require(new PinnedApp("Explorer", "", "", "Microsoft.Windows.Explorer").AllowsMu
     };
     Require(BarSettings.FromJson(extrasCustom.ToJson(), new()).SameAs(extrasCustom),
         "Extras settings must survive a round trip.");
+    var packSettings = BarSettings.FromJson(JsonNode.Parse("""{"iconPack":" MyPack "}""")!.AsObject(), new());
+    Require(packSettings.IconPack == "MyPack" && BarSettings.FromJson(packSettings.ToJson(), new()).SameAs(packSettings) &&
+            !extrasDefault.SameAs(packSettings) &&
+            BarSettings.FromJson(JsonNode.Parse("""{"iconPack":"../escape"}""")!.AsObject(), new()).IconPack == "" &&
+            BarSettings.FromJson(JsonNode.Parse("""{"iconPack":".hidden"}""")!.AsObject(), new()).IconPack == "",
+        "The active icon pack must be trimmed, validated, count as an edit and survive a round trip.");
     var ownMaterial = new BarSettings();
     ownMaterial.Materials[(int)MaterialSurface.Start] = BarSettings.Frosted().GlobalMaterial;
     Require(BarSettings.FromJson(ownMaterial.ToJson(), new()).SameAs(ownMaterial) && !ownMaterial.SameAs(new BarSettings()),
@@ -435,6 +520,9 @@ Require(new PinnedApp("Explorer", "", "", "Microsoft.Windows.Explorer").AllowsMu
         s => s.ShowNowPlaying = false, s => s.NowPlayingShowPaused = false,
         s => s.NowPlayingMotion = "subtle", s => s.NowPlayingRhythm = "loop", s => s.NowPlayingAppMode = "allow",
         s => s.NowPlayingApps = ["a.exe"],
+        s => s.NowPlayingLyrics = "atrium", s => s.DesktopLyrics = false, s => s.DesktopLyricsLocked = false, s => s.DesktopLyricsTranslation = false,
+        s => s.DesktopLyricsSize = "large", s => s.DesktopLyricsStyle = "skyline", s => s.DesktopLyricsFont = "serif",
+        s => s.DesktopLyricsImmersive = true, s => s.DesktopLyricsX = 100, s => s.DesktopLyricsY = 100, s => s.DesktopLyricsDisplay = "external",
         s => s.ShowFolderStacks = true, s => s.FolderStackLayout = "column",
         s => s.FolderStackMax = 10, s => s.FolderStacks = [@"D:\Work"], s => s.FolderStackFiles = [@"D:\Notes.pdf"],
     })
@@ -468,7 +556,8 @@ string protocolText = File.ReadAllText(Path.Combine(repoRoot!, "docs", "SETTINGS
 string protocolTable = protocolText[..protocolText.IndexOf("## 管道", StringComparison.Ordinal)];
 var docKeys = DocKeyRegex().Matches(protocolTable).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
 var schemaKeySet = schemaKeys.Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
-var csKeys = new BarSettings { StartSize = "medium", StartIcon = "medium", Pins = [] }.ToJson().Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
+var csKeys = new BarSettings { StartSize = "medium", StartIcon = "medium", Pins = [], Displays = [] }
+    .ToJson().Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
 
 var altBase = new JsonObject();
 foreach (var (k, node) in schemaKeys)
@@ -485,6 +574,7 @@ foreach (var (k, node) in schemaKeys)
         "tint" => "#123456",
         "language" => "en",
         "stringArray" => new JsonArray("a.exe"),
+        "displays" => JsonNode.Parse("""[{"id":"external","taskbar":true,"barEdge":"left","widgetsOnRight":true}]"""),
         "pins" => new JsonArray(new JsonObject { ["name"] = "App", ["path"] = @"C:\app.exe", ["args"] = "--x", ["aumid"] = "", ["multipleWindows"] = true }),
         "material" => JsonNode.Parse("""
             {"preset":"frosted","transparency":0.8,"blur":1,"refraction":6,"edge":10,"dispersion":0.04,"highlight":0.45,"shadow":0.3,"tint":"#F5F5FA"}
@@ -496,7 +586,7 @@ var altBaseSettings = BarSettings.FromJson(altBase, new());
 
 var cases = new List<(string Label, JsonObject? BaseObj, BarSettings BaseSettings, JsonObject? PatchObj, string? RawPatch)>
 {
-    ("keys:populated", null, new(), JsonNode.Parse("""{"startSize":"medium","startIcon":"medium","pins":[]}""")!.AsObject(), null),
+    ("keys:populated", null, new(), JsonNode.Parse("""{"startSize":"medium","startIcon":"medium","pins":[],"displays":[]}""")!.AsObject(), null),
     ("empty:default", null, new(), new(), null), ("empty:alt", altBase, altBaseSettings, new(), null),
     ("v1:migration", null, new(), JsonNode.Parse("""{"version":1,"notifyListener":false}""")!.AsObject(), null),
     ("v2:no-migration", null, new(), JsonNode.Parse("""{"version":2,"notifyListener":false}""")!.AsObject(), null),
@@ -528,6 +618,18 @@ foreach (var (k, node) in schemaKeys)
                 for (int idx = 0; idx < maxItems + 3; idx++) over.Add($" item{idx} ");
                 Add("overMax", over);
             }
+            break;
+        case "displays":
+            Add("empty", new JsonArray());
+            Add("absent", null);
+            Add("multi", JsonNode.Parse("""
+                [{"id":"main","taskbar":false,"right":false,"menuBar":true,"sidebar":false,"sidebarOnLeft":true},
+                 {"id":"external","barEdge":"top","apps":"window","stage":true,"stageRight":false,"widgets":true,"widgetsOnRight":true}]
+                """));
+            Add("invalid", JsonNode.Parse("""
+                [null,{},{"id":"one","apps":"invalid","barEdge":"center","right":2},{"id":"one","taskbar":true}]
+                """));
+            Add("limit", new JsonArray(Enumerable.Range(0, 33).Select(i => new JsonObject { ["id"] = $"screen-{i}" }).ToArray()));
             break;
         case "pins":
             Add("empty", new JsonArray());
@@ -635,6 +737,9 @@ static void AssertSchemaCompliance(string label, JsonObject cs, JsonObject schem
             "string" or "language" => hasKey && val is JsonValue sv && sv.TryGetValue(out string? _),
             "stringArray" => hasKey && val is JsonArray sa && sa.All(e => e is JsonValue jv && jv.TryGetValue(out string? _)) &&
                 (s["maxCount"] is null || sa.Count <= s["maxCount"]!.GetValue<int>()),
+            "displays" => !hasKey || val is JsonArray ds && ds.Count <= s["maxCount"]!.GetValue<int>() &&
+                ds.All(d => d is JsonObject obj && obj["id"]?.GetValue<string>().Length > 0) &&
+                ds.Select(d => d!["id"]!.GetValue<string>()).Distinct().Count() == ds.Count,
             "pins" => (!hasKey || val is null)
                 ? s["optional"]?.GetValue<bool>() == true
                 : val is JsonArray pa && pa.Count <= (s["maxCount"]?.GetValue<int>() ?? 64),
@@ -707,6 +812,115 @@ foreach (Match m in sliderMatches)
 Console.WriteLine($"Settings contract passed: {schemaKeySet.Count} keys (4-way), " +
     $"{cases.Count} C++<->C# differential cases, {sliderMatches.Count} sliders aligned.");
 
+// Icon packs: importing a folder or a zip, unsafe paths, unique ids, listing and removing.
+string packCheckRoot = Path.Combine(Path.GetTempPath(), "atrium-icon-pack-checks-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(packCheckRoot);
+try
+{
+    string source = Path.Combine(packCheckRoot, "source");
+    Directory.CreateDirectory(Path.Combine(source, "dock"));
+    File.WriteAllBytes(Path.Combine(source, "chrome.png"), [1, 2, 3, 4]);
+    File.WriteAllBytes(Path.Combine(source, "dock", "start.png"), [1, 2, 3, 4]);
+    File.WriteAllBytes(Path.Combine(source, "dock", "spotlight.png"), [1, 2, 3, 4]);
+    File.WriteAllText(Path.Combine(source, "pack.json"),
+        """{"schema":1,"name":"Test Pack","icons":[{"file":"chrome.png","apps":["chrome.exe"]}],"dock":{"spotlight":"dock/spotlight.png"}}""");
+    string installRoot = Path.Combine(packCheckRoot, "Icons");
+    Require(IconPackCatalog.DockSlots.Contains("spotlight") && IconPackCatalog.IsDockSlot("dock/spotlight.png"),
+        "Spotlight must be one of the Dock entries an icon pack can draw.");
+
+    var imported = IconPackInstaller.ImportFolder(source, installRoot);
+    Require(imported.Ok && imported.PackId is { Length: > 0 }, $"Icon pack folder import failed: {imported.Error}");
+    string importedId = imported.PackId!;
+    Require(Directory.Exists(Path.Combine(installRoot, importedId)), "The imported pack must be stored under Icons.");
+
+    var listedPacks = IconPackCatalog.List(installRoot);
+    Require(listedPacks.Count == 1 && listedPacks[0].Name == "Test Pack" && listedPacks[0].IconCount == 1 && listedPacks[0].SlotCount == 2,
+        "The imported pack must list with its name, its app icon and its taskbar entries.");
+
+    var repeated = IconPackInstaller.ImportFolder(source, installRoot);
+    Require(repeated.Ok, $"Second icon pack import failed: {repeated.Error}");
+    Require(repeated.PackId is { Length: > 0 } && repeated.PackId != importedId, "The second icon pack must get a distinct id.");
+    Require(IconPackCatalog.List(installRoot).Count == 2, "Both installed copies must be listed.");
+    Require(IconPackInstaller.Remove(importedId, installRoot) && !Directory.Exists(Path.Combine(installRoot, importedId)),
+        "An installed pack must be removable.");
+    Require(!IconPackInstaller.Remove("..", installRoot), "A pack id must never reach outside Icons.");
+
+    string zipPath = Path.Combine(packCheckRoot, "MyPack.zip");
+    using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+    {
+        var manifest = zip.CreateEntry("Inner/pack.json");
+        using (var writer = new StreamWriter(manifest.Open()))
+            writer.Write("""{"name":"Zipped","icons":[{"file":"a.png","apps":["a.exe"]}]}""");
+        var picture = zip.CreateEntry("Inner/a.png");
+        using var pictureStream = picture.Open();
+        pictureStream.Write([1, 2, 3, 4]);
+    }
+    var zipped = IconPackInstaller.ImportZip(zipPath, installRoot);
+    Require(zipped.Ok && IconPackCatalog.List(installRoot).Any(p => p.Name == "Zipped"),
+        $"The icon pack zip must import its single folder: {zipped.Error}");
+
+    string dockZip = Path.Combine(packCheckRoot, "entries.zip");
+    using (var zip = ZipFile.Open(dockZip, ZipArchiveMode.Create))
+    {
+        using var picture = zip.CreateEntry("dock/start.png").Open();
+        picture.Write([1, 2, 3, 4]);
+    }
+    var dockIcons = IconPackInstaller.ImportZip(dockZip, installRoot);
+    Require(dockIcons.Ok && dockIcons.PackId != null && File.Exists(Path.Combine(installRoot, dockIcons.PackId, "dock", "start.png")),
+        "A loose dock-only archive must preserve the entry icon directory.");
+
+    string evilZip = Path.Combine(packCheckRoot, "evil.zip");
+    using (var zip = ZipFile.Open(evilZip, ZipArchiveMode.Create))
+    {
+        var picture = zip.CreateEntry("../evil.png");
+        using var pictureStream = picture.Open();
+        pictureStream.Write([1, 2, 3, 4]);
+    }
+    var evil = IconPackInstaller.ImportZip(evilZip, installRoot);
+    Require(!evil.Ok && evil.Error == "The icon pack contains an unsafe path.", "A zip entry must not leave the pack folder.");
+
+    string evilManifest = Path.Combine(packCheckRoot, "evil-manifest");
+    Directory.CreateDirectory(evilManifest);
+    File.WriteAllText(Path.Combine(evilManifest, "pack.json"),
+        """{"name":"Evil","icons":[{"file":"a.png","apps":["a.exe"]}],"dock":{"spotlight":"../evil.png"}}""");
+    File.WriteAllBytes(Path.Combine(evilManifest, "a.png"), [1, 2, 3, 4]);
+    var evilDock = IconPackInstaller.ImportFolder(evilManifest, installRoot);
+    Require(!evilDock.Ok && evilDock.Error == "The icon pack contains an unsafe path.",
+        "A Spotlight entry's file must stay inside the pack.");
+
+    Require(!IconPackInstaller.ImportFolder(Path.Combine(packCheckRoot, "missing"), installRoot).Ok, "A missing folder must be refused.");
+    Require(IconPackInstaller.IsSafePackId("My Pack") && !IconPackInstaller.IsSafePackId("..") && !IconPackInstaller.IsSafePackId(".hidden") &&
+            !IconPackInstaller.IsSafePackId("a/b"),
+        "A pack id must be a plain folder name.");
+    Require(IconPackInstaller.SanitizeId("A/B:C") == "A-B-C", "A pack id must be sanitized from the pack's name.");
+
+    // An icon pack template is a starter folder outside Icons, with a manifest, a README and no pictures yet.
+    string templateRoot = Path.Combine(packCheckRoot, "Templates");
+    var template = IconPackTemplate.Create("My Pack", "Read me", templateRoot);
+    Require(template.Ok && template.Directory is { Length: > 0 }, "An icon pack template must be created.");
+    string templatePath = template.Directory!;
+    Require(Directory.Exists(Path.Combine(templatePath, "dock")) && File.Exists(Path.Combine(templatePath, "README.txt")),
+        "The template must contain a dock folder and a README.");
+    var templateManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(templatePath, "pack.json")))?.AsObject();
+    Require(templateManifest is not null && templateManifest["schema"]?.GetValue<int>() == 1 && templateManifest["name"]?.GetValue<string>() == "My Pack" &&
+            templateManifest["version"]?.GetValue<string>() == "1.0.0" && templateManifest["icons"] is JsonArray { Count: 0 },
+        "The template manifest must have the schema, its name, its version and an empty icon list.");
+    Require(File.ReadAllText(Path.Combine(templatePath, "README.txt")) == "Read me", "The template README must hold the given text.");
+    var templateAgain = IconPackTemplate.Create("My Pack", "Read me", templateRoot);
+    Require(templateAgain.Ok && templateAgain.Directory != templatePath && Path.GetFileName(templateAgain.Directory) == "My Pack-2",
+        "A second template with the same name must get a unique folder.");
+    Require(!IconPackTemplate.Create("   ", "Read me", templateRoot).Ok, "An empty template name must be refused.");
+    Require(!IconPackTemplate.Create(new string('a', IconPackTemplate.MaxNameLength + 1), "Read me", templateRoot).Ok,
+        "A template name longer than the limit must be refused.");
+    var templateImport = IconPackInstaller.ImportFolder(templatePath, installRoot);
+    Require(!templateImport.Ok && templateImport.Error == "The icon pack has no pictures.",
+        "A template without pictures must still be refused by the importer as before.");
+}
+finally
+{
+    try { Directory.Delete(packCheckRoot, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+}
+
 static void ExpectThrows<TException>(Action action, string message) where TException : Exception
 {
     try { action(); }
@@ -721,7 +935,11 @@ Require(GameFinder.ParseVdfField(acf, "name") == "Portal 2" && GameFinder.ParseV
     "ACF fields must parse.");
 Require(GameFinder.IsExcludedRuntime("Steamworks Common Redistributables") &&
         GameFinder.IsExcludedRuntime("Foo Redistributable") && !GameFinder.IsExcludedRuntime("Portal 2"),
-    "Steam runtime exclusion must filter runtimes only.");
+    "Steam runtime exclusion must preserve games.");
+Require(GameFinder.IsExcludedRuntime("obs STUDIO") && !GameFinder.IsExcludedRuntime("OBS Studio Tycoon"),
+    "Steam discovery must skip OBS Studio by exact name.");
+Require(GameFinder.IsExcludedRuntime("Blender") && !GameFinder.IsExcludedRuntime("Blender Game"),
+    "Steam discovery must skip Blender by exact name.");
 var epicValid = GameFinder.ParseEpicManifest(
     """{"AppCategories":["games"],"DisplayName":"Hades","InstallLocation":"C:\\Games\\Hades","LaunchExecutable":"Hades.exe"}""");
 Require(epicValid is { Name: "Hades", Folder: @"C:\Games\Hades", LaunchExe: "Hades.exe" }, "Valid Epic manifest must parse.");
@@ -732,9 +950,12 @@ var merged = GameFinder.MergeGames([
     new("Portal 2", @"d:\steam\common\portal 2\", "a.exe"),
     new("Portal 2", @"D:\Steam\common\Portal 2\portal2.exe", "b.exe"),
     new("Notepad", @"c:\windows\notepad.exe", "n.exe"),
+    new("OBS Studio", @"E:\Steam\steamapps\common\OBS Studio\", "obs64.exe"),
+    new("OBS", @"e:\steam\steamapps\common\obs studio\bin\64bit\obs64.exe", "obs64.exe"),
+    new("Blender", @"d:\steam\steamapps\common\blender\blender.exe", "blender.exe"),
 ]);
 Require(merged.Count == 2 && merged[0].Title == "Notepad" && merged[1].Title == "Portal 2",
-    "MergeGames must deduplicate exe entries inside game folders.");
+    "MergeGames must deduplicate game folders and omit Steam OBS and Blender even if Game Bar reports them separately.");
 
 static JsonElement ReleaseJson(string tag, string? assetName = null, string? digest = null)
 {
@@ -869,6 +1090,10 @@ try
         "ReadFailureWithLock must log, clean up corrupt result.json, and not throw.");
 
     Require(ShellIcons.ExecutableForIcon("foo.exe") == "foo.exe", "Bare exe must return itself.");
+    foreach (string name in new[] { "shell:ControlPanelFolder", "shell:RecycleBinFolder", @"shell:AppsFolder\App!Main" })
+        Require(ShellIcons.ParsingName(new PinnedApp("App", "", "", name)) == name, "Shell entries must keep their parsing name.");
+    Require(ShellIcons.ParsingName(new PinnedApp("App", "", "", "App!Main")) == @"shell:AppsFolder\App!Main", "Packaged apps need AppsFolder.");
+    Require(ShellIcons.ParsingName(new PinnedApp("App", "", "", "::{GUID}")) == "shell:::{GUID}", "Shell GUIDs must not use AppsFolder.");
     Require(ShellIcons.ExecutableForIcon(@"C:\app\foo.lnk") == @"C:\app\foo.lnk", "Non-exe must return itself.");
     string iconExe = Path.Combine(temp, "MyApp.exe");
     string appIconExe = Path.Combine(temp, "app", "MyApp.exe");
@@ -1039,6 +1264,16 @@ finally
     bool extApplied = session.ApplyExternalChange(new BarSettings { Height = 76, Margin = 22, ShowClock = false, Blur = 0.25 }, 6);
     Require(extApplied && session.Revision == 6 && !session.Draft.ShowClock && session.Draft.Blur == 0.85 && !session.Saved.ShowClock,
         "ApplyExternalChange must adopt external field changes while keeping conflicting draft edits.");
+
+    var lyricsSession = new SettingsSession();
+    var lyrics = new BarSettings { DesktopLyrics = true };
+    lyricsSession.ApplyInitialState(lyrics, lyrics, "lyrics", 1);
+    var movedLyrics = lyrics.Clone();
+    movedLyrics.DesktopLyricsX = 210;
+    movedLyrics.DesktopLyricsY = 690;
+    Require(lyricsSession.ApplyExternalChange(movedLyrics, 2) && !lyricsSession.HasUnsavedChanges &&
+            lyricsSession.Draft is { DesktopLyricsX: 210, DesktopLyricsY: 690 },
+        "Dragging desktop lyrics with Settings open must not create a draft that moves them back.");
 
     // 4. SettingsSession: 3-way conflict merge preserves unsubmitted draft diff over server baseline
     var conflictSession = new SettingsSession();

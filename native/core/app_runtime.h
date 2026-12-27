@@ -13,8 +13,10 @@
 #include "shell/earbuds/earbuds_view.h"
 #include "shell/game_pause.h"
 #include "shell/ime_status.h"
+#include "shell/media_snapshot.h"
 #include "shell/rustdesk_session.h"
 #include "shell/uu_session.h"
+#include "shell/lyrics.h"
 #include "shell/messengers.h"
 #include "shell/system_status.h"
 
@@ -51,6 +53,8 @@ struct GlassPanel;
 class ImeBubble;
 class Moonrise;
 class ImeWatcher;
+class IconPack;
+class IconPackLoader;
 class LifecycleServer;
 class MenuBar;
 struct MusicFeed;
@@ -115,6 +119,10 @@ struct AppState {
     std::function<bool()> onRestartStandard;
     std::unique_ptr<TaskModel> tasks;
     std::unique_ptr<AppCatalog> catalog;
+    std::shared_ptr<IconPack> iconPack; // the active pack (settings iconPack), shared with the icon workers
+    std::unique_ptr<IconPackLoader> iconPackLoader; // reads pack folders off the UI thread
+    std::wstring iconPackRequested; // the settings iconPack the newest request belongs to
+    uint64_t iconPackRequest = 0;   // that request's loader sequence; 0 while Windows icons are in use
     std::unique_ptr<StartMenu> start;
     std::unique_ptr<Notifications> notes;
     std::unique_ptr<NotificationListener> listener;
@@ -159,6 +167,8 @@ struct AppState {
     std::vector<std::unique_ptr<MenuBar>> secondaryMenuBars;
     MenuBar* activeMenuBar = nullptr; // the last menu bar that opened a popup
     std::shared_ptr<MusicFeed> menuMusicFeed;
+    std::shared_ptr<const Lyrics> menuLyrics;
+    MediaSnapshot menuMedia;
     bool menuMusicShown = false;
     std::wstring menuMusicTip;
     std::unique_ptr<WindowPreview> preview;
@@ -167,15 +177,15 @@ struct AppState {
     std::unique_ptr<WinKey> winKey;
     std::unique_ptr<ImeWatcher> imeWatcher; // the events that may change the input method (issue #56)
     ImeWatch imeWatch;                      // what announces (a foreground change only reseeds it)
-    std::unique_ptr<ImeBubble> ime;         // the bubble that announces while the bar is hidden
+    std::unique_ptr<ImeBubble> ime;         // the bubble that announces input method and CapsLock changes
     std::unique_ptr<Moonrise> moonrise;     // the thin sea and buoy while the bar is hidden
     bool imeOn = true;                      // the "show the input language" setting, as last applied
     bool imeBubble = true;                  // imeBubble, as last applied
+    bool imeBubbleWithBar = false;          // imeBubbleWithBar, as last applied
     bool moonriseOn = true;                 // moonrise, as last applied
     HANDLE guard = nullptr;                 // the guard process (EnsureGuard)
     bool winKeyStart = false, winNumbers = false; // what it watches
     bool widgetsOn = false;
-    std::wstring desktopDisplay; // effective setting, also available during display broadcasts
     std::vector<DisplayInfo> cachedDisplays;
     Settings userSettings;
     Settings displaySettings;
@@ -258,6 +268,7 @@ void ShowOverflow(const std::vector<std::wstring>& keys, RECT anchor);
 void Reorder(const std::wstring& key, int to);
 
 void ApplySettings(const Settings& s);
+void HandleIconPackReadyMessage();
 void SyncRemoteCompatibility();
 void SyncGamePause(bool manualResume = false, bool fromTimer = false, const std::vector<TaskItem>* allTasks = nullptr);
 void ResumeFromGamePause();
@@ -275,6 +286,7 @@ void ConfigureBar(Bar& bar);
 void PublishGlassPanel(const GlassPanel& panel);
 const std::vector<DisplayInfo>& CachedDisplays(bool refresh = false);
 void InvalidateCachedDisplays();
+bool RebindDisplaySetupIfNeeded(Settings* targetSettings = nullptr, bool refreshDisplays = false);
 std::wstring_view StripTaskKeyPid(std::wstring_view key);
 DWORD ParseTaskKeyPid(std::wstring_view key);
 void ToggleIme();

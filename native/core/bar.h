@@ -16,12 +16,15 @@
 // The render thread also draws the glass layer of Atrium's popups.
 #pragma once
 
+#include "bar_follow.h"
+#include "ui/display_setup.h"
 #include "near_hover.h"
 #include "render/bar_painter.h"
 #include "render/capture_policy.h"
 #include "render/genie_renderer.h"
 #include "render/glass_panel.h"
 #include "settings.h"
+#include "shell/drop_paths.h"
 #include "shell/earbuds/earbuds_view.h"
 #include "shell/task_model.h"
 #include "shell/displays.h"
@@ -74,17 +77,25 @@ inline TaskReorderPlan PlanTaskbarReorder(bool wasPinned, int pinnedLeft, int to
 inline bool AreBarItemListsVisuallyEqual(const std::vector<TaskItem>& a, const std::vector<TaskItem>& b)
 {
     return std::ranges::equal(a, b, [](const TaskItem& lhs, const TaskItem& rhs) {
-        return lhs.key == rhs.key && lhs.windows.empty() == rhs.windows.empty() && lhs.active == rhs.active && lhs.attention == rhs.attention &&
-               lhs.badge == rhs.badge && lhs.iconVersion == rhs.iconVersion;
+        return lhs.key == rhs.key && lhs.windows.empty() == rhs.windows.empty() && lhs.running == rhs.running && lhs.active == rhs.active &&
+               lhs.attention == rhs.attention && lhs.badge == rhs.badge && lhs.iconVersion == rhs.iconVersion;
     });
 }
 
 inline constexpr wchar_t kClockKey[] = L"#clock", kStartKey[] = L"#start", kNotifyKey[] = L"#notify", kTrayKey[] = L"#tray", kImeKey[] = L"#ime",
                          kStatusKey[] = L"#status", kMoreKey[] = L"#more", kDesktopKey[] = L"#desktop", kLaunchpadKey[] = L"#launchpad",
-                         kSpotlightKey[] = L"#spotlight", kMusicKey[] = L"#music", kStacksKey[] = L"#stacks", kEarbudsKey[] = L"#earbuds";
+                         kSpotlightKey[] = L"#spotlight", kMusicKey[] = L"#music", kEarbudsKey[] = L"#earbuds";
 
 // Bar entries and the clock start with '#'; app keys are AUMIDs or paths.
 inline bool IsEntry(const std::wstring& key) { return !key.empty() && key[0] == L'#'; }
+
+// The bar's own entries an icon pack may draw (docs/ICON-PACKS.md): the logo, Launchpad, Spotlight,
+// the tray, notifications and the folder stack. The status ring, the input method letter, the
+// now-playing bars and the Show Desktop slot are drawn live and keep their own mark.
+inline bool IsIconPackEntry(const std::wstring& key)
+{
+    return key == kStartKey || key == kLaunchpadKey || key == kSpotlightKey || key == kTrayKey || key == kNotifyKey || key == kStacksKey;
+}
 
 struct Gpu;
 class GlassRenderer;
@@ -126,6 +137,8 @@ public:
     void ExpectCover(UINT ms);
     const std::vector<TaskItem>& Items() const { return items_; }
     void SetVisible(bool visible);
+    static void OnWindowVisibility(HWND window, bool shown);
+    static void OnDesktopSwitch();
     bool Visible() const { return visible_; }
     // On screen now: module on and not slid away for auto-hide (the bubble
     // announces in its place while it is).
@@ -153,6 +166,7 @@ public:
     // An auto-hidden bar comes up (the Windows key's start menu, startWithBar); it goes again as
     // when the pointer brought it, once nothing keeps it shown.
     void Reveal();
+    void SetAside(bool on); // tucked away, the pointer at the edge bringing it up: something else has its place
     // Over a game in front (only the Windows key brings the bar there): up without taking the focus from
     // the game, a moment for the pointer to reach it, then gone again when the pointer is not on it.
     // False: it was up already.
@@ -193,6 +207,10 @@ public:
     static constexpr double kInsetDip = 14;
 
     std::function<IconImage(const std::wstring& key, int px)> iconProvider;
+    // The active icon pack's picture for the bar's own entries (their key, the icon size); empty
+    // keeps the entry's own mark. The picture is decoded off the UI thread by the task icon worker;
+    // this read only returns its cached result.
+    std::function<IconImage(const std::wstring& key, int px)> builtinIconProvider;
     std::function<void(const std::wstring& key)> onActivate;  // left click on an app
     std::function<void(const std::wstring& key)> onLaunch;    // middle click on an app
     std::function<std::vector<AppProcessIdentity>(const std::wstring&)> audioTargets;
@@ -256,10 +274,10 @@ private:
     static constexpr ULONGLONG kRenderHangMs = 3000; // a pass this late: the render thread is stuck (#364, #367's 5 s present)
     static constexpr UINT kTooltipDelayMs = UINT(design::kControlTooltipDelay), kPreviewSwapMs = 60, kFileHoverDelayMs = 600;
     static constexpr DWORD kLeaveMs = 500;
-    // The name bubble, the tooltip (CONTROLS.md): Footnote in a 24-tall capsule, its tail a 4 DIP pointer.
-    static constexpr float kTooltipFont = design::kTypeFootnote, kTooltipPadX = design::kControlTooltipPadX,
-                           kTooltipPadY = (design::kControlTooltipHeight - design::kTypeFootnoteLine) / 2, kTooltipMinH = design::kControlTooltipHeight;
-    static constexpr float kTooltipTailH = design::kControlTooltipTail, kTooltipTailHalfW = design::kSpaceM, kTooltipTailInset = design::kSpaceS;
+    // The name bubble (DESIGN.md): glass, every line centred and whole. Measured in the weight it is drawn in.
+    static constexpr float kTooltipFont = 12.5f, kTooltipPadX = 12, kTooltipPadY = 6, kTooltipMinH = 28, kTooltipRadius = 16;
+    static constexpr DWRITE_FONT_WEIGHT kTooltipWeight = DWRITE_FONT_WEIGHT_MEDIUM;
+    static constexpr float kTooltipTailH = 5, kTooltipTailHalfW = 12, kTooltipTailInset = 8;
 
     struct Snapshot {
         Settings settings;
@@ -271,6 +289,7 @@ private:
         bool visible = true;
         unsigned generation = 0;
         unsigned displayGeneration = 0;
+        ULONGLONG holdBackdropUntil = 0;
         std::vector<GlassPanel> panels;
     };
     struct Hit {
@@ -371,6 +390,8 @@ private:
     void SetRegion(bool extended); // input region: the shape, plus the room above it while magnified
     static void CALLBACK WinEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD thread, DWORD time);
     void InstallStackingHooks();
+    void HandleStackingEvent(DWORD event);
+    void QueueWindowMove(HWND hwnd);
     void UninstallStackingHooks();
     void GuardStacking(const wchar_t* why);
     RECT BarOverlapZone() const;
@@ -380,9 +401,9 @@ private:
     void WatchPointer();   // while covered: the screen's bottom edge brings the bar up, leaving it lets it go
     void WatchNear(bool publish = true); // the pointer above the glass; a move publishes it with ordinary hover
     void UpdateNearWatch(); // starts or stops that watch (shown bar, hoverRise on)
-    void WatchRender();    // a stuck render thread: its stacks written once to a dump beside core.log
+    void WatchRender();    // logs once when the render thread stops coming round (without taking an in-process minidump)
     void WatchDisplays();  // summon the shared Dock on another display, after the hover delay
-    void WatchDisplaysIfNeeded(); // its timer, in the follow mode with several displays
+    void WatchDisplaysIfNeeded(bool displayChanged = false); // its timer, in the follow mode with several displays
     void Raise();
     struct TopWindowScan {
         bool trayAbove = false;
@@ -407,6 +428,7 @@ private:
     D2D1_SIZE_F tooltipSize_{};
     float tooltipTailX_ = 0;
     Settings settings_;
+    DisplayView view_; // what this bar's display shows of it
     std::vector<TaskItem> items_;
     std::vector<TaskItem> allItems_; // unfiltered task model, shared by every display
     bool filterTasks_ = false;
@@ -414,11 +436,12 @@ private:
     bool coverPending_ = false; // a look at what covers the monitor is due (kCoverTimer)
     ULONGLONG expectCoverUntil_ = 0; // ExpectCover
     std::map<std::wstring, CachedIcon> icons_;
+    std::map<std::wstring, CachedIcon> builtinIcons_; // the icon pack's pictures for the bar's own entries
     uint64_t nextIconId_ = 1;
     BarScene scene_;
     std::vector<Hit> hits_;
     bool previewShown_ = false; // the hovered app's windows are previewed instead of its tooltip
-    bool visible_ = true;
+    bool visible_ = false; // SyncDisplayBars decides when the first layout may be shown.
     bool tracking_ = false;
     std::wstring pressed_;
     std::wstring touchPressed_;
@@ -465,11 +488,11 @@ private:
     std::map<std::wstring, double> bounces_; // key -> start (ClockMs)
     std::map<HWND, GlassPanel> panels_;
     // Stacking guard.
-    HWINEVENTHOOK hooks_[3]{};
     bool inputDetached_ = false;
     // Auto-hide: `covered_` by a maximized or full-screen app, `revealed_` by
     // the pointer; `tucked_` slides the bar off the screen, after which its
     // windows are hidden (`slidOut_`).
+    bool aside_ = false;
     bool covered_ = false, revealed_ = false, revealedOverGame_ = false, tucked_ = false, slidOut_ = false;
     EdgeDwellState edgeDwell_;
     // The pointer just above the glass: its place along the bar, and what answers it —
@@ -493,9 +516,7 @@ private:
     std::vector<UINT> displayDpis_;
     std::wstring activeDisplay_;
     std::wstring displayOverride_; // an extra taskbar in all-displays mode
-    HMONITOR summonMonitor_ = nullptr;
-    ULONGLONG summonAt_ = 0;
-    ULONGLONG summonGraceUntil_ = 0;
+    BarFollow follow_;
     unsigned displayGeneration_ = 0;
     float scale_ = 1;
     winrt::com_ptr<IDWriteFactory3> dwrite_; // UI-thread text measurement

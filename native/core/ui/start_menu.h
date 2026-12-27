@@ -26,6 +26,7 @@
 #include "ui/glass_menu.h"
 #include "ui/kit.h"
 #include "ui/surface.h"
+#include "ui/text_field.h"
 
 #include <functional>
 #include <map>
@@ -92,8 +93,9 @@ public:
     GlassMenu* menu = nullptr;                               // a tile's menu (main's)
 
 private:
+    friend struct StartMenuTestAccess;
     static constexpr UINT_PTR kStatusTimer = 1, kDragTimer = 2, kCaretTimer = 3;
-    static constexpr UINT WM_START_MOUSE_DOWN = WM_APP + 0x60, WM_START_ACCOUNT = WM_APP + 0x61;
+    static constexpr UINT WM_START_MOUSE_DOWN = WM_APP + 0x60, WM_START_ACCOUNT = WM_APP + 0x61, WM_START_PATHS = WM_APP + 0x62;
     static constexpr float kPowerRowH = 44, kPowerPad = 12;
     static constexpr motion::Spring kFolderClose{0.30f, 1.f};
     struct Hit {
@@ -165,6 +167,7 @@ private:
     void PaintPower(Canvas& c, const Theme& t);
     void PaintDots(Canvas& c, const Theme& t, int pages, float current, float y, const wchar_t* prefix);
     bool Message(UINT m, WPARAM w, LPARAM l, LRESULT& result);
+    bool HandleTextInput(UINT m, WPARAM w, LPARAM l, LRESULT& result);
     void HandleExternalMouseDown(LPARAM l);
     void RemoveMouseWatcher();
     bool HandleMouseMove(WPARAM w, POINT pt);
@@ -177,7 +180,7 @@ private:
     void HandleReturnKey();
 
     // The tiles, the rows.
-    void Rebuild();
+    void Rebuild(bool probeCustomPaths = false);
     void BuildDefaultTiles();
     void BuildCustomTiles(const std::map<std::wstring, const CatalogApp*>& known);
     void SyncWindowsPins();            // tiles_ from the layout (or the Windows pins) and the catalog
@@ -239,7 +242,7 @@ private:
     float ButtonSize() const;      // round buttons in the capsule
     float Covered(const D2D1_RECT_F& r) const; // 1, or less while the power card covers r
     D2D1_RECT_F IndexRect() const; // the A-Z letters down the list's left side
-    bool Indexed() const { return allApps_ && query_.empty(); }
+    bool Indexed() const { return allApps_ && search_.Text().empty(); }
 
     // Folders.
     void OpenFolder(int tile);
@@ -272,21 +275,25 @@ private:
     static int ParseIndex(const std::wstring& id, size_t prefix);
     void RunPower(int index);
     std::wstring HitAt(POINT pt) const;
-    const std::vector<Row>& RowsShown() const { return query_.empty() ? list_ : results_; }
-    bool Listing() const { return !query_.empty() || allApps_; }
+    const std::vector<Row>& RowsShown() const { return search_.Text().empty() ? list_ : results_; }
+    bool Listing() const { return !search_.Text().empty() || allApps_; }
     void MoveSelection(int dx, int dy);
     void EnsureVisible();
-    void PlaceIme();
-    bool ImeMessage(UINT m, WPARAM w, LPARAM l, LRESULT& result); // the search's composition, inline
+    void PlaceNamingIme();
+    void SearchChanged();
     bool TimerMessage(WPARAM w);
     bool NamingChar(wchar_t ch); // a key typed into a folder's name
     void Restage(); // the content changed: tiles slide in again
     void ApplyPendingSyncIfReady();
     void LoadAccount();
     void TakeAccountResult(LPARAM l);
+    void QueueCustomPathProbe();
+    void TakeCustomPathsResult(LPARAM l);
     void QueueLocation(const CatalogApp& app);
+    void QueueAdminLaunch(const CatalogApp& app);
 
     Surface surface_;
+    kit::TextField search_;
     TaskModel& tasks_;
     AppCatalog& catalog_;
     StartLayout layout_;
@@ -302,10 +309,7 @@ private:
     std::vector<Tile> tiles_;
     std::vector<Row> results_, list_;
     std::vector<std::pair<std::wstring, int>> visibleIcons_, askedIcons_;
-    std::wstring query_;
-    std::wstring composition_;
-    bool searchFocused_ = false;
-    float caretX_ = 0;
+    uint64_t iconGeneration_ = 0; // the pack generation the drawn icons belong to
     bool allApps_ = false; // the A-Z list
     int page_ = 0;
     float pageShown_ = 0;               // displayed page, gliding to page_
@@ -367,6 +371,9 @@ private:
     IconImage avatar_;
     bool private_ = false; // ATRIUM_PRIVACY: no account or network names
     bool accountLoading_ = false, accountLoaded_ = false;
+    std::vector<std::wstring> customTilePaths_;
+    std::map<std::wstring, bool> customPathExists_;
+    bool pathProbeInFlight_ = false, pathProbePending_ = false;
 };
 
 } // namespace atrium

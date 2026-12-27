@@ -21,7 +21,7 @@ public sealed partial class MenuBarAppVm : AppRowVm
         App = app;
         Title = app.Name.Length > 0 ? app.Name : app.Path.Length > 0 ? System.IO.Path.GetFileNameWithoutExtension(app.Path) : app.Aumid;
         if (Title.Length == 0) Title = app.Aumid;
-        IconSource = app.Path.Length > 0 ? app.Path : @"shell:AppsFolder\" + app.Aumid;
+        IconSource = ShellIcons.ParsingName(app);
         UpName = Loc.F("Move up {0}", Title);
         DownName = Loc.F("Move down {0}", Title);
         RemoveName = Loc.F("Remove {0}", Title);
@@ -159,10 +159,24 @@ public sealed partial class MainWindow
     // The page's and the inspector's controls are the user controls'; their events come here.
     private void InitMenuBarPage()
     {
-        MainMenuBar.AddAppsButton.Click += OnAddMenuBarApps;
         MainMenuBar.MenuBarAppList.ItemsSource = _menuBarApps;
+        MainMenuBar.MenuBarStage.SizeChanged += (_, _) => RefreshMenuBarPreview();
+        MainMenuBar.AddAppsButton.Click += OnAddMenuBarApps;
         MainMenuBar.MenuBarAppsDragCompleted += OnMenuBarAppsDragCompleted;
+        MainMenuBar.MenuBarRunningOnlyToggled += OnMenuBarRunningOnlyToggled;
         SideMenuBar.MenuBarSwitch.Toggled += OnMenuBarToggled;
+        foreach (var radio in new[] { SideMenuBar.MenuBarHideNever, SideMenuBar.MenuBarHideFullscreen, SideMenuBar.MenuBarHideAlways })
+            radio.Checked += OnMenuBarAutoHideChecked;
+        SideMenuBar.MenuBarDodge.Toggled += (_, _) =>
+        {
+            if (_loading) return;
+            Set(x => x.MenuBarDodge = SideMenuBar.MenuBarDodge.IsOn);
+        };
+        SideMenuBar.MenuBarFullscreenHide.Toggled += (_, _) =>
+        {
+            if (_loading) return;
+            Set(x => x.MenuBarFullscreenHide = SideMenuBar.MenuBarFullscreenHide.IsOn);
+        };
         SideMenuBar.MenuBarMonochrome.Toggled += (_, _) =>
         {
             if (_loading) return;
@@ -193,7 +207,17 @@ public sealed partial class MainWindow
             }
         }
         RefreshMenuBarApps();
+        MainMenuBar.MenuBarRunningOnlySwitch.IsOn = CurrentSettings.MenuBarAppsRunningOnly;
         SideMenuBar.MenuBarSwitch.IsOn = CurrentSettings.MenuBar;
+        (CurrentSettings.MenuBarAutoHide switch
+        {
+            "fullscreen" => SideMenuBar.MenuBarHideFullscreen,
+            "always" => SideMenuBar.MenuBarHideAlways,
+            _ => SideMenuBar.MenuBarHideNever,
+        }).IsChecked = true;
+        SideMenuBar.MenuBarDodge.IsOn = CurrentSettings.MenuBarDodge;
+        SideMenuBar.MenuBarFullscreenHide.IsOn = CurrentSettings.MenuBarFullscreenHide;
+        UpdateMenuBarVisibilityRows();
         SideMenuBar.MenuBarMonochrome.IsOn = CurrentSettings.MenuBarMonochrome;
         SideMenuBar.MenuBarTitleBox.Text = CurrentSettings.MenuBarTitle;
         (CurrentSettings.MenuBarStyle switch
@@ -263,12 +287,8 @@ public sealed partial class MainWindow
         SyncMenuBarApps();
     }
 
-    internal static bool SamePinnedAppIdentity(PinnedApp a, PinnedApp b) =>
-        string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.Aumid, b.Aumid, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.Args, b.Args, StringComparison.OrdinalIgnoreCase);
-
-    // Chosen in Launchpad, as apps are chosen for its categories; each once, at most MaxMenuBarApps.
+    // Add apps by hand, chosen in Launchpad (as the dock and Stage Manager do), alongside dragging a
+    // running app's tray icon onto the bar. Each app once, at most MaxMenuBarApps.
     private async void OnAddMenuBarApps(object sender, RoutedEventArgs e)
     {
         var button = (Button)sender;
@@ -291,6 +311,11 @@ public sealed partial class MainWindow
         if (added) SyncMenuBarApps();
     }
 
+    internal static bool SamePinnedAppIdentity(PinnedApp a, PinnedApp b) =>
+        string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.Aumid, b.Aumid, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.Args, b.Args, StringComparison.OrdinalIgnoreCase);
+
     // A feature's own “Show on the menu bar”, right under its “Show on the taskbar”: the tray, the input
     // method, the status and the time (MainWindow.xaml), now playing and Spotlight (MainWindow.Extras.cs).
     private ToggleTile MenuBarToggle(string id)
@@ -301,6 +326,7 @@ public sealed partial class MainWindow
             SwitchName = Loc.T("Show on the menu bar"),
             Flat = true,
             Tag = id,
+            IsOn = CurrentSettings.MenuBarItems.Contains(id),
         };
         tile.Toggled += OnMenuBarItemToggled;
         return tile;
@@ -310,6 +336,25 @@ public sealed partial class MainWindow
         new[] { TrayMenuBarSwitch, ImeMenuBarSwitch, StatusMenuBarSwitch, ClockMenuBarSwitch, _npMenuBarSwitch, _spMenuBarSwitch }.OfType<ToggleTile>();
 
     private void OnMenuBarToggled(object s, RoutedEventArgs e) => Set(x => x.MenuBar = SideMenuBar.MenuBarSwitch.IsOn);
+
+    // The show mode, as the taskbar's: dodge also applies to never/fullscreen, "Hide for full-screen apps" only to never.
+    private void OnMenuBarAutoHideChecked(object s, RoutedEventArgs e)
+    {
+        if (_loading || s is not RadioButton { Tag: string tag }) return;
+        Set(x => x.MenuBarAutoHide = tag);
+        UpdateMenuBarVisibilityRows();
+    }
+
+    private void UpdateMenuBarVisibilityRows()
+    {
+        string mode = CurrentSettings.MenuBarAutoHide;
+        SideMenuBar.MenuBarDodge.Visibility = mode != "always" ? Visibility.Visible : Visibility.Collapsed;
+        SideMenuBar.MenuBarFullscreenHide.Visibility = mode == "never" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // Off (the default): a pinned app stays on the menu bar as a shortcut; on: only while it runs.
+    private void OnMenuBarRunningOnlyToggled(object s, RoutedEventArgs e) =>
+        Set(x => x.MenuBarAppsRunningOnly = MainMenuBar.MenuBarRunningOnlySwitch.IsOn);
 
     private void OnMenuBarStyleChecked(object s, RoutedEventArgs e)
     {
@@ -345,30 +390,55 @@ public sealed partial class MainWindow
         _ => Icon.ChevronDown,
     };
 
-    // The menu bar as MenuBar::Layout and PaintEntry draw it (DESIGN.md §11): contents two item paddings
+    // The menu bar as MenuBar::Layout and PaintEntry draw it (DESIGN.md §12): contents two item paddings
     // apart, marks in the 16 icon box (the battery in the 24 wide one), Body text on one baseline.
     private void RefreshMenuBarPreview()
     {
         if (ContinuousCorners.Original(MainMenuBar.MenuBarStage) is not ImageBrush) MainMenuBar.MenuBarStage.Background = PhotoBrush();
+        FillMenuBar(MainMenuBar.MenuBarPreviewStrip, MainMenuBar.MenuBarPreviewLeft, MainMenuBar.MenuBarPreviewRight);
+        double need = 3 * 24; // the strip's paddings, and as much between its two sides
+        foreach (var side in new[] { MainMenuBar.MenuBarPreviewLeft, MainMenuBar.MenuBarPreviewRight })
+        {
+            side.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            need += side.DesiredSize.Width;
+        }
+        MainMenuBar.MenuBarPreviewStrip.Width = Math.Max(need, MainMenuBar.MenuBarStage.ActualWidth);
+    }
+
+    private void FillMenuBar(Border strip, StackPanel left, StackPanel right)
+    {
+        strip.Tag = Loc.Verbatim; // its words are the menu bar's own: CPU stays CPU
         string style = CurrentSettings.MenuBarStyle;
         if (style == "system") style = SystemUsesLight() ? "light" : "dark";
         bool light = style == "light";
-        MainMenuBar.MenuBarPreviewStrip.Background = new SolidColorBrush(style switch
+        strip.Background = new SolidColorBrush(style switch
         {
             "light" => PanelInk.WithAlpha(Design.ColorAcrylic.Light, 0xB8 / 255.0),
             "dark" => PanelInk.WithAlpha(Design.ColorAcrylic.Dark, 0x99 / 255.0),
             _ => Colors.Transparent,
         });
         var ink = MenuBarInk(light, Design.InkText);
-        MainMenuBar.MenuBarPreviewLeft.Children.Clear();
+        left.Children.Clear();
         if (CurrentSettings.MenuBarItems.Contains("atrium"))
-            MainMenuBar.MenuBarPreviewLeft.Children.Add(MenuBarText(CurrentSettings.MenuBarTitle, ink, "TitleFont"));
+            left.Children.Add(MenuBarText(CurrentSettings.MenuBarTitle, ink, "TitleFont"));
         foreach (string id in MenuBarLeftButtons.Where(CurrentSettings.MenuBarItems.Contains))
-            MainMenuBar.MenuBarPreviewLeft.Children.Add(MenuBarText(Loc.T(id == "settings" ? "Settings" : "Files"), ink));
-        MainMenuBar.MenuBarPreviewRight.Children.Clear();
+            left.Children.Add(MenuBarText(Loc.T(id == "settings" ? "Settings" : "Files"), ink));
+        if (CurrentSettings.MenuBarItems.Contains("lyrics")) // half sung: the bar's ink, then its grey (MenuBar::PaintLyrics)
+        {
+            var lyrics = MenuBarText(Loc.T("Lyrics light up as they are sung"), ink);
+            var rest = ink with { A = (byte)(ink.A * 0.42) };
+            lyrics.Foreground = new LinearGradientBrush
+            {
+                StartPoint = new(0, 0),
+                EndPoint = new(1, 0),
+                GradientStops = { new GradientStop { Color = ink, Offset = 0.45 }, new GradientStop { Color = rest, Offset = 0.6 } },
+            };
+            left.Children.Add(lyrics);
+        }
+        right.Children.Clear();
         foreach (var vm in _menuBarApps.Where(v => v.Icon != null)) // the kept apps, left of the entries
         {
-            MainMenuBar.MenuBarPreviewRight.Children.Add(new Image
+            right.Children.Add(new Image
             {
                 Source = vm.PreviewIcon(ink, CurrentSettings.MenuBarMonochrome),
                 Height = Design.IconSmCircle,
@@ -376,10 +446,10 @@ public sealed partial class MainWindow
                 VerticalAlignment = VerticalAlignment.Center,
             });
         }
-        foreach (string id in CurrentSettings.MenuBarItems.Where(id => id is not ("atrium" or "settings" or "files")))
+        foreach (string id in CurrentSettings.MenuBarItems.Where(id => id is not ("atrium" or "settings" or "files" or "lyrics")))
         {
             if (id != "spotlight" || CurrentSettings.Spotlight)
-                MainMenuBar.MenuBarPreviewRight.Children.Add(MenuBarEntry(id, light));
+                right.Children.Add(MenuBarEntry(id, light));
         }
         TrimMenuBarPreview();
     }
@@ -476,7 +546,7 @@ public sealed partial class MainWindow
                 Canvas.SetLeft(ime, imeW / 2);
                 Canvas.SetTop(ime, Design.IconSmBox / 2);
                 return imeBox;
-            case "clock": return MenuBarText(DateTime.Now.ToString(Loc.English ? "ddd MMM d  h:mm tt" : "M月d日 ddd  HH:mm", Loc.DateCulture), ink);
+            case "clock": return MenuBarText(PreviewClock.Now.ToString(Loc.English ? "ddd MMM d  h:mm tt" : "M月d日 ddd  HH:mm", Loc.DateCulture), ink);
             case "weather":
                 row.Children.Add(IconBox(SunGlyph(Design.IconSmCircle / 0.86, ink), Design.IconSmCircle)); // the rays span 0.86 of the sun's box
                 row.Children.Add(MenuBarText("23°", ink));

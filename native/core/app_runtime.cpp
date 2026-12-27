@@ -6,6 +6,7 @@
 #include "clock.h"
 #include "crash_dump.h"
 #include "desktop_helpers.h"
+#include "ui/display_setup.h"
 #include "shell/games.h"
 #include "stage_excluded.h"
 #include "extras_host.h"
@@ -28,6 +29,7 @@
 #include "shell/earbuds/earbuds_assets.h"
 #include "shell/earbuds/earbuds_link.h"
 #include "shell/feishu_source.h"
+#include "shell/icon_pack_loader.h"
 #include "shell/jump_list.h"
 #include "shell/notification_listener.h"
 #include "shell/process_integrity.h"
@@ -60,6 +62,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <map>
 #include <unordered_set>
 
 namespace atrium {
@@ -104,6 +107,7 @@ template<class Panel, class OpenFn> void TogglePopup(Panel& panel, OpenFn open)
     }
     if (GetTickCount64() - panel.LastClosed() < 400 && panel.LastClosed() > g_app.switchedBarAt)
         return;
+    g_app.activeMenuBar = nullptr;
     open();
     g_app.notes->PanelsChanged();
 }
@@ -190,10 +194,49 @@ void MakeExtras(HINSTANCE instance)
 {
     g_app.extras = std::make_unique<ExtrasHost>(instance, *g_app.catalog, [](const std::function<void(Bar&)>& each) { ForBars(each); });
     g_app.extras->onPanelsChanged = [] { g_app.notes->PanelsChanged(); };
-    g_app.extras->onOpenSettings = [](const wchar_t* page) {
-        if (g_app.widgets)
-            g_app.widgets->ClearAddTarget();
-        OpenSettings(page);
+    g_app.extras->sidebarOnLeft = [](HMONITOR monitor) -> std::optional<bool> {
+        const auto& displays = CachedDisplays();
+        const auto it = std::ranges::find(displays, monitor, &DisplayInfo::monitor);
+        if (it == displays.end())
+            return std::nullopt;
+        const DisplayView view = ConnectedView(g_app.displaySettings, *it, displays);
+        return view.sidebar ? std::optional(view.sidebarOnLeft) : std::nullopt;
+    };
+    g_app.extras->clearOfBars = [](HMONITOR monitor, RECT area) {
+        // The taskbars float over the work area and a menu bar need not reserve it: each bar on the display is kept clear of.
+        const auto clear = [&](RECT r, BarEdge edge) {
+            if (IsRectEmpty(&r))
+                return;
+            switch (edge) {
+            case BarEdge::Bottom: area.bottom = std::min(area.bottom, r.top); break;
+            case BarEdge::Top: area.top = std::max(area.top, r.bottom); break;
+            case BarEdge::Left: area.left = std::max(area.left, r.right); break;
+            case BarEdge::Right: area.right = std::min(area.right, r.left); break;
+            }
+        };
+        ForBars([&](Bar& bar) {
+            if (bar.Monitor() == monitor && bar.Visible())
+                clear(bar.BarRect(), bar.Edge());
+        });
+        ForMenuBars([&](MenuBar& bar) {
+            if (bar.Monitor() == monitor)
+                clear(bar.BarRect(), BarEdge::Top);
+        });
+        return area;
+    };
+    g_app.extras->dockAside = [](HMONITOR monitor) {
+        bool any = false;
+        ForBars([&](Bar& bar) {
+            const bool aside = bar.Monitor() == monitor && bar.Visible() && bar.Edge() == BarEdge::Bottom;
+            bar.SetAside(aside);
+            any |= aside;
+        });
+        return any;
+    };
+    g_app.extras->onOpenSettings = [](const wchar_t* page) { OpenSettings(page); };
+    g_app.extras->onDesktopLyrics = [](bool on) { g_app.server->Modify([on](Settings& s) { s.desktopLyrics = on; }); };
+    g_app.extras->onDesktopLyricsMoved = [](int x, int y, const std::wstring& display) {
+        g_app.server->Modify([&](Settings& s) { s.desktopLyricsX = x, s.desktopLyricsY = y, s.desktopLyricsDisplay = display; });
     };
     g_app.extras->SetAppMenu(ShowCatalogMenu, g_app.menu.get());
 }
@@ -201,8 +244,10 @@ void MakeExtras(HINSTANCE instance)
 void BindNoteAndWidgetCallbacks()
 {
     g_app.widgets->onStatusRequest = UpdateStatus;
+    g_app.widgets->menuSamplesNetwork = [] { return g_app.menuBar && g_app.menuBar->SamplesNetwork(); };
     g_app.widgets->menu = g_app.menu.get();
-    g_app.widgets->onAddWidgets = [] { OpenSettings(L"widgets"); };
+    g_app.widgets->onLyrics = [](bool on) { g_app.server->Modify([on](Settings& s) { s.desktopLyrics = on; }); };
+    g_app.widgets->onWidgetSettings = [](const std::wstring& id, bool addFrom) { OpenSettings(L"widgets", id, addFrom); };
     g_app.widgets->onPickApps = [](const std::vector<std::wstring>& chosen, std::function<void(const std::vector<CatalogApp>&)> done) {
         if (g_app.extras)
             g_app.extras->PickApps(Tr(L"Add apps to the box"), chosen, [done = std::move(done)](const std::optional<std::vector<CatalogApp>>& picked) {
@@ -221,6 +266,20 @@ void BindNoteAndWidgetCallbacks()
     g_app.notes->onActivate = [](const Notice& n) { return RunNoticeAction(NoticeEnv(), n); };
     g_app.notes->resolveIcon = [](const Notice& n) { return ResolveNoticeIcon(NoticeEnv(), n); };
     g_app.notes->quietIsOurs = g_app.control->quietIsOurs = [] { return g_app.chrome && g_app.chrome->QuietIsOurs(); };
+    g_app.control->appWindows = [] {
+        std::map<DWORD, std::wstring> windows;
+        for (const TaskItem& t : g_app.tasks->Snapshot()) {
+            if (t.windows.empty())
+                continue;
+            DWORD pid = t.pid;
+            if (!pid)
+                GetWindowThreadProcessId(t.windows.front(), &pid);
+            if (pid)
+                windows.try_emplace(pid, t.key);
+        }
+        return windows;
+    };
+    g_app.control->showApp = [](const std::wstring& key) { g_app.tasks->Show(key); };
     g_app.control->onDnd = [](bool on) { g_app.notes->SetDoNotDisturb(on), ForBars([on](Bar& bar) { bar.SetDoNotDisturb(on); }); };
     g_app.notes->held = BarPopupOpen;
 }
@@ -405,6 +464,7 @@ void OpenTray()
 void OpenSystem(const std::wstring& what)
 {
     if (what == L"network" || what == L"volume" || what == L"battery") {
+        g_app.activeMenuBar = nullptr;
         g_app.control->Open(ActiveBar().EntryRect(L"#status"), ActiveBar().BarRect());
         g_app.notes->PanelsChanged();
         Log(L"start: system entry %s (control centre)", what.c_str());
@@ -415,6 +475,7 @@ void OpenSystem(const std::wstring& what)
         return;
     }
     if (what == L"tray") {
+        g_app.activeMenuBar = nullptr;
         g_app.trayPanel->Open(ActiveBar().EntryRect(L"#tray"), ActiveBar().BarRect(), ActiveBar().PreviousForeground());
         g_app.notes->PanelsChanged();
         Log(L"start: system entry tray (tray panel)");
@@ -635,11 +696,7 @@ AppMenuEnv MenuEnv()
         g_app.server.get(),
         g_app.stage.get(),
         []() -> Bar& { return ActiveBar(); },
-        [](const wchar_t* page) {
-            if (g_app.widgets)
-                g_app.widgets->ClearAddTarget();
-            OpenSettings(page);
-        },
+        [](const wchar_t* page) { OpenSettings(page); },
         [] { return g_app.userSettings.bar; },
         [] { return g_app.userSettings.widgets; },
         [] { return g_app.userSettings.stageManager; },
@@ -654,14 +711,8 @@ AppMenuEnv MenuEnv()
 NoticeActionEnv NoticeEnv()
 {
     return {
-        g_app.tray.get(),
-        g_app.tasks.get(),
-        g_app.wechat.get(),
-        [](const wchar_t* page) {
-            if (g_app.widgets)
-                g_app.widgets->ClearAddTarget();
-            OpenSettings(page);
-        },
+        g_app.tray.get(), g_app.tasks.get(), g_app.wechat.get(), [](const wchar_t* page) {
+            OpenSettings(page); }, g_app.iconPack,
     };
 }
 
@@ -763,6 +814,7 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.menu = std::make_unique<GlassMenu>(instance);
     StartJumpListIndex(settings.windowsContextMenu);
     g_app.tasks = std::make_unique<TaskModel>(g_app.host, OnTasksChanged, [](const std::wstring& exe) { return g_app.tray->OpenExisting(exe); });
+    g_app.iconPackLoader = std::make_unique<IconPackLoader>(g_app.host, WM_ICON_PACK_READY);
     g_app.tasks->SetOnFlash([](HWND window) {
         DWORD pid = 0;
         GetWindowThreadProcessId(window, &pid);
@@ -772,12 +824,17 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
         AnnounceMoonriseFlash(window);
     });
     g_app.tasks->SetOnForeground(HandleForegroundTaskChange);
+    g_app.tasks->SetOnWindowVisibility(Bar::OnWindowVisibility);
+    g_app.tasks->SetOnDesktopSwitch(Bar::OnDesktopSwitch);
+    g_app.tasks->SetOnEntryIconsChanged([] {
+        if (g_app.bar)
+            ForBars([](Bar& bar) { bar.Relayout(); });
+    });
     g_app.catalog = std::make_unique<AppCatalog>(g_app.host, WM_CATALOG);
     g_app.start = std::make_unique<StartMenu>(instance, *g_app.tasks, *g_app.catalog);
     MakeExtras(instance);
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
-    g_app.catalog->PrefetchStartIcons(StartMenu::TileIconPx(PopupScale(mi.rcWork)));
     g_app.start->onSystem = OpenSystem, g_app.start->SetPowerNotify(g_app.host, WM_NOTICE);
     g_app.start->menu = g_app.menu.get();
     g_app.notes = std::make_unique<Notifications>(instance);
@@ -869,6 +926,8 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.displaysReady = true;
     WaitForShell();
     ApplySettings(settings);
+    // After ApplySettings: the start pins are read with the icon pack already in place.
+    g_app.catalog->PrefetchStartIcons(StartMenu::TileIconPx(PopupScale(mi.rcWork)));
     g_app.bar->SetItems(BarItems());
     g_app.updates = std::make_unique<UpdateChecker>(g_app.host, WM_UPDATE_READY, settings.autoUpdate);
     g_app.server = std::make_unique<SettingsServer>(g_app.host, settings, std::wstring{}, std::wstring{}, [](bool on) {
@@ -1015,6 +1074,7 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
         AbortStuckShutdown(mutex, L"core: exited (render thread stuck)");
         return;
     }
+    g_app.iconPackLoader.reset();
     g_app.lifecycle.reset(), g_app.server.reset(), g_app.updates.reset(), g_app.listener.reset();
     g_app.wechat.reset(), g_app.feishu.reset(), g_app.usb.reset();
     g_app.notes.reset(), g_app.widgets.reset(), g_app.calendar.reset(), g_app.control.reset();

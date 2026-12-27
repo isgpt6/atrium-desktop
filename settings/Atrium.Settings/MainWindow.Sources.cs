@@ -196,10 +196,18 @@ public sealed partial class MainWindow
             Icon.Bell, [], s => s.NotifyListener, (s, v) => s.NotifyListener = v));
         for (int i = 0; i < _sources.Count; i++) _sources[i].DividerVisibility = i > 0 ? Visibility.Visible : Visibility.Collapsed;
         SourcesList.ItemsSource = _sources;
+        ExcludedList.ItemsSource = _excluded;
         SourcesLimit.Text = Loc.T(
             "Limited by what WeChat lets other apps read: chat names and text are read only after WeChat's window has been opened once (until then a card only says there is a new message), and only from the chats near the top of its list.");
+    }
+
+    private bool _sourceIconsStarted;
+
+    private void LoadSourceIcons()
+    {
+        if (_sourceIconsStarted) return;
+        _sourceIconsStarted = true;
         foreach (var vm in _sources) _ = LoadRowIconAsync(vm);
-        ExcludedList.ItemsSource = _excluded;
     }
 
     private void RefreshSources()
@@ -338,7 +346,7 @@ public sealed partial class MainWindow
             Title = Loc.T(found.Count > 0 ? "Games found" : "Find games…"),
             Content = found.Count > 0 ? new ScrollViewer { Content = list, MaxHeight = 420 } : emptyView,
             PrimaryButtonText = found.Count > 0 ? Loc.T("Exclude selected") : "",
-            CloseButtonText = Loc.T(found.Count > 0 ? "Cancel" : "OK"),
+            CloseButtonText = Loc.T(found.Count > 0 ? "Cancel" : "Close"),
             DefaultButton = found.Count > 0 ? ContentDialogButton.Primary : ContentDialogButton.Close,
         };
         if (await AskAsync(dialog) != ContentDialogResult.Primary || _session.Closed) return;

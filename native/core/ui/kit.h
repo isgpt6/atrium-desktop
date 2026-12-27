@@ -38,6 +38,8 @@ class States {
 public:
     State Of(Canvas& c, const std::wstring& id, bool hovered, bool pressed = false);
     float Hover(Canvas& c, const std::wstring& id, bool on);
+    // A switch's position (0..1): starts settled at its initial state, then eases on change.
+    float Toggle(Canvas& c, const std::wstring& id, bool on);
     void Clear();
 
 private:
@@ -63,6 +65,7 @@ enum class Style {
     Accent, // the accent, its content white
     Raised,   // a white disc over a picture, its content dark
     OnAccent, // over an accent fill (a picked row): white 18%, 32% hovered, its content white
+    Destructive, // red, its content white: an in-place confirmation of what cannot be undone (DESIGN §9)
 };
 
 // Secondary text over the accent or a function colour: white 80%.
@@ -96,6 +99,8 @@ struct FieldText {
     bool reveal = false;                   // password: plain text shown
     const TextSelection* selection = nullptr;
     float scroll = 0;
+    std::optional<Icon> icon;        // overrides the leading icon when set
+    std::optional<bool> clearButton; // overrides whether the clear button shows when non-empty
 };
 struct FieldParts {
     float origin = 0, scroll = 0;
@@ -166,7 +171,7 @@ void ActivityLabel(Canvas& c, const Theme& t, D2D1_RECT_F r, const std::wstring&
 // opaque Solid fill, 1 Border, optional 4 tail).
 float TooltipWidth(Canvas& c, const std::wstring& text, float maxWidth = 320);
 D2D1_SIZE_F TooltipSize(Canvas& c, const std::wstring& text, float maxWidth = 320);
-void Tooltip(Canvas& c, const Theme& t, D2D1_RECT_F r, const std::wstring& text, float tailHeight = 0, float tipX = 0);
+void Tooltip(Canvas& c, const Theme& t, D2D1_RECT_F r, const std::wstring& text);
 
 // A centred empty state (optional 32 Faint icon, Body Semibold title, optional Footnote note, optional Tinted button).
 struct EmptyContent {
@@ -194,6 +199,13 @@ void KeyHints(Canvas& c, const Theme& t, D2D1_POINT_2F at, float height, std::sp
 
 // A circular avatar (24 or 32): image clipped to circle, or Accent disc with white initial.
 void Avatar(Canvas& c, const Theme& t, D2D1_RECT_F r, const std::wstring& name, const IconImage* image = nullptr, const std::wstring& imageKey = {});
+
+// A series' last minute as a smooth line over a fading fill, its newest second at a dot on the right edge.
+// `levels` (0..1, a second apart, oldest first) take `points` seconds across `plot`. `arrived` (TrendArrived)
+// brings the newest one in.
+void Trend(Canvas& c, D2D1_RECT_F plot, std::span<const float> levels, int points, float arrived, D2D1_COLOR_F ink, float fill = 0.42f);
+// How far the sample taken at `sampledMs` (ClockMs) has come (0..1, eased); asks for frames until it is there.
+float TrendArrived(Canvas& c, double sampledMs);
 
 // A proportional ring (stroke = radius * 0.24): Track circle + clockwise fill arc from top.
 void Ring(Canvas& c, const Theme& t, D2D1_POINT_2F centre, float radius, float fraction, D2D1_COLOR_F fill);

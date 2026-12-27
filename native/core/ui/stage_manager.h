@@ -9,7 +9,7 @@
 // Waiting windows are minimized without activation: Windows' own state, so nothing is lost if
 // Atrium goes away. A minimized window has no picture, so one is taken just before
 // (ui/window_snapshot.h). The window then goes at once (its own minimize animation turned off) and
-// its picture flies from where it was into its place in the strip; picked there, the picture flies
+// its picture flies into the strip unless another window has already taken focus. Picked there, it flies
 // back and the window comes up under it as it lands. Which windows Atrium put away is kept in %LOCALAPPDATA%\Atrium\stage.json,
 // so that a restart picks them up again; turning Stage Manager off or quitting Atrium brings them
 // all back.
@@ -26,6 +26,7 @@
 #include "ui/stage_displays.h"
 #include "ui/stage_merge.h"
 #include "ui/stage_min_intercept.h"
+#include "ui/stage_rules.h"
 #include "ui/stage_scroll.h"
 #include "ui/stage_open.h"
 #include "ui/stage_watch.h"
@@ -34,6 +35,7 @@
 #include "ui/surface.h"
 #include "ui/window_snapshot.h"
 
+#include <ole2.h>
 #include <shobjidl.h>
 #include <winrt/base.h>
 
@@ -86,6 +88,7 @@ public:
     void ReleaseWindow(HWND window);
     std::function<void()> onStateChanged;
     std::function<void(HWND)> onWindowClaimed;
+    std::function<int(HMONITOR)> stageSideOnMonitor;
 
     void SetEnabled(bool on);
     bool Enabled() const { return Active(); }
@@ -132,6 +135,8 @@ private:
         ULONGLONG since = 0;
         bool down = true; // minimized (it waits for its picture first)
         RECT frame{};     // where it was on the screen, px (it comes back there)
+        bool arranged = false;
+        bool animate = true; // keep the switch origin until the asynchronous picture arrives
     };
     struct Picture {
         std::shared_ptr<const WindowPicture> picture;
@@ -183,8 +188,9 @@ private:
         D2D1_POINT_2F closeAt{-1e6f, -1e6f}; // its close button, content DIP, as last painted
     };
 
-    static constexpr UINT_PTR kWatchTimer = 0x5C01, kDownTimer = 0x5C02, kRaiseTimer = 0x5C03, kHideTimer = 0x5C04, kFlightTimer = 0x5C05;
-    static constexpr UINT kWatchActiveMs = 30, kWatchIdleMs = 250, kDownMs = 700, kRaiseMs = 220;
+    static constexpr UINT_PTR kWatchTimer = 0x5C01, kDownTimer = 0x5C02, kRaiseTimer = 0x5C03, kHideTimer = 0x5C04, kFlightTimer = 0x5C05,
+                              kSpringTimer = 0x5C06;
+    static constexpr UINT kWatchActiveMs = 30, kWatchIdleMs = 250, kDownMs = 700, kRaiseMs = 220, kSpringMs = 600;
     static constexpr ULONGLONG kPendingMs = 1200, kFreshMs = 4000, kSettleMs = 2000;
     static constexpr double kFlightMs = 400;
     static constexpr float kBoxW = kStageBoxW, kBoxH = kStageBoxH, kTilt = 22, kPictureScale = 1.25f, kPictureRadius = 8, kIcon = 32;
@@ -212,10 +218,16 @@ private:
     void BuildTaskItems(const std::vector<TaskItem>& items, HWND root);
     void UpdateIconVersions(const std::vector<TaskItem>& items);
     void ReleaseExcludedUpWindows();
-    void Stage(const Set& keys, bool add, HWND front, bool activate, const std::unordered_map<HWND, Pose>* fly = nullptr);
-    void ParkReplacedWindows(const Set& keys, Set& left, Set& others);
+    void Stage(const Set& keys, bool add, HWND front, bool activate, const std::unordered_map<HWND, Pose>* fly = nullptr, bool logChange = true);
+    bool HasArrangedStageWindowOnMonitor() const;
+    Set CollectInitialArrangedGroup(HWND root, const std::wstring& rootKey) const;
+    void LogStageDecision(const StageWindowProbe& probe, bool held, const wchar_t* rule);
+    void OnStripDragOver(POINT screenPt);
+    void OnStripDragLeave();
+    void SyncSpringHoverAfterRebuild();
+    void ParkReplacedWindows(const Set& keys, Set& left, Set& others, bool animate);
     void RemoveKeysFromRecent(const Set& keys);
-    void Park(HWND window, const std::wstring& key);
+    void Park(HWND window, const std::wstring& key, bool animate);
     void Unpark(const Set& keys, HWND front, bool activate, const std::unordered_map<HWND, Pose>* fly = nullptr, bool moveBeside = true);
     void Pick(const Set& keys, bool add, HWND front = nullptr);
     void PictureTaken();       // WM_STAGE_PICTURE
@@ -334,9 +346,30 @@ private:
     void DrawFaded(Canvas& c, const WindowPicture& p, const std::wstring& key, const Pose& pose, const D2D1::Matrix4x4F& m, float opacity, float shadow,
                    int fade);
 
+    struct OleScope {
+        bool ready = false;
+        OleScope() : ready(SUCCEEDED(OleInitialize(nullptr))) {}
+        ~OleScope()
+        {
+            if (ready)
+                OleUninitialize();
+        }
+        OleScope(const OleScope&) = delete;
+        OleScope& operator=(const OleScope&) = delete;
+    };
+    struct StripDropTarget;
+    struct DecisionLog {
+        HWND hwnd = nullptr;
+        std::wstring rule;
+        bool held = false;
+        bool arranged = false;
+    };
+
     TaskModel& tasks_;
+    OleScope ole_; // outlives surface_ so RevokeDragDrop and DestroyWindow precede OleUninitialize
     Surface surface_;
     Surface flight_; // over the whole screen while pictures fly
+    winrt::com_ptr<IDropTarget> dropTarget_;
     WindowSnapshots snapshots_;
     winrt::com_ptr<IVirtualDesktopManager> desktops_; // the strip shows the current virtual desktop's windows
     bool enabled_ = false, suspended_ = false, onRight_ = false, autoHide_ = false, minimizeToStrip_ = false, dragMerge_ = true, closeButton_ = true,
@@ -395,8 +428,14 @@ private:
     float revealFrom_ = 0;
     double revealStart_ = 0;
     bool peek_ = false;                // shown over the stage because the pointer asked
-    ULONGLONG edgeSince_ = 0, leftAt_ = 0;
+    StageEdgeDwell edgeDwell_;
+    ULONGLONG leftAt_ = 0;
     StageDesktopStowState desktopStow_{};
+    StageButtonHoldState buttonHold_{};
+    StageSpringLoadState spring_{};
+    bool oleDragging_ = false;
+    bool inWatch_ = false;
+    DecisionLog lastDecision_{};
     bool covered_ = false;
     ULONGLONG coveredAt_ = 0;
     HWND warmWindow_ = nullptr;

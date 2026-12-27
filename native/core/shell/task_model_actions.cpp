@@ -41,10 +41,10 @@ struct ComScope {
 
 } // namespace
 
-void TaskModel::Impl::Launch(const std::wstring& key)
+void TaskModel::Impl::Launch(const std::wstring& key, bool newWindow)
 {
     const TaskItem* task = Find(key);
-    if (task && !task->multipleWindows) {
+    if (task && !task->multipleWindows && !newWindow) {
         for (HWND window : task->windows)
             if (IsWindowVisible(window)) {
                 BringToFront(window);
@@ -77,7 +77,8 @@ void TaskModel::Impl::Launch(const std::wstring& key)
         auto m = meta.find(key);
         const std::wstring exe = m != meta.end() ? m->second.source.exePath : std::wstring{};
         const bool wasRunning = !exe.empty() && detail::ProcessRuns(exe);
-        if (detail::ExecTaskLaunch(plan->file, plan->args, plan->dir, false) && wasRunning && MessengerOfProgram(exe) == Messenger::None)
+        const bool allowHiddenFallback = !newWindow && (!task || !task->multipleWindows) && !IsMultiWindowBrowserExe(exe);
+        if (detail::ExecTaskLaunch(plan->file, plan->args, plan->dir, false) && wasRunning && allowHiddenFallback && MessengerOfProgram(exe) == Messenger::None)
             fallback->Queue(std::nullopt, exe);
     }
 }
@@ -241,20 +242,13 @@ void TaskModel::Impl::Activate(const std::wstring& key, HMONITOR monitor)
         // Only an ordinary click with no existing folder on any monitor (#418).
         if (t && t->pinned && t->windows.empty() && key == L"microsoft.windows.explorer" && pins[static_cast<size_t>(t->pinIndex)].plainExplorer)
             explorerFocus = {ForegroundRoot(), GetTickCount64() + kRestoreWaitMs};
-        Launch(key);
+        Launch(key, false);
         return;
     }
     HWND fg = ForegroundRoot();
     bool inGroup = fg && std::ranges::find(windows, fg) != windows.end();
     if (windows.size() == 1) {
-        HWND w = windows[0];
-        // A game filling its screen stays up: the bar over it (the Win key) never sends it down.
-        if (inGroup && !IsIconic(w) && GameInFront(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)))
-            Log(L"tasks: %p is a game in front: not minimized", w);
-        else if (inGroup && !IsIconic(w))
-            Minimize(w);
-        else
-            BringToFront(w);
+        Toggle(windows[0], inGroup);
         return;
     }
     // Windows are most-recently-active first: the last one is the next in turn.
@@ -369,9 +363,25 @@ bool AllowsMultipleWindows(const PinnedApp& app)
         return *app.multipleWindows;
     if (IsWebApp(app.aumid, app.args))
         return false;
-    std::wstring exe = Lower(FileStem(app.path));
-    return exe == L"explorer" || Lower(app.aumid) == L"microsoft.windows.explorer" || exe == L"chrome" || exe == L"msedge" || exe == L"firefox" ||
-           exe == L"brave" || exe == L"opera" || exe == L"vivaldi" || exe == L"chromium";
+    return Lower(FileStem(app.path)) == L"explorer" || Lower(app.aumid) == L"microsoft.windows.explorer" || IsMultiWindowBrowserExe(app.path);
+}
+
+void TaskModel::Impl::Toggle(HWND w, bool inFront)
+{
+    // A game filling its screen stays up: the bar over it (the Win key) never sends it down.
+    if (inFront && !IsIconic(w) && GameInFront(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)))
+        Log(L"tasks: %p is a game in front: not minimized", w);
+    else if (inFront && !IsIconic(w))
+        Minimize(w);
+    else
+        BringToFront(w);
+}
+
+void TaskModel::ToggleWindow(HWND window)
+{
+    impl_->explorerFocus = {};
+    if (IsWindow(window))
+        impl_->Toggle(window, impl_->ForegroundRoot() == window);
 }
 
 void TaskModel::ActivateWindow(HWND window)

@@ -9,9 +9,12 @@
 #include <algorithm>
 #include <cwctype>
 #include <functional>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -168,6 +171,55 @@ inline bool IsCatalogUncPath(std::wstring_view id)
 
 inline bool IsCatalogFilesystemPath(std::wstring_view id) { return IsCatalogDrivePath(id) || IsCatalogUncPath(id); }
 
+inline std::wstring CanonicalizeExistingLongPath(std::wstring path)
+{
+    if (!IsCatalogFilesystemPath(path) || path.find(L'~') == std::wstring::npos)
+        return path;
+    const DWORD needed = GetLongPathNameW(path.c_str(), nullptr, 0);
+    if (needed == 0)
+        return path;
+    std::wstring longPath(needed, L'\0');
+    DWORD written = GetLongPathNameW(path.c_str(), longPath.data(), needed);
+    if (written == 0)
+        return path;
+    if (written >= needed) {
+        longPath.resize(written);
+        written = GetLongPathNameW(path.c_str(), longPath.data(), written);
+        if (written == 0 || written >= longPath.size())
+            return path;
+    }
+    longPath.resize(written);
+    return longPath.empty() ? path : longPath;
+}
+
+inline std::wstring CatalogFileLocationCandidate(const CatalogApp& app)
+{
+    if (IsCatalogFilesystemPath(app.target))
+        return app.target;
+    if (IsCatalogFilesystemPath(app.id))
+        return app.id;
+    return {};
+}
+
+enum class CustomTileDisposition {
+    Keep,
+    ProbeLocal,
+    Drop,
+};
+
+inline CustomTileDisposition ClassifyUnresolvedCustomTile(std::wstring_view id, bool catalogLoaded, bool isRemote, std::optional<bool> cachedExists)
+{
+    if (!catalogLoaded || id.starts_with(L"::{"))
+        return CustomTileDisposition::Keep;
+    if (!IsCatalogFilesystemPath(id))
+        return CustomTileDisposition::Drop;
+    if (isRemote)
+        return CustomTileDisposition::Keep;
+    if (cachedExists.has_value())
+        return *cachedExists ? CustomTileDisposition::Keep : CustomTileDisposition::Drop;
+    return CustomTileDisposition::ProbeLocal;
+}
+
 inline std::wstring CatalogParentDir(std::wstring_view path) { return ParentDirectoryPath(path); }
 
 struct CatalogLaunchSpec {
@@ -203,12 +255,11 @@ inline CatalogLaunchSpec BuildCatalogLaunchSpec(const CatalogApp& app)
         }
         return spec;
     }
-    if (app.id.starts_with(L"::{")) {
-        spec.target = L"shell:" + app.id;
+    spec.target = ShellParsingName(app.id);
+    if (app.id.starts_with(L"::{") || StartsWithCaseInsensitive(app.id, L"shell:")) {
         spec.isUri = true;
         return spec;
     }
-    spec.target = L"shell:AppsFolder\\" + app.id;
     spec.workingDirectory = ResolveCatalogWorkingDir(app.workDir, app.target, true);
     return spec;
 }
@@ -228,48 +279,96 @@ inline CatalogLaunchSpec BuildCatalogAdminLaunchSpec(const CatalogApp& app, bool
     return spec;
 }
 
-inline bool MergeStartMenuShortcuts(std::vector<CatalogApp>& apps, const std::vector<CatalogApp>& shortcuts,
-                                    const std::function<bool(const CatalogApp&)>& isLaunchable)
+inline void DeduplicateCatalogApps(std::vector<CatalogApp>& apps)
 {
+    using DedupKey = std::tuple<std::wstring, std::wstring, std::wstring>;
+    std::map<DedupKey, size_t> seen;
+    std::vector<CatalogApp> out;
+    out.reserve(apps.size());
+    for (CatalogApp& app : apps) {
+        if (app.target.empty() || !IsCatalogFilesystemPath(app.target)) {
+            out.push_back(std::move(app));
+            continue;
+        }
+        DedupKey key{FoldCatalogText(app.name), NormalizeCatalogPath(app.target), NormalizeCatalogArgs(app.args)};
+        auto [it, inserted] = seen.emplace(std::move(key), out.size());
+        if (inserted) {
+            out.push_back(std::move(app));
+            continue;
+        }
+        CatalogApp& kept = out[it->second];
+        const bool preferNew = (kept.aumid.empty() && !app.aumid.empty()) || (kept.aumid.empty() == app.aumid.empty() && kept.id.empty() && !app.id.empty());
+        if (preferNew)
+            kept = std::move(app);
+    }
+    apps = std::move(out);
+}
+
+struct StartMenuShortcutIndex {
     std::set<std::wstring> seenAumids;
     std::set<std::pair<std::wstring, std::wstring>> seenTargetArgs;
     std::set<std::wstring> seenIds;
     std::set<std::wstring> seenNames;
-    for (const CatalogApp& app : apps) {
+
+    void SeedExisting(const CatalogApp& app)
+    {
         if (!app.id.empty())
             seenIds.insert(NormalizeCatalogPath(app.id));
         if (!app.aumid.empty())
             seenAumids.insert(FoldCatalogText(app.aumid));
         else if (!app.id.empty() && !IsCatalogFilesystemPath(app.id))
             seenAumids.insert(FoldCatalogText(app.id));
-        if (!app.target.empty())
-            seenTargetArgs.emplace(NormalizeCatalogPath(app.target), NormalizeCatalogArgs(app.args));
+        if (!app.target.empty()) {
+            if (IsCatalogFilesystemPath(app.target))
+                seenTargetArgs.emplace(NormalizeCatalogPath(app.target), NormalizeCatalogArgs(app.args));
+            else
+                seenAumids.insert(FoldCatalogText(app.target));
+        }
         if (!app.name.empty())
             seenNames.insert(FoldCatalogText(app.name));
     }
 
-    bool added = false;
-    for (const CatalogApp& s : shortcuts) {
-        if (s.name.empty() || s.id.empty() || !isLaunchable(s))
-            continue;
+    bool TryClaimShortcut(const CatalogApp& s)
+    {
         const std::wstring normId = NormalizeCatalogPath(s.id);
         if (seenIds.contains(normId))
-            continue;
+            return false;
         const std::wstring foldedAumid = FoldCatalogText(s.aumid);
         if (!foldedAumid.empty() && seenAumids.contains(foldedAumid))
-            continue;
-        if (!s.target.empty()) {
+            return false;
+        const bool hasFsTarget = !s.target.empty() && IsCatalogFilesystemPath(s.target);
+        const std::wstring targetAumid = (!s.target.empty() && !hasFsTarget) ? FoldCatalogText(s.target) : std::wstring{};
+        if (!targetAumid.empty() && seenAumids.contains(targetAumid))
+            return false;
+        if (hasFsTarget) {
             const std::pair key{NormalizeCatalogPath(s.target), NormalizeCatalogArgs(s.args)};
             if (seenTargetArgs.contains(key))
-                continue;
+                return false;
             seenTargetArgs.insert(key);
-        } else if (foldedAumid.empty() && seenNames.contains(FoldCatalogText(s.name))) {
-            continue;
+        } else if (foldedAumid.empty() && targetAumid.empty() && seenNames.contains(FoldCatalogText(s.name))) {
+            return false;
         }
         seenIds.insert(normId);
         if (!foldedAumid.empty())
             seenAumids.insert(foldedAumid);
+        if (!targetAumid.empty())
+            seenAumids.insert(targetAumid);
         seenNames.insert(FoldCatalogText(s.name));
+        return true;
+    }
+};
+
+inline bool MergeStartMenuShortcuts(std::vector<CatalogApp>& apps, const std::vector<CatalogApp>& shortcuts,
+                                    const std::function<bool(const CatalogApp&)>& isLaunchable)
+{
+    StartMenuShortcutIndex index;
+    for (const CatalogApp& app : apps)
+        index.SeedExisting(app);
+
+    bool added = false;
+    for (const CatalogApp& s : shortcuts) {
+        if (s.name.empty() || s.id.empty() || !isLaunchable(s) || !index.TryClaimShortcut(s))
+            continue;
         apps.push_back(s);
         added = true;
     }

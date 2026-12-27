@@ -6,6 +6,7 @@
 #include "app_launch.h"
 #include "app_runtime.h"
 #include "crash_dump.h"
+#include "ui/display_setup.h"
 #include "host_messages.h"
 #include "launch_args.h"
 #include "localization.h"
@@ -22,6 +23,7 @@
 
 #include <windows.h>
 #include <dbt.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wtsapi32.h>
@@ -36,6 +38,18 @@
 using namespace atrium;
 
 namespace {
+
+struct OleScope {
+    bool ready = false;
+    OleScope() : ready(SUCCEEDED(OleInitialize(nullptr))) {}
+    ~OleScope()
+    {
+        if (ready)
+            OleUninitialize();
+    }
+    OleScope(const OleScope&) = delete;
+    OleScope& operator=(const OleScope&) = delete;
+};
 
 LRESULT CALLBACK HostProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -95,6 +109,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return instanceExit;
 
     winrt::init_apartment(winrt::apartment_type::single_threaded);
+    const OleScope oleScope;
     SetCurrentProcessExplicitAppUserModelID(kAppId);
     g_app.instance = instance;
     Log(L"core: starting");
@@ -107,6 +122,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     CreateHostWindow(instance);
 
     Settings settings = LoadSettings();
+    const auto startupDisplays = ConnectedDisplays();
+    const bool convertDisplays = !settings.displays;
+    ConvertDisplaySettings(settings, startupDisplays);
+    std::vector<std::pair<std::wstring, std::wstring>> reboundDisplaysList;
+    const bool reboundDisplays = RebindDisplaySettings(settings, startupDisplays, &reboundDisplaysList);
+    for (const auto& [oldId, newId] : reboundDisplaysList)
+        Log(L"core: display setup rebound %s -> %s", oldId.c_str(), newId.c_str());
     SetLanguage(settings.language);
     std::thread startupThread = StartLogonUpdate(settings);
     if (!settings.pins) {
@@ -119,6 +141,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         Log(L"core: remote-control mode on: Atrium shows in every capture, the glass shows the wallpaper");
 
     InitializeSubsystems(instance, settings);
+    if (convertDisplays || reboundDisplays)
+        g_app.server->Modify([&](Settings& s) {
+            s.displays = settings.displays;
+            s.desktopLyricsDisplay = settings.desktopLyricsDisplay;
+        });
     AddTrayIcon();
     UpdateStatus();
     g_app.brightnessNotify = RegisterPowerSettingNotification(g_app.host, &kBrightnessSetting, DEVICE_NOTIFY_WINDOW_HANDLE);

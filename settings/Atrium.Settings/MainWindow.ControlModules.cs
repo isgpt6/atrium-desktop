@@ -20,8 +20,11 @@ public sealed partial class MainWindow
         "dnd" => Icon.BellOff,
         "airplane" => Icon.Plane,
         "hideicons" => Icon.EyeOff,
+        "vpn" => Icon.Vpn,
+        "studio" => Icon.CameraSpark,
         "screenshot" => Icon.Scissors,
         "record" => Icon.Record,
+        "livecaptions" => Icon.BadgeCc,
         "calculator" => Icon.Calculator,
         "settings" => Icon.Settings,
         _ => Icon.AccessPoint,
@@ -36,8 +39,11 @@ public sealed partial class MainWindow
         "dnd" => "Do Not Disturb",
         "airplane" => "Airplane mode",
         "hideicons" => "Hide desktop icons",
+        "vpn" => "VPN",
+        "studio" => "Studio effects",
         "screenshot" => "Screenshot",
         "record" => "Screen recording",
+        "livecaptions" => "Live captions",
         "calculator" => "Calculator",
         "settings" => "Settings",
         _ => "Mobile hotspot",
@@ -48,6 +54,7 @@ public sealed partial class MainWindow
     {
         "screenshot" => "Snip part of the screen",
         "record" => "Record the screen",
+        "livecaptions" => "Caption the sound playing",
         "calculator" => "Open Calculator",
         _ => "Open Windows Settings",
     };
@@ -282,7 +289,7 @@ public sealed partial class MainWindow
             FlyoutPresenterStyle = (Style)Application.Current.Resources["AtriumFlyoutStyle"],
             Content = list,
         };
-        Button MakeRow(Icon icon, string text, bool ticked, bool enabled, Action onClick)
+        Button MakeRow(Icon icon, string text, string? note, bool ticked, bool enabled, Action onClick)
         {
             var grid = new Grid { ColumnSpacing = 12 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -290,8 +297,27 @@ public sealed partial class MainWindow
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.Children.Add(new IconView { Icon = icon, Size = IconSize.Sm, VerticalAlignment = VerticalAlignment.Center });
             var label = new TextBlock { Text = text, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(label, 1);
-            grid.Children.Add(label);
+            FrameworkElement middle = label;
+            if (!string.IsNullOrEmpty(note))
+            {
+                middle = new StackPanel
+                {
+                    Spacing = 2,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        label,
+                        new TextBlock
+                        {
+                            Text = note,
+                            Style = (Style)Application.Current.Resources["FootnoteStyle"],
+                            MaxWidth = 240,
+                        },
+                    },
+                };
+            }
+            Grid.SetColumn(middle, 1);
+            grid.Children.Add(middle);
             if (ticked)
             {
                 var check = new IconView { Icon = Icon.Check, Size = IconSize.Sm, VerticalAlignment = VerticalAlignment.Center };
@@ -310,7 +336,9 @@ public sealed partial class MainWindow
         {
             int where = rows.FindIndex(r => r.Slots.Contains(id));
             string label = where >= 0 && id != current ? Loc.F("{0} (row {1})", Loc.T(ModuleTitle(id)), where + 1) : Loc.T(ModuleTitle(id));
-            list.Children.Add(MakeRow(ModuleIcon(id), label, id == current, where < 0 || id == current, () => SetPlace(index, slot, id)));
+            string? note = id == "vpn" ? Loc.T("Only VPNs added in Windows Settings appear here.")
+                : id == "studio" ? Loc.T("Needs a camera with Windows Studio Effects.") : null;
+            list.Children.Add(MakeRow(ModuleIcon(id), label, note, id == current, where < 0 || id == current, () => SetPlace(index, slot, id)));
         }
         if (current.Length > 0)
         {
@@ -320,7 +348,7 @@ public sealed partial class MainWindow
                 Margin = new Thickness(8, 4, 8, 4),
                 Background = Tokens.Brush("CardStrokeBrush"),
             });
-            list.Children.Add(MakeRow(Icon.X, Loc.T("Clear this place"), false, true, () => SetPlace(index, slot, "")));
+            list.Children.Add(MakeRow(Icon.X, Loc.T("Clear this place"), null, false, true, () => SetPlace(index, slot, "")));
         }
         return flyout;
     }

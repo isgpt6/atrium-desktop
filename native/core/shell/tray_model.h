@@ -31,6 +31,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -63,6 +64,7 @@ struct TrayIcon {
     std::optional<tray::TargetKey> explorerTarget; // strict 1-to-1 Explorer binding for hosted fallback
     std::wstring packageFamily;                    // lower-case MSIX package family name when known
     bool trustedIdentity = true;                   // false when exe is borrowed solely for display fallback
+    HWND hostWindow = nullptr; // callback owner, which can exit before the tray host's next prune
     tray::TargetKey Target() const { return {shell, runtimeId, recordId, exe, tip}; }
     tray::TargetKey ActionTarget() const { return explorerTarget.value_or(Target()); }
 };
@@ -80,6 +82,15 @@ struct Found {
     tray::Method method = tray::Method::Unknown;
     std::vector<int> runtimeId;
 };
+inline bool ShouldRetryInOverflow(tray::Action action, tray::Outcome outcome, tray::Resolution resolution, const Found* target)
+{
+    if (outcome != tray::Outcome::Unavailable || (target && (target->toolbar || (target->promoted && target->element))))
+        return false;
+    // Explorer may not create the button until the overflow opens. Only retry a missing
+    // context menu on the exact record, never by executable (one app can own several).
+    return action != tray::Action::Right || (resolution == tray::Resolution::Record && target && !target->element);
+}
+
 struct Record {
     std::wstring id, exe, tip;
     std::vector<BYTE> png;
@@ -124,20 +135,25 @@ inline bool IconMatchesTrustedExe(const TrayIcon& icon, const std::wstring& lowe
     return icon.trustedIdentity && !icon.exe.empty() && (FoldCase(icon.exe) == lowerExe || FinalPathFolded(icon.exe) == FinalPathFolded(lowerExe));
 }
 
+bool CanOpenExistingIcon(const TrayIcon& icon);
+
 inline const TrayIcon* SelectOpenExistingIcon(const std::vector<TrayIcon>& current, const std::wstring& lowerExe, DWORD preferredPid, bool allowOtherPid = true)
 {
+    // A stored Explorer registration may have no button. Prefer a live callback
+    // over that record without losing the requested account or attention order.
+    const auto rank = [preferredPid](const TrayIcon& item) {
+        const DWORD pid = item.pid ? item.pid : tray::RecordPid(item.recordId);
+        return std::tuple{preferredPid && pid == preferredPid, item.flashing, !item.hostKey.empty(), !item.fromRecord};
+    };
     const TrayIcon* chosen = nullptr;
     for (const TrayIcon& icon : current) {
-        if (!IconMatchesTrustedExe(icon, lowerExe))
+        if (!IconMatchesTrustedExe(icon, lowerExe) || !CanOpenExistingIcon(icon))
             continue;
         const DWORD iconPid = icon.pid ? icon.pid : tray::RecordPid(icon.recordId);
         if (preferredPid && !allowOtherPid && iconPid != preferredPid)
             continue;
-        if (!chosen || (!chosen->flashing && icon.flashing) || (preferredPid && iconPid == preferredPid)) {
+        if (!chosen || rank(icon) > rank(*chosen))
             chosen = &icon;
-            if (preferredPid && iconPid == preferredPid)
-                break;
-        }
     }
     return chosen;
 }
@@ -169,7 +185,7 @@ inline HostedArtworkSource ChooseHostedArtwork(bool hasHostImage, bool hostImage
 
 inline int GlyphTone(const IconImage& img)
 {
-    size_t opaque = 0, light = 0, dark = 0;
+    size_t opaque = 0, light = 0, dark = 0, colorful = 0;
     const auto& data = img.Bytes();
     for (size_t i = 0; i + 3 < data.size(); i += 4) {
         const int a = data[i + 3];
@@ -178,12 +194,16 @@ inline int GlyphTone(const IconImage& img)
         ++opaque;
         const int b = data[i] * 255 / a, g = data[i + 1] * 255 / a, r = data[i + 2] * 255 / a;
         const int chroma = std::max({r, g, b}) - std::min({r, g, b}), lum = (54 * r + 183 * g + 19 * b) >> 8;
-        if (chroma < 40 && lum > 200)
+        if (chroma >= 48)
+            ++colorful;
+        else if (chroma < 40 && lum > 200)
             ++light;
         else if (chroma < 40 && lum < 60)
             ++dark;
     }
-    if (opaque < 8 || opaque * 4 > data.size() / 4 * 3)
+    // Skip full-bleed tiles and padded light/dark tiles carrying a coloured mark (e.g. Atrium's
+    // own white squircle + blue A) so their background is never inverted as a monochrome glyph.
+    if (opaque < 8 || opaque * 4 > data.size() / 4 * 3 || colorful * 100 >= opaque * 15)
         return 0;
     return light * 10 >= opaque * 6 ? 1 : dark * 10 >= opaque * 6 ? -1 : 0;
 }
@@ -249,7 +269,7 @@ inline bool SameTrayIcon(const TrayIcon& a, const TrayIcon& b)
            a.inkedOnLight == b.inkedOnLight && a.promoted == b.promoted && a.index == b.index && a.runtimeId == b.runtimeId && a.shell == b.shell &&
            a.matchMethod == b.matchMethod && a.fromRecord == b.fromRecord && a.recordId == b.recordId && a.hostKey == b.hostKey && a.pid == b.pid &&
            a.appTooltip == b.appTooltip && a.flashing == b.flashing && a.order == b.order && a.exeOrdinal == b.exeOrdinal &&
-           a.explorerTarget == b.explorerTarget && a.packageFamily == b.packageFamily && a.trustedIdentity == b.trustedIdentity;
+           a.explorerTarget == b.explorerTarget && a.packageFamily == b.packageFamily && a.trustedIdentity == b.trustedIdentity && a.hostWindow == b.hostWindow;
 }
 
 template<class InkCache> inline TrayIcon BuildHostedIcon(const HostIcon& h, const tray::HostedEntry& entry, const TrayIcon* displayFb, const TrayIcon* targetFb,
@@ -261,6 +281,7 @@ template<class InkCache> inline TrayIcon BuildHostedIcon(const HostIcon& h, cons
     const TrayIcon* identityFb = !canSendHosted ? (targetFb ? targetFb : displayFb) : nullptr;
     TrayIcon t{entry.tip, hasExe ? h.exe : (displayFb ? displayFb->exe : std::wstring{})};
     t.hostKey = canSendHosted ? h.key : std::wstring{};
+    t.hostWindow = canSendHosted ? h.hwnd : nullptr;
     t.pid = h.pid;
     t.appTooltip = h.version >= 4 && !h.showTip;
     t.flashing = h.flashUntil > now;
@@ -280,6 +301,7 @@ template<class InkCache> inline TrayIcon BuildHostedIcon(const HostIcon& h, cons
         t.shell = identityFb->shell;
         t.runtimeId = identityFb->runtimeId;
         t.promoted = identityFb->promoted;
+        t.fromRecord = identityFb->fromRecord;
         t.matchMethod = identityFb->matchMethod;
         t.explorerTarget = identityFb->Target();
     } else {
@@ -443,7 +465,7 @@ private:
     void RunRefreshJob(WorkerState& ws, const tray::ShellSession& session, ULONGLONG findStart);
     void RunMetaJob(const std::vector<std::wstring>& exes);
     void EnqueueMetaJobLocked(std::vector<std::wstring> exes);
-    void RebuildSnapshot(bool forceNotify);
+    void RebuildSnapshot(bool forceNotify, std::optional<bool> shellAvailable = std::nullopt);
     bool ClickHosted(const TrayIcon& icon, tray::HostAction action, RECT cell = {}, bool allowProgramWake = false);
     void EnqueueUrgent(Job job);
     bool DispatchRemote(Job& job);
@@ -462,6 +484,7 @@ private:
     std::thread thread_;
     std::atomic<DesktopAgentClient*> desktopAgent_{nullptr};
     std::unique_ptr<TrayHost> host_;
+    std::vector<HostIcon> lastHosted_; // snapshotBuildMutex_: the hosted icons of the last rebuild
     // Ink for a hosted one-shade glyph, by picture version.
     mutable std::map<uint64_t, std::pair<std::shared_ptr<const IconImage>, bool>> hostInk_;
     mutable std::map<std::wstring, std::pair<std::wstring, std::wstring>> hostNames_; // FileDescription and ProductName, for icons without a tooltip

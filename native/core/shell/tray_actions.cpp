@@ -164,10 +164,37 @@ bool HasChevronAncestor(IUIAutomationTreeWalker* walker, IUIAutomationElement* e
     return false;
 }
 
+// Before the first overflow open, Win11 can expose the chevron and IME as
+// identical siblings. Compare against Explorer's own localized automation name.
+std::wstring ChevronAutomationName()
+{
+    wchar_t windows[MAX_PATH]{}, name[256]{};
+    const UINT length = GetWindowsDirectoryW(windows, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        return {};
+    const std::wstring resource = L"@{" + std::wstring(windows, length) +
+                                  L"\\SystemApps\\MicrosoftWindows.Client.Core_cw5n1h2txyewy\\resources.pri"
+                                  L"?ms-resource://MicrosoftWindows.Client.Core/SystemTray/Resources/AutomationName_ChevronButton}";
+    return SUCCEEDED(SHLoadIndirectString(resource.c_str(), name, ARRAYSIZE(name), nullptr)) ? name : L"";
+}
+
+bool HasChevronName(IUIAutomationElement* element)
+{
+    static const auto kChevron = ChevronAutomationName();
+    if (kChevron.empty())
+        return false;
+    BSTR name = nullptr;
+    element->get_CurrentName(&name);
+    const bool match = name && _wcsicmp(name, kChevron.c_str()) == 0;
+    SysFreeString(name);
+    return match;
+}
+
 const wchar_t* ChevronReasonName(tray::OverflowChevronReason reason)
 {
     switch (reason) {
     case tray::OverflowChevronReason::ChevronAncestor: return L"chevron-ancestor";
+    case tray::OverflowChevronReason::ChevronName: return L"chevron-name";
     case tray::OverflowChevronReason::BeforeAnchor: return L"before-anchor";
     case tray::OverflowChevronReason::FirstWithoutAnchor: return L"first-without-anchor";
     case tray::OverflowChevronReason::None: return L"none";
@@ -194,6 +221,7 @@ winrt::com_ptr<IUIAutomationElement> FindOverflowChevron(IUIAutomation* uia, HWN
     elements->get_Length(&count);
     std::vector<winrt::com_ptr<IUIAutomationElement>> buttonElements;
     std::vector<tray::OverflowButtonCandidate> candidates;
+    const bool hasOverflowWindow = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr) != nullptr;
     buttonElements.reserve(static_cast<size_t>(std::max(0, count)));
     candidates.reserve(static_cast<size_t>(std::max(0, count)));
     for (int i = 0; i < count; ++i) {
@@ -209,12 +237,13 @@ winrt::com_ptr<IUIAutomationElement> FindOverflowChevron(IUIAutomation* uia, HWN
         cand.isSystemTrayNormal = id && cls && wcscmp(id, L"SystemTrayIcon") == 0 && wcscmp(cls, L"SystemTray.NormalButton") == 0;
         if (cand.isSystemTrayNormal && rawWalker)
             cand.hasChevronAncestor = HasChevronAncestor(rawWalker.get(), element.get());
+        if (cand.isSystemTrayNormal && !hasOverflowWindow && !cand.hasChevronAncestor)
+            cand.hasChevronName = HasChevronName(element.get());
         SysFreeString(id);
         SysFreeString(cls);
         buttonElements.push_back(std::move(element));
         candidates.push_back(cand);
     }
-    const bool hasOverflowWindow = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr) != nullptr;
     const tray::OverflowChevronSelection sel = tray::SelectOverflowChevron(candidates, hasOverflowWindow);
     if (sel.index < 0 || sel.index >= static_cast<int>(buttonElements.size())) {
         Log(L"tray: overflow chevron ambiguous anchor=%d before=%d after=%d chevron=%d overflowWindow=%d", sel.anchor, sel.before, sel.after,
@@ -366,6 +395,17 @@ ResponseState CaptureResponse(const std::wstring& exe, DWORD targetPid, tray::Ac
         },
         reinterpret_cast<LPARAM>(&ctx));
     return state;
+}
+
+bool IsTrayOwnerForeground(const std::wstring& exe, DWORD targetPid)
+{
+    const HWND foreground = GetForegroundWindow();
+    if (!foreground)
+        return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(foreground, &pid);
+    std::map<DWORD, ResponseOwner> owned;
+    return pid != 0 && ClassifyResponsePid(pid, targetPid, exe, owned) == ResponseOwner::Match;
 }
 
 bool ResponseChanged(const ResponseState& before, const ResponseState& after, tray::Action action)
@@ -567,13 +607,14 @@ tray::ResolvedTarget ResolveClickTarget(const TrayIcon& icon, const tray::ShellS
     return resolved;
 }
 
-bool ObserveTrayResponse(const std::wstring& exe, DWORD targetPid, tray::Action action, const ResponseState& before, bool accepted, HANDLE stopEvent)
+template<class Wait>
+bool ObserveTrayResponse(const std::wstring& exe, DWORD targetPid, tray::Action action, const ResponseState& before, bool accepted, Wait&& wait)
 {
     const ULONGLONG until = GetTickCount64() + (!accepted ? 40 : action == tray::Action::Right ? 500 : 280);
     do {
         if (ResponseChanged(before, CaptureResponse(exe, targetPid, action), action))
             return true;
-        if (!tray_detail::WaitStep(stopEvent, 20))
+        if (!wait())
             return false;
     } while (GetTickCount64() < until);
     return false;
@@ -864,8 +905,7 @@ template<class AcquireFn, class InvokeFn, class ObserveFn>
 void TryOverflowClickRetry(IUIAutomation* uia, HANDLE stopEvent, tray::Action action, tray_detail::Found*& target, tray::ShellSession& session,
                            tray::DispatchResult& result, AcquireFn&& acquire, InvokeFn&& invoke, ObserveFn&& observe)
 {
-    if (action == tray::Action::Right || result.outcome != tray::Outcome::Unavailable || (target && (target->promoted || target->toolbar)) ||
-        session != tray_detail::ReadShellSession())
+    if (session != tray_detail::ReadShellSession())
         return;
     HWND beforeOverflow = tray_detail::OverflowWindow();
     const bool wasOverflowVisible = beforeOverflow && IsWindowVisible(beforeOverflow);
@@ -911,7 +951,18 @@ void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::Shel
     LogClickBegin(job.action, requestIcon, target);
     const DWORD targetPid = requestIcon.pid ? requestIcon.pid : tray::RecordPid(requestIcon.recordId);
     const auto before = CaptureResponse(requestIcon.exe, targetPid, job.action);
-    auto observe = [&](bool accepted) { return ObserveTrayResponse(requestIcon.exe, targetPid, job.action, before, accepted, stopEvent_); };
+    auto observe = [&](bool accepted) {
+        // Once the shell accepted the first click there is nothing to retry. Do not spend the
+        // rest of the double-click interval waiting for a window before sending the second.
+        auto wait = [&] {
+            std::unique_lock lock(mutex_);
+            return !cv_.wait_for(lock, std::chrono::milliseconds(20), [&] {
+                return stop_ || (accepted && job.action == tray::Action::Left && !jobs_.empty() &&
+                                 (jobs_.front().action == tray::Action::DoubleContinuation || jobs_.front().remote == tray::HostAction::DoubleContinuation));
+            });
+        };
+        return ObserveTrayResponse(requestIcon.exe, targetPid, job.action, before, accepted, wait);
+    };
     auto invoke = [&](tray::Route route) { return InvokeTrayRoute(target, session, job.action, route); };
     auto result = tray::Dispatch(job.action, target && target->toolbar, invoke, observe);
     if (target && target->element && result.outcome == tray::Outcome::Unavailable && !result.attempts.empty() &&
@@ -921,7 +972,8 @@ void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::Shel
         Log(L"tray: click reacquire resolved=%d", target != nullptr);
         result = tray::Dispatch(job.action, target && target->toolbar, invoke, observe);
     }
-    TryOverflowClickRetry(uia, stopEvent_, job.action, target, session, result, acquire, invoke, observe);
+    if (tray_detail::ShouldRetryInOverflow(job.action, result.outcome, resolved.reason, target))
+        TryOverflowClickRetry(uia, stopEvent_, job.action, target, session, result, acquire, invoke, observe);
     if (job.action == tray::Action::Right && target && target->element && tray::ShouldAttemptPointerRightFallback(result, target->toolbar != nullptr) &&
         session == tray_detail::ReadShellSession()) {
         const HRESULT hr = PointerRightClick(uia, *target, stopEvent_, notify_, msg_);
@@ -939,16 +991,9 @@ void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::Shel
         return;
     }
     bool observed = result.outcome == tray::Outcome::Observed;
-    if (!observed && job.action == tray::Action::DoubleContinuation) {
-        // The first click of a double-click may have already activated the app window (#449).
-        if (HWND fg = GetForegroundWindow()) {
-            DWORD fgPid = 0;
-            GetWindowThreadProcessId(fg, &fgPid);
-            std::map<DWORD, ResponseOwner> owned;
-            if (fgPid != 0 && ClassifyResponsePid(fgPid, targetPid, job.icon.exe, owned) == ResponseOwner::Match)
-                observed = true;
-        }
-    }
+    // The first click of a double-click may have already activated the app window (#449).
+    if (!observed && job.action == tray::Action::DoubleContinuation)
+        observed = IsTrayOwnerForeground(job.icon.exe, targetPid);
     if (!observed && job.action != tray::Action::Right && !job.icon.exe.empty() && !tray::IsShellExplorerExe(job.icon.exe) &&
         tray::ShouldAllowExeForegroundFallback(job.allowProgramWake))
         observed = ForegroundExisting(job.icon.exe, targetPid, stopEvent_), Log(L"tray: click foreground-existing observed=%d", observed);

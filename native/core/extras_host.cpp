@@ -5,6 +5,7 @@
 #include "posted.h"
 #include "settings.h"
 #include "shell/keyboard_hook.h"
+#include "shell/media_players.h"
 
 #include <algorithm>
 
@@ -18,6 +19,8 @@ constexpr UINT WM_STACKS_READY = WM_APP + 2;
 constexpr UINT WM_MEDIA_WAKE = WM_APP + 3;
 constexpr UINT WM_SPOTLIGHT = WM_APP + 4; // its shortcut, from the hook thread
 constexpr UINT WM_LAUNCHPAD_KEY = WM_APP + 5; // Launchpad's shortcut, from the hook thread
+constexpr UINT WM_SIDEBAR_KEY = WM_APP + 6;   // Sidebar's shortcut, from the hook thread
+constexpr UINT WM_LYRICS = WM_APP + 7;        // lParam: LyricsResult*
 constexpr wchar_t kWindowClass[] = L"AtriumExtras";
 
 // nowPlayingMotion as the bars' reach.
@@ -28,6 +31,21 @@ float Intensity(const std::wstring& motion)
     if (motion == L"subtle")
         return 0.55f;
     return motion == L"vivid" ? 1.45f : 1.f;
+}
+
+// Music, not a page or a film: only then is the track's name looked up.
+bool PlaysMusic(const MediaSnapshot& m)
+{
+    if (!m.active || m.title.empty())
+        return false;
+    if (PlayerOf(m.appId) != MediaPlayer::Other)
+        return true;
+    std::wstring app = m.appId;
+    CharLowerBuffW(app.data(), DWORD(app.size()));
+    return !m.artist.empty() && std::ranges::none_of(std::initializer_list<const wchar_t*>{L"chrome", L"edge", L"firefox", L"308046b0af4a39cb", L"brave",
+                                                                                           L"opera", L"vivaldi", L"browser", L"360", L"arc", L"zen",
+                                                                                           L"potplayer", L"vlc", L"mpv", L"bilibili", L"zunevideo", L"douyin"},
+                                                     [&](const wchar_t* one) { return app.find(one) != std::wstring::npos; });
 }
 
 // A click on an entry whose popup is open closes it; the click that just closed it (the popup lost
@@ -58,6 +76,12 @@ LRESULT CALLBACK ExtrasHost::Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             self->OnMedia(*snapshot);
         return 0;
     }
+    if (m == WM_LYRICS) {
+        auto found = TakePosted<LyricsResult>(l);
+        if (self && self->lyricsSource_ && found->query == self->lyricsQuery_)
+            self->ShowLyrics(std::move(found->lyrics));
+        return 0;
+    }
     if (self && m == WM_STACKS_READY) {
         self->stacks_.Refresh();
         return 0;
@@ -68,6 +92,10 @@ LRESULT CALLBACK ExtrasHost::Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (self && m == WM_LAUNCHPAD_KEY) {
         self->ToggleLaunchpad();
+        return 0;
+    }
+    if (self && m == WM_SIDEBAR_KEY) {
+        self->ToggleSidebar();
         return 0;
     }
     if (self && m == WM_MEDIA_WAKE) {
@@ -86,10 +114,19 @@ ExtrasHost::ExtrasHost(HINSTANCE instance, AppCatalog& catalog, ForEachBar forBa
       card_(instance),
       stackModel_(host_, WM_STACKS_READY),
       stacks_(instance, stackModel_),
-      spotlight_(instance, catalog)
+      spotlight_(instance, catalog),
+      sidebar_(instance),
+      desktopLyrics_(instance)
 {
     card_.SetFeed(feed_);
+    desktopLyrics_.clearOfBars = [this](HMONITOR monitor, RECT work) { return clearOfBars(monitor, work); };
+    desktopLyrics_.dockAside = [this](HMONITOR monitor) { return dockAside(monitor); };
+    desktopLyrics_.onMoved = [this](int x, int y, const std::wstring& display) { onDesktopLyricsMoved(x, y, display); };
     card_.onCommand = [this](MediaCommand command, int64_t positionUs) {
+        if (command == MediaCommand::Lyrics && atriumLyrics_) {
+            onDesktopLyrics(!desktopLyricsOn_);
+            return;
+        }
         if (media_)
             media_->Command(command, positionUs);
     };
@@ -102,6 +139,7 @@ ExtrasHost::ExtrasHost(HINSTANCE instance, AppCatalog& catalog, ForEachBar forBa
         if (onOpenSettings)
             onOpenSettings(L"spotlight");
     };
+    sidebar_.onEdgeSummon = [this](RECT work) { OpenSidebarFromEdge(work); };
 }
 
 ExtrasHost::~ExtrasHost()
@@ -110,6 +148,8 @@ ExtrasHost::~ExtrasHost()
         KeyboardHook::Instance().Remove(std::exchange(spotlightHook_, 0));
     if (launchpadHook_ > 0)
         KeyboardHook::Instance().Remove(std::exchange(launchpadHook_, 0));
+    if (sidebarHook_ > 0)
+        KeyboardHook::Instance().Remove(std::exchange(sidebarHook_, 0));
     Shutdown();
     if (host_) {
         SetWindowLongPtrW(host_, GWLP_USERDATA, 0);
@@ -125,7 +165,10 @@ void ExtrasHost::Apply(const Settings& s, float radius)
     const bool rhythmChanged = loop != feed_->loop.exchange(loop, std::memory_order_relaxed);
     liveRhythm_ = s.nowPlayingMotion != L"off" && !loop;
     musicMenu_ = s.menuBar && std::ranges::find(s.menuBarItems, L"nowplaying") != s.menuBarItems.end();
-    musicOn_ = s.showNowPlaying || musicMenu_;
+    atriumLyrics_ = s.nowPlayingLyrics == L"atrium";
+    desktopLyricsOn_ = atriumLyrics_ && s.desktopLyrics;
+    menuLyricsOn_ = s.menuBar && std::ranges::find(s.menuBarItems, L"lyrics") != s.menuBarItems.end();
+    musicOn_ = s.showNowPlaying || musicMenu_ || desktopLyricsOn_ || menuLyricsOn_;
     if (musicOn_ && !media_) {
         samplingActive_.reset();
         const std::shared_ptr<MusicFeed> feed = feed_;
@@ -153,6 +196,7 @@ void ExtrasHost::Apply(const Settings& s, float radius)
         media_->SetFilter(s.nowPlayingShowPaused, s.nowPlayingAppMode, s.nowPlayingApps);
         UpdateSampling();
     }
+    ApplyLyrics(s);
     feed_->playing.store(musicOn_ && last_.active && last_.state == MediaPlaybackState::Playing, std::memory_order_relaxed);
     if (motionChanged || rhythmChanged)
         WakeMusic();
@@ -177,6 +221,7 @@ void ExtrasHost::Apply(const Settings& s, float radius)
     PrewarmLaunchpad();
     ApplyLaunchpadShortcut(s);
     ApplySpotlight(s, radius);
+    ApplySidebar(s, radius);
     card_.SetRadius(radius);
     launchpad_.SetRadius(radius);
     stacks_.SetRadius(radius);
@@ -196,6 +241,7 @@ void ExtrasHost::OnBarRetiring(const Bar* bar)
     lastBar_ = nullptr;
     launchpad_.Close(false);
     spotlight_.Close();
+    sidebar_.Close(false);
     card_.Close();
     stacks_.Close();
     UpdateSampling();
@@ -233,6 +279,7 @@ void ExtrasHost::Click(Bar& bar, const std::wstring& key, RECT entry)
             return;
         }
         lastBar_ = &bar;
+        sidebar_.Close();
         MONITORINFO mi{sizeof(mi)};
         RECT barRect = bar.BarRect();
         GetMonitorInfoW(MonitorFromRect(&barRect, MONITOR_DEFAULTTONEAREST), &mi);
@@ -244,6 +291,7 @@ void ExtrasHost::Click(Bar& bar, const std::wstring& key, RECT entry)
         }
         lastBar_ = &bar;
         launchpad_.Close(false);
+        sidebar_.Close();
         card_.Close();
         stacks_.Close();
         MONITORINFO mi{sizeof(mi)};
@@ -257,6 +305,7 @@ void ExtrasHost::Click(Bar& bar, const std::wstring& key, RECT entry)
             return;
         }
         lastBar_ = &bar;
+        sidebar_.Close();
         card_.Open(entry, bar.BarRect());
     } else if (key == L"#stacks") {
         if (sameBar && (stacks_.Visible() || JustClosed(stacks_, sameBar))) {
@@ -264,6 +313,7 @@ void ExtrasHost::Click(Bar& bar, const std::wstring& key, RECT entry)
             return;
         }
         lastBar_ = &bar;
+        sidebar_.Close();
         stacks_.Open(entry, bar.BarRect());
     } else {
         return;
@@ -290,8 +340,91 @@ void ExtrasHost::OnMedia(const MediaSnapshot& snapshot)
         menuMusic_(feed_, shown, tip);
     if (changed)
         Log(L"now playing: entry %s", shown ? L"shown" : L"gone");
-    card_.Update(snapshot);
+    UpdateCard();
+    UpdateLyrics();
     UpdateSampling();
+}
+
+// The card's lyrics button turns Atrium's own on and off, whatever the player.
+void ExtrasHost::UpdateCard()
+{
+    MediaSnapshot shown = last_;
+    shown.canLyrics |= atriumLyrics_ && last_.active;
+    card_.Update(shown);
+    if (atriumLyrics_)
+        card_.SetLyricsOn(desktopLyricsOn_);
+}
+
+void ExtrasHost::ApplyLyrics(const Settings& s)
+{
+    DesktopLyrics::Options o;
+    o.on = desktopLyricsOn_;
+    o.locked = s.desktopLyricsLocked;
+    o.translation = s.desktopLyricsTranslation;
+    o.size = s.desktopLyricsSize == L"small" ? 28.f : s.desktopLyricsSize == L"large" ? 48.f : 36.f;
+    o.skyline = s.desktopLyricsStyle == L"skyline";
+    o.serif = s.desktopLyricsFont == L"serif";
+    o.immersive = s.desktopLyricsImmersive;
+    o.x = s.desktopLyricsX;
+    o.y = s.desktopLyricsY;
+    o.display = s.desktopLyricsDisplay;
+    desktopLyrics_.Configure(o);
+    if (!desktopLyricsOn_ && !menuLyricsOn_) {
+        if (lyricsSource_) {
+            lyricsSource_.reset();
+            lyricsQuery_ = {};
+            ShowLyrics(nullptr);
+        }
+    } else if (!lyricsSource_) {
+        lyricsSource_ = std::make_unique<LyricsSource>(host_, WM_LYRICS);
+    }
+    UpdateCard();
+    UpdateLyrics();
+}
+
+void ExtrasHost::UpdateLyrics()
+{
+    if (!lyricsSource_)
+        return;
+    LyricsQuery query;
+    const bool music = PlaysMusic(last_);
+    if (music) {
+        query = {last_.title, last_.artist, last_.trackId, 0};
+        if (last_.timeline.Seekable())
+            query.lengthMs = int((last_.timeline.endUs - last_.timeline.startUs) / 1000);
+    }
+    if (query != lyricsQuery_) {
+        const bool other = query.title != lyricsQuery_.title || query.artist != lyricsQuery_.artist;
+        lyricsQuery_ = query;
+        if (other) {
+            lyrics_.reset();
+            desktopLyrics_.SetLyrics(nullptr);
+        }
+        lyricsSource_->Request(std::move(query));
+    }
+    desktopLyrics_.SetMedia(last_, music);
+    if (menuLyrics_)
+        menuLyrics_(lyrics_, last_);
+}
+
+void ExtrasHost::ShowLyrics(std::shared_ptr<const Lyrics> lyrics)
+{
+    lyrics_ = std::move(lyrics);
+    desktopLyrics_.SetLyrics(lyrics_);
+    if (menuLyrics_)
+        menuLyrics_(lyrics_, last_);
+}
+
+void ExtrasHost::SetMenuLyrics(std::function<void(const std::shared_ptr<const Lyrics>& lyrics, const MediaSnapshot& media)> changed)
+{
+    menuLyrics_ = std::move(changed);
+    menuLyrics_(lyrics_, last_);
+}
+
+void ExtrasHost::Command(MediaCommand command)
+{
+    if (media_)
+        media_->Command(command, 0);
 }
 
 void ExtrasHost::SetMenuMusic(std::function<void(const std::shared_ptr<MusicFeed>& feed, bool shown, const std::wstring& tip)> changed,
@@ -309,6 +442,7 @@ void ExtrasHost::ToggleNowPlaying(RECT entry, RECT bar)
         card_.Close();
     } else {
         lastBar_ = nullptr; // the menu bar's
+        sidebar_.Close();
         card_.Open(entry, bar);
     }
     UpdateSampling();
@@ -359,6 +493,7 @@ void ExtrasHost::ApplySpotlight(const Settings& s, float radius)
         KeyboardHook::Instance().Remove(std::exchange(spotlightHook_, 0));
     spotlightOn_ = s.spotlight;
     spotlight_.SetRadius(radius);
+    spotlight_.SetIncludeWsl(s.spotlightWsl);
     if (!spotlightOn_)
         spotlight_.Close();
 }
@@ -447,6 +582,7 @@ void ExtrasHost::ToggleLaunchpad()
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi);
     spotlight_.Close();
+    sidebar_.Close();
     card_.Close();
     stacks_.Close();
     launchpad_.Open(mi.rcWork, GetForegroundWindow());
@@ -462,6 +598,7 @@ void ExtrasHost::ToggleSpotlight()
     GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi);
     if (!spotlight_.Visible()) {
         launchpad_.Close(false);
+        sidebar_.Close();
         card_.Close();
         stacks_.Close();
     }
@@ -470,21 +607,108 @@ void ExtrasHost::ToggleSpotlight()
         onPanelsChanged();
 }
 
+void ExtrasHost::ApplySidebar(const Settings& s, float radius)
+{
+    sidebarOn_ = s.sidebar;
+    sidebarKeys_ = !s.sidebar ? 0 : s.sidebarShortcut == L"alt+v" ? 2 : s.sidebarShortcut == L"off" ? 0 : 1;
+    if (sidebarKeys_ != 0 && sidebarHook_ <= 0)
+        sidebarHook_ = KeyboardHook::Instance().Add(&ExtrasHost::SidebarKey, this);
+    else if (sidebarKeys_ == 0 && sidebarHook_ > 0)
+        KeyboardHook::Instance().Remove(std::exchange(sidebarHook_, 0));
+    Sidebar::Options o;
+    o.enabled = s.sidebar;
+    o.onLeftAt = sidebarOnLeft;
+    o.remoteVisible = s.remoteVisible;
+    o.sections = {s.sidebarClipboard, s.sidebarRecent, s.sidebarShelf};
+    o.atriumClipboard = s.sidebarClipboardSource == L"atrium";
+    o.clipboardLimit = std::stoul(s.sidebarClipboardLimit);
+    o.clipboardPaused = s.sidebarClipboardPaused;
+    o.recentLimit = std::stoul(s.sidebarRecentLimit);
+    o.radius = radius;
+    sidebar_.Configure(o);
+}
+
+bool ExtrasHost::SidebarKey(void* context, DWORD vk, DWORD, bool, bool down, bool, ULONG_PTR extraInfo)
+{
+    auto* self = static_cast<ExtrasHost*>(context);
+    if (vk != DWORD('V') || extraInfo == kAtriumSyntheticKey)
+        return false;
+    const int keys = self->sidebarKeys_.load(std::memory_order_relaxed);
+    auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+    const bool alt = held(VK_MENU), ctrl = held(VK_CONTROL), shift = held(VK_SHIFT), win = held(VK_LWIN) || held(VK_RWIN);
+    const bool match = !shift && !win && ((keys == 1 && ctrl && alt) || (keys == 2 && alt && !ctrl));
+    if (!match) {
+        if (!down)
+            self->sidebarHeld_ = false;
+        return false;
+    }
+    if (!down) {
+        self->sidebarHeld_ = false;
+        return true;
+    }
+    if (self->sidebarHeld_.exchange(true))
+        return true;
+    INPUT in[2]{};
+    for (INPUT& i : in)
+        i.type = INPUT_KEYBOARD, i.ki.wVk = 0xE8, i.ki.dwExtraInfo = kAtriumSyntheticKey;
+    in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, in, sizeof(INPUT));
+    PostMessageW(self->host_, WM_SIDEBAR_KEY, 0, 0);
+    return true;
+}
+
+void ExtrasHost::ToggleSidebar()
+{
+    if (!sidebarOn_)
+        return;
+    POINT pt{};
+    GetCursorPos(&pt);
+    MONITORINFO mi{sizeof(mi)};
+    const HMONITOR monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+    GetMonitorInfoW(monitor, &mi);
+    if (!sidebar_.Visible()) {
+        if (!sidebarOnLeft(monitor))
+            return;
+        launchpad_.Close(false);
+        spotlight_.Close();
+        card_.Close();
+        stacks_.Close();
+    }
+    sidebar_.Toggle(clearOfBars(monitor, mi.rcWork), GetForegroundWindow());
+    if (onPanelsChanged)
+        onPanelsChanged();
+}
+
+void ExtrasHost::OpenSidebarFromEdge(RECT work)
+{
+    if (!sidebarOn_)
+        return;
+    launchpad_.Close(false);
+    spotlight_.Close();
+    card_.Close();
+    stacks_.Close();
+    sidebar_.Open(clearOfBars(MonitorFromRect(&work, MONITOR_DEFAULTTONEAREST), work), GetForegroundWindow(), Sidebar::RevealMode::Edge);
+    if (onPanelsChanged)
+        onPanelsChanged();
+}
+
 void ExtrasHost::ClosePopups()
 {
     lastBar_ = nullptr;
     spotlight_.Close();
+    sidebar_.Close();
     launchpad_.Close(false);
     card_.Close();
     stacks_.Close();
     UpdateSampling();
 }
 
-bool ExtrasHost::AnyPopupVisible() const { return launchpad_.Visible() || card_.Visible() || stacks_.Visible() || spotlight_.Visible(); }
+bool ExtrasHost::AnyPopupVisible() const { return launchpad_.Visible() || card_.Visible() || stacks_.Visible() || spotlight_.Visible() || sidebar_.Visible(); }
 
 void ExtrasHost::Shutdown()
 {
     ClosePopups();
+    lyricsSource_.reset();
     media_.reset();
 }
 

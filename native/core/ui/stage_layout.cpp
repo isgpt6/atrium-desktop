@@ -26,9 +26,9 @@ constexpr float kSlot = kStageBoxH + kSlotGap;
 constexpr float kBarRoom = 88; // the bar floats over the bottom of the work area
 constexpr int kMaxEntries = 6;
 constexpr ULONGLONG kDesktopMs = 250; // the desktop in front this long: it was clicked
-// The pointer at the screen's edge for kEdgeMs brings the strip out; away from it for kPeekLeaveMs
+// The pointer resting on the screen's edge brings the strip out; away from it for kPeekLeaveMs
 // sends it back. Whether a window covers the strip's place is looked at every kCoverMs.
-constexpr ULONGLONG kEdgeMs = 40, kPeekLeaveMs = 350, kCoverMs = 150;
+constexpr ULONGLONG kPeekLeaveMs = 350, kCoverMs = 150;
 constexpr double kRevealInMs = 380, kRevealOutMs = 210, kRevealStagger = 32;
 constexpr motion::Spring kGlide{0.42f, 0.86f};
 constexpr motion::Spring kFadeSpring{0.30f, 1.f};
@@ -224,6 +224,7 @@ void StageManager::Rebuild(bool keepAnchor)
                          !std::equal(next.begin(), next.end(), entries_.begin(), [](const Entry& a, const Entry& b) { return a.keys == b.keys; }) ||
                          !leaving_.empty();
     entries_ = std::move(next);
+    SyncSpringHoverAfterRebuild();
     if (hover_ >= int(entries_.size()))
         hover_ = -1;
     if (pressed_ >= int(entries_.size()))
@@ -420,13 +421,15 @@ bool StageManager::WatchActive(ULONGLONG now) const
 {
     if (dragWindow_ != nullptr || !flights_.empty() || !leaving_.empty() || lastStep_ != 0)
         return true;
-    if (peek_ || edgeSince_ != 0 || inside_ || pressed_ >= 0 || closePressed_ >= 0)
+    if (peek_ || edgeDwell_.since != 0 || inside_ || pressed_ >= 0 || closePressed_ >= 0)
         return true;
     if ((desktopStow_.desktopSince != 0 && !desktopStow_.onDesktop) || desktopStow_.buttonDown)
         return true;
     if (!pending_.empty() || !restoring_.empty() || NeedsAdopt(now))
         return true;
     if (std::ranges::any_of(entries_, [](const Entry& e) { return e.hover.moving || e.drop.moving; }))
+        return true;
+    if (buttonHold_.buttonHeld || buttonHold_.pendingReeval || oleDragging_ || spring_.timerArmed)
         return true;
     return std::ranges::any_of(parked_, [](const auto& kv) { return !kv.second.down; });
 }
@@ -435,7 +438,8 @@ void StageManager::SyncWatchTimer(ULONGLONG now)
 {
     if (!Active())
         return;
-    if (entries_.empty() && !minimizeToStrip_ && leaving_.empty() && flights_.empty() && dragWindow_ == nullptr) {
+    if (entries_.empty() && !minimizeToStrip_ && leaving_.empty() && flights_.empty() && dragWindow_ == nullptr && !buttonHold_.buttonHeld &&
+        !buttonHold_.pendingReeval && !oleDragging_ && !spring_.timerArmed) {
         if (watchMs_ != 0) {
             KillTimer(surface_.Hwnd(), kWatchTimer);
             watchMs_ = 0;
@@ -451,23 +455,29 @@ void StageManager::SyncWatchTimer(ULONGLONG now)
 
 void StageManager::UpdateAutoHidePeek(POINT p, bool dragging, ULONGLONG now)
 {
+    if (oleDragging_ && shown_) {
+        leftAt_ = 0;
+        Show();
+        return;
+    }
     const MONITORINFO mi = MonitorInfo();
-    const bool adjacentAtPointerY = MonitorFromPoint(POINT{onRight_ ? mi.rcMonitor.right : mi.rcMonitor.left - 1, p.y}, MONITOR_DEFAULTTONULL) != nullptr;
-    const StageEdgeResult edge =
-        EvaluateStageEdge(mi.rcMonitor, mi.rcWork, p, onRight_, adjacentAtPointerY, PopupScale(mi.rcWork), dragging, dragWindow_ != nullptr, kEdgeMs);
-    edgeSince_ = edge.atEdge ? (edgeSince_ ? edgeSince_ : now) : 0;
+    const HMONITOR neighbor = MonitorFromPoint(POINT{onRight_ ? mi.rcMonitor.right : mi.rcMonitor.left - 1, p.y}, MONITOR_DEFAULTTONULL);
+    const bool shared =
+        neighbor && edgeDwell_.fromHere && !PtInRect(&mi.rcMonitor, p) && stageSideOnMonitor && stageSideOnMonitor(neighbor) == (onRight_ ? -1 : 1);
+    const bool ready =
+        edgeDwell_.Update(mi.rcMonitor, mi.rcWork, p, onRight_, neighbor != nullptr, shared, PopupScale(mi.rcWork), dragging, dragWindow_ != nullptr, now);
     if (!autoHide_ && !Covered()) {
         peek_ = false;
         Show();
         return;
     }
-    if (!peek_ && edgeSince_ && now - edgeSince_ >= edge.dwellMs && !FullScreenInFront(monitor_)) {
+    if (!peek_ && ready && !FullScreenInFront(monitor_)) {
         peek_ = true;
         leftAt_ = 0;
     }
     if (peek_) {
         const RECT zone = Zone();
-        if (edge.atEdge || inside_ || PtInRect(&zone, p))
+        if (edgeDwell_.since || inside_ || PtInRect(&zone, p))
             leftAt_ = 0;
         else if (!leftAt_)
             leftAt_ = now;
@@ -485,10 +495,20 @@ void StageManager::UpdateAutoHidePeek(POINT p, bool dragging, ULONGLONG now)
 // on that edge of the screen, and goes once the pointer has left it.
 void StageManager::Watch()
 {
+    if (inWatch_)
+        return;
+    struct WatchScope {
+        bool& active;
+        explicit WatchScope(bool& flag) : active(flag) { active = true; }
+        ~WatchScope() { active = false; }
+        WatchScope(const WatchScope&) = delete;
+        WatchScope& operator=(const WatchScope&) = delete;
+    } watchGuard(inWatch_);
+
     const ULONGLONG now = GetTickCount64();
     POINT p{};
     GetCursorPos(&p);
-    const bool anyButtonDown = ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) != 0;
+    const bool anyButtonDown = QueryStageMouseButtonsHeld();
     const bool dragging = (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0;
     // A click on the desktop clears the stage, while pressing to drag a desktop file must not.
     if (Active()) {
@@ -513,10 +533,12 @@ void StageManager::Watch()
             }
         }
         KeepPicture();
+        if (StepStageButtonRelease(buttonHold_, anyButtonDown))
+            Update(tasks_.Snapshot(true));
     }
     if (!Active() || entries_.empty()) {
         peek_ = false;
-        edgeSince_ = 0;
+        edgeDwell_ = {};
         StepDrag(POINT{});
         if (leaving_.empty())
             Hide();
@@ -564,6 +586,7 @@ void StageManager::Hide()
 {
     if (!shown_)
         return;
+    OnStripDragLeave();
     const double now = ClockMs();
     revealFrom_ = Reveal(0, now), revealStart_ = now, shown_ = false, inside_ = false;
     hover_ = pressed_ = dragHover_ = closeHot_ = closePressed_ = -1;
@@ -605,6 +628,70 @@ std::shared_ptr<const WindowPicture> StageManager::PictureOf(HWND window, const 
         }
     }
     return ph.picture;
+}
+
+void StageManager::OnStripDragOver(POINT screenPt)
+{
+    if (!Active() || !shown_ || !surface_.Visible()) {
+        OnStripDragLeave();
+        return;
+    }
+    oleDragging_ = true;
+    if (!inside_)
+        Foresee();
+    inside_ = true;
+    const int hit = EntryAt(surface_.ScreenToContent(screenPt));
+    const Set hitKeys = hit >= 0 && size_t(hit) < entries_.size() ? entries_[size_t(hit)].keys : Set{};
+    const StageSpringHoverResult res = StepStageSpringHover(spring_, hit, hitKeys);
+    if (res.killTimer)
+        KillTimer(surface_.Hwnd(), kSpringTimer);
+    if (res.startTimer)
+        SetTimer(surface_.Hwnd(), kSpringTimer, kSpringMs, nullptr);
+    if (hover_ != spring_.hoverIndex) {
+        hover_ = spring_.hoverIndex;
+        surface_.Invalidate();
+    }
+    SyncWatchTimer(GetTickCount64());
+}
+
+void StageManager::OnStripDragLeave()
+{
+    const StageSpringHoverResult res = ResetStageSpringLoad(spring_);
+    if (res.killTimer && surface_.Hwnd())
+        KillTimer(surface_.Hwnd(), kSpringTimer);
+    const bool wasDragging = std::exchange(oleDragging_, false);
+    if (wasDragging)
+        inside_ = false;
+    if ((res.hoverChanged || wasDragging) && hover_ >= 0) {
+        hover_ = -1;
+        surface_.Invalidate();
+    }
+    if (wasDragging)
+        SyncWatchTimer(GetTickCount64());
+}
+
+void StageManager::SyncSpringHoverAfterRebuild()
+{
+    if (!oleDragging_)
+        return;
+    if (spring_.suppressed && spring_.suppressedIndex >= int(entries_.size())) {
+        spring_.suppressed = false;
+        spring_.suppressedIndex = -1;
+    }
+    if (!spring_.timerArmed)
+        return;
+    const auto found = std::ranges::find_if(entries_, [&](const Entry& e) { return e.keys == spring_.hoverKeys; });
+    if (found == entries_.end()) {
+        if (surface_.Hwnd())
+            KillTimer(surface_.Hwnd(), kSpringTimer);
+        spring_.hoverIndex = -1;
+        spring_.hoverKeys.clear();
+        spring_.timerArmed = false;
+        hover_ = -1;
+        return;
+    }
+    spring_.hoverIndex = int(found - entries_.begin());
+    hover_ = spring_.hoverIndex;
 }
 
 } // namespace atrium

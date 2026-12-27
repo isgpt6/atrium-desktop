@@ -18,12 +18,21 @@ namespace atrium {
 
 // The menu bar's entries (menuBarItems): Atrium at its left, then those on its right, from the left, in
 // the bar's order where the bar has them (optional monitors, the tray, the input method, the status, now playing, the clock).
-inline constexpr const wchar_t* kMenuBarItems[] = {L"atrium",    L"settings", L"files",   L"sysmon",    L"netspeed", L"tray",       L"ime",  L"weather",
-                                                   L"bluetooth", L"battery",  L"network", L"spotlight", L"control",  L"nowplaying", L"screenshot", L"clock"};
+inline constexpr const wchar_t* kMenuBarItems[] = {L"atrium",  L"settings", L"files",   L"lyrics", L"sysmon",    L"netspeed", L"tray",       L"ime",     L"weather",
+                                                   L"bluetooth", L"battery", L"network", L"spotlight", L"control", L"nowplaying", L"screenshot", L"clock"};
 inline constexpr const wchar_t* kMenuBarDefaultItems[] = {L"atrium",  L"settings", L"files",     L"tray",    L"ime",        L"weather", L"bluetooth",
                                                           L"battery", L"network",  L"spotlight", L"control", L"nowplaying", L"screenshot", L"clock"};
 // Always on it: the system's own state (no switch for them).
 inline constexpr const wchar_t* kMenuBarFixedItems[] = {L"weather", L"bluetooth", L"battery", L"network"};
+
+// One display's own choices (the Displays page; display_setup.h). What is not set follows the default.
+struct DisplaySetup {
+    std::wstring id; // the monitor's device-interface ID
+    std::optional<bool> taskbar, right, menuBar, sidebar, sidebarOnLeft, stage, stageRight, widgets, widgetsOnRight;
+    std::wstring barEdge; // bottom | top | left | right (empty: barEdge)
+    std::wstring apps;    // all | window (empty: all)
+    bool operator==(const DisplaySetup&) const = default;
+};
 
 // One glass material: what a preset sets. Settings keeps the global one in its own fields.
 struct Material {
@@ -97,6 +106,7 @@ struct Settings {
     bool showNotifications = true;
     bool showDesktop = false;        // the Show Desktop slot at the bar's right end
     bool showRunning = true;
+    bool barCombine = true;          // an app's windows share its icon; off: each window has one (#503)
     bool launchpad = true;
     bool showLaunchpad = true;       // the Launchpad entry next to the start logo
     bool LaunchpadOnTaskbar() const { return launchpad && showLaunchpad; }
@@ -107,14 +117,40 @@ struct Settings {
     // Spotlight (ui/spotlight.h): a field that finds apps, Windows' settings, files and folders.
     bool spotlight = true;
     bool showSpotlight = true;
+    bool spotlightWsl = true; // search WSL home folders (and allow wsl:); off, WSL is never read
     bool SpotlightOnTaskbar() const { return spotlight && showSpotlight; }
     std::wstring spotlightShortcut = L"alt+space"; // alt+space | ctrl+space | off
+    // Sidebar: clipboard history, recent files and a temporary shelf at one screen edge.
+    bool sidebar = false;
+    bool sidebarOnLeft = false; // right edge by default; kept opposite Stage Manager while both are on
+    bool sidebarClipboard = true;
+    bool sidebarRecent = true;
+    bool sidebarShelf = true;
+    std::wstring sidebarShortcut = L"ctrl+alt+v"; // ctrl+alt+v | alt+v | off
+    std::wstring sidebarClipboardSource = L"system"; // system (Win+V history) | atrium (recorded by Atrium)
+    std::wstring sidebarClipboardLimit = L"200";     // 100 | 200 | 500 | 1000: the Atrium clipboard's entries
+    bool sidebarClipboardPaused = false;             // the Atrium clipboard records nothing while paused
+    std::wstring sidebarRecentLimit = L"100";        // 50 | 100 | 200
+    // The active icon pack: a folder under <data>\Icons whose pictures replace app icons on the Dock,
+    // in the start menu, in Launchpad, on the menu bar and on notification cards and the sound mixer
+    // (docs/ICON-PACKS.md). Empty: Windows' own icons.
+    std::wstring iconPack;
     bool showNowPlaying = true;      // the now-playing entry (visible while a player has a media session)
     bool nowPlayingShowPaused = true;
     std::wstring nowPlayingMotion = L"normal"; // off | subtle | normal | vivid
     std::wstring nowPlayingRhythm = L"live";   // live: the bars follow the sound | loop: a steady animation
     std::wstring nowPlayingAppMode = L"all";   // all | allow | block
     std::vector<std::wstring> nowPlayingApps;  // AUMIDs or exe names (max 64)
+    std::wstring nowPlayingLyrics = L"player"; // the lyrics button: player (the player's own desktop lyrics) | atrium (ui/desktop_lyrics.h)
+    bool desktopLyrics = true;                 // atrium: shown (the button turns them on and off)
+    bool desktopLyricsLocked = true;           // clicks go through; else dragged to another place
+    bool desktopLyricsTranslation = true;
+    std::wstring desktopLyricsSize = L"medium"; // small | medium | large
+    std::wstring desktopLyricsStyle = L"flow";  // flow | skyline
+    std::wstring desktopLyricsFont = L"sans";   // sans | serif
+    bool desktopLyricsImmersive = false;        // along the bottom edge, with light and no taskbar, while music plays
+    int desktopLyricsX = 500, desktopLyricsY = 940; // thousandths of the display's room
+    std::wstring desktopLyricsDisplay;          // a monitor's device-interface ID (empty: the main display)
     bool showFolderStacks = false;   // the folder stack entry left of the tray
     std::wstring folderStackLayout = L"fan";   // fan | column
     int folderStackMax = 8;          // 4..24
@@ -142,17 +178,24 @@ struct Settings {
     std::wstring statusStyle = L"ring"; // the status entry: ring (a ring round the Wi-Fi fan) | icons (network, volume, battery)
     // The menu bar at the top of the main display (ui/menu_bar.h), as macOS's: light | dark (acrylic) | transparent.
     bool menuBar = false;
+    std::wstring menuBarAutoHide = L"never"; // never | fullscreen | always: when it steps aside (as the taskbar's autoHide)
+    bool menuBarDodge = false;            // also step aside whenever a window overlaps the bar (never / fullscreen)
+    bool menuBarFullscreenHide = true;    // never mode: a full-screen app in front (a video, F11) steps it aside; games always do
     bool menuBarMonochrome = true; // single-colour app icons on the top bar only
     std::wstring menuBarStyle = L"light";
     // The title at the menu bar's left (where macOS has its Apple menu): the user's own word, "Atrium" by default.
     std::wstring menuBarTitle = L"Atrium";
     std::vector<std::wstring> menuBarItems{std::begin(kMenuBarDefaultItems), std::end(kMenuBarDefaultItems)}; // shown on its right (kMenuBarItems)
     std::vector<PinnedApp> menuBarApps; // apps kept on the menu bar, left of its entries (max 16)
+    bool menuBarAppsRunningOnly = false; // true: a kept app's slot only while it has a live tray icon; false: always shows it as a shortcut
     std::vector<std::wstring> controlRows{L"wide:stage"}; // the control centre's optional modules in rows (control_rows.h)
     int controlButtonSize = 56; // a round button's diameter there, DIP (56, 64 or 72; its row is 72 tall)
     // One Dock, summoned at another display's bottom edge, as on macOS.
-    std::wstring dockDisplayMode = L"follow"; // follow (at the active display) | primary | fixed | all
+    std::wstring dockDisplayMode = L"follow"; // follow (at the active display) | all (each display as `displays` has it)
+    std::optional<std::vector<DisplaySetup>> displays; // each display's own choices (none yet: converted at the start from the modes below)
     double dockDisplayDelay = 450;   // milliseconds at another display's bottom edge (100..2000)
+    // Read from settings older than `displays` only (ConvertDisplaySettings), as are widgetDisplayMode,
+    // stageDisplayMode and stageOuterEdge.
     std::wstring dockDisplay;        // fixed display's device-interface ID
     std::wstring desktopDisplay;     // widgets and Stage Manager; empty follows the system primary
     std::wstring taskbarApps = L"all"; // all | primaryAndWindow | window
@@ -173,7 +216,9 @@ struct Settings {
     bool notifyShowIcon = true;      // show the sender's app icon on the left of each notification card
     bool notifyFullscreen = false;   // popups also over full-screen apps (never games)
     bool imeStatus = true;           // the status icon shows the foreground window's input language (issue #56)
-    bool imeBubble = true;           // with imeStatus: a change is announced by a bubble rising from the bottom while the bar is hidden
+    bool imeBubble = true;           // with imeStatus: a change is announced by a bubble rising from the bottom
+    bool imeBubbleWithBar = false;   // with imeBubble: also show the bubble while the taskbar is visible
+    bool ImeBubbleEnabled() const { return bar && imeStatus && imeBubble; }
     bool notifyListener = true;      // Windows notifications as Atrium cards (UserNotificationListener)
     bool notifyFeishu = true;        // Feishu messages as Atrium cards (its own popup, read through UI Automation)
     bool notifyWeChat = true;        // WeChat messages as Atrium cards (its chat list, read through UI Automation)

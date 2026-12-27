@@ -1,7 +1,10 @@
 #include "render/panel_glass_host.h"
 #include "shell/task_rules.h"
 #include "ui/calendar_panel.h"
+#include "ui/control_center.h"
 #include "ui/genie_minimize.h"
+#include "ui/kit.h"
+#include "ui/start_menu.h"
 #include "ui/surface.h"
 #include "ui/tray_panel.h"
 #include "ui/window_peek.h"
@@ -9,10 +12,21 @@
 
 #include <dwmapi.h>
 #include <gtest/gtest.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.h>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <vector>
+
+namespace atrium {
+
+struct StartMenuTestAccess {
+    static const kit::TextField& Search(const StartMenu& menu) { return menu.search_; }
+};
+
+} // namespace atrium
 
 using namespace atrium;
 
@@ -64,6 +78,48 @@ TimerPumpStats PumpTimersWithHiddenOverlay(HINSTANCE inst, const std::function<v
 
 bool RectEq(const RECT& a, const RECT& b) { return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom; }
 
+void ExpectHiddenWithoutBounds(HWND window)
+{
+    EXPECT_FALSE(IsWindowVisible(window));
+    RECT bounds{};
+    ASSERT_TRUE(GetWindowRect(window, &bounds));
+    EXPECT_EQ(bounds.left, bounds.right);
+    EXPECT_EQ(bounds.top, bounds.bottom);
+}
+
+TEST(PanelFixesTest, StartSearchRoutesEditingAndReturnsToTiles)
+{
+    TaskModel tasks(nullptr, [] {});
+    AppCatalog catalog(nullptr, WM_APP + 1);
+    StartMenu menu(GetModuleHandleW(nullptr), tasks, catalog);
+    const auto& field = StartMenuTestAccess::Search(menu);
+    const HWND hwnd = menu.Hwnd();
+    ASSERT_NE(hwnd, nullptr);
+    std::array<BYTE, 256> saved{}, keys{};
+    ASSERT_TRUE(GetKeyboardState(saved.data()));
+    ASSERT_TRUE(SetKeyboardState(keys.data()));
+    SendMessageW(hwnd, WM_CHAR, 'a', 0);
+    SendMessageW(hwnd, WM_CHAR, 'c', 0);
+    SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT, 0);
+    SendMessageW(hwnd, WM_CHAR, 'b', 0);
+    EXPECT_EQ(field.Text(), L"abc");
+    keys[VK_CONTROL] = 0x80;
+    EXPECT_TRUE(SetKeyboardState(keys.data()));
+    SendMessageW(hwnd, WM_KEYDOWN, 'A', 0);
+    keys[VK_CONTROL] = 0;
+    EXPECT_TRUE(SetKeyboardState(keys.data()));
+    SendMessageW(hwnd, WM_CHAR, L'搜', 0);
+    EXPECT_EQ(field.Text(), L"搜");
+    keys[VK_CONTROL] = 0x80;
+    EXPECT_TRUE(SetKeyboardState(keys.data()));
+    SendMessageW(hwnd, WM_KEYDOWN, 'Z', 0);
+    EXPECT_TRUE(SetKeyboardState(saved.data()));
+    EXPECT_EQ(field.Text(), L"abc");
+    SendMessageW(hwnd, WM_CHAR, VK_ESCAPE, 0);
+    EXPECT_TRUE(field.Empty());
+    EXPECT_FALSE(field.Focused());
+}
+
 TEST(PanelFixesTest, CalendarCapsuleDates)
 {
     EXPECT_EQ(CalendarCapsuleDate(2026, 11, 18, 2, 2026, false), L"11月18日 星期三") << "Chinese same-year date";
@@ -96,6 +152,30 @@ TEST(PanelFixesTest, ThumbnailSourceValidation)
     EXPECT_FALSE(ValidThumbnailSource(S_OK, {1280, 0})) << "zero thumbnail source size is rejected";
     EXPECT_FALSE(ValidThumbnailSource(S_OK, {-1, 800})) << "negative thumbnail source size is rejected";
     EXPECT_FALSE(ValidThumbnailSource(E_FAIL, {1280, 800})) << "failed DwmQueryThumbnailSourceSize is rejected";
+}
+
+TEST(PanelFixesTest, PopupGlassSurvivesCommitExhaustion)
+{
+    Surface surface(GetModuleHandleW(nullptr), L"Atrium Glass Allocation Test", false, 0);
+    const RECT box{80, 90, 240, 200};
+    surface.Show(box, false, {}, false);
+    GlassPanel panel{};
+    panel.hwnd = surface.Hwnd();
+    panel.window = box;
+    panel.visible = true;
+    int attempts = 0;
+    auto create = [&](const Gpu&, HWND, int, int, bool) -> std::unique_ptr<GlassRenderer> {
+        ++attempts;
+        winrt::throw_hresult(E_OUTOFMEMORY);
+    };
+    PanelGlassHost host(Gpu::ForWarp(), MonitorFromRect(&box, MONITOR_DEFAULTTONEAREST), nullptr, nullptr, false, false, false, create,
+                        [](bool) { return true; });
+    const Settings settings;
+    EXPECT_EQ(host.Render({panel}, settings, box, 1, nullptr, 1, false).status, PanelGlassHost::StepResult::Ok);
+    EXPECT_TRUE(IsWindowVisible(panel.hwnd));
+    host.Render({}, settings, box, 1, nullptr, 2, false);
+    EXPECT_EQ(host.Render({panel}, settings, box, 1, nullptr, 3, false).status, PanelGlassHost::StepResult::Ok);
+    EXPECT_EQ(attempts, 2);
 }
 
 TEST(PanelFixesTest, BackupKeepInterval)
@@ -181,6 +261,72 @@ TEST(PanelFixesTest, OffscreenRestorePlan)
     EXPECT_TRUE(OffscreenBelongsToMonitor(nullptr, monB, monB, monA)) << "off-screen window uses normalNearestMonitor when available";
     EXPECT_TRUE(OffscreenBelongsToMonitor(nullptr, nullptr, monA, monA)) << "off-screen window falls back to primaryMonitor";
     EXPECT_FALSE(OffscreenBelongsToMonitor(nullptr, nullptr, monB, monA)) << "off-screen window without normal monitor is excluded from secondary";
+}
+
+TEST(PanelFixesTest, HiddenSurfaceKeepsOnlyLogicalBoundsUntilReopened)
+{
+    for (bool desktop : {false, true}) {
+        SCOPED_TRACE(desktop);
+        Surface surface(GetModuleHandleW(nullptr), L"Atrium Bounds Test", false, 0, desktop);
+        const RECT box{80, 90, 240, 200};
+        surface.Show(box, false, {}, false);
+        RECT shown{};
+        ASSERT_TRUE(GetWindowRect(surface.Hwnd(), &shown));
+        ASSERT_FALSE(IsRectEmpty(&shown));
+        surface.Hide(false);
+        ExpectHiddenWithoutBounds(surface.Hwnd());
+
+        // A closed panel can still be repositioned during a display refresh.
+        const RECT moved{100, 110, 260, 220};
+        surface.Move(moved);
+        const RECT logical = surface.Rect();
+        EXPECT_TRUE(EqualRect(&logical, &moved));
+        ExpectHiddenWithoutBounds(surface.Hwnd());
+        RECT suggested = moved;
+        SendMessageW(surface.Hwnd(), WM_DPICHANGED, MAKELONG(144, 144), reinterpret_cast<LPARAM>(&suggested));
+        ExpectHiddenWithoutBounds(surface.Hwnd());
+
+        surface.Show(box, false, {}, false);
+        RECT reopened{};
+        ASSERT_TRUE(GetWindowRect(surface.Hwnd(), &reopened));
+        EXPECT_TRUE(EqualRect(&reopened, &shown));
+        surface.Hide(false);
+    }
+}
+
+TEST(PanelFixesTest, AnimatedDismissalClearsBoundsEvenWithEmptyRegion)
+{
+    Surface popup(GetModuleHandleW(nullptr), L"Atrium Popup Bounds Test", false);
+    const HWND window = popup.Hwnd();
+    const RECT box{100, 100, 360, 260};
+    popup.Show(box, false, {}, false);
+    RECT shown{};
+    ASSERT_TRUE(GetWindowRect(window, &shown));
+    ASSERT_FALSE(IsRectEmpty(&shown));
+    // An empty input region alone left the resize cursor over the old rectangle in WinUI.
+    popup.SetRegionNone();
+    RECT region{};
+    EXPECT_EQ(GetWindowRgnBox(window, &region), NULLREGION);
+    popup.Hide();
+    EXPECT_FALSE(popup.Visible());
+    const ULONGLONG deadline = GetTickCount64() + 3000;
+    while (IsWindowVisible(window) && GetTickCount64() < deadline) {
+        MSG msg{};
+        if (PeekMessageW(&msg, window, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+        else
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 20, QS_ALLINPUT);
+    }
+    ExpectHiddenWithoutBounds(window);
+    popup.SetRegion({});
+    popup.Show(box, false, {}, false);
+    RECT reopened{};
+    ASSERT_TRUE(GetWindowRect(window, &reopened));
+    EXPECT_TRUE(EqualRect(&shown, &reopened));
+    EXPECT_TRUE(IsWindowVisible(window));
+    EXPECT_NE(GetWindowRgnBox(window, &region), NULLREGION);
+    EXPECT_EQ(SendMessageW(window, WM_NCHITTEST, 0, MAKELPARAM(200, 200)), HTCLIENT);
+    popup.Hide(false);
 }
 
 TEST(PanelFixesTest, ClickThroughAndPeek)
@@ -288,6 +434,87 @@ TEST(PanelFixesTest, ClickThroughAndPeek)
     EXPECT_TRUE(keyIt != order.end() && paintIt != order.end() && keyIt < paintIt)
         << "WM_SURFACE_FRAME yields to queued user input before running deferred WM_PAINT";
     yielding.Hide(false);
+}
+
+TEST(PanelFixesTest, StatesToggleStartsSettledAndAnimatesChanges)
+{
+    Surface s(GetModuleHandleW(nullptr), L"Atrium Toggle State Test", false, 0);
+    Canvas c(s, nullptr, 1.f);
+    c.now = 1000.0;
+    kit::States states;
+
+    EXPECT_FLOAT_EQ(states.Toggle(c, L"wifi#on", true), 1.f) << "already-on toggle starts settled at 1 without flashing off";
+    EXPECT_FLOAT_EQ(states.Toggle(c, L"bt#on", false), 0.f) << "already-off toggle starts settled at 0";
+
+    c.now = 1016.0;
+    const float turningOff = states.Toggle(c, L"wifi#on", false);
+    EXPECT_GT(turningOff, 0.f) << "flipping toggle off animates smoothly rather than snapping";
+    EXPECT_LT(turningOff, 1.f) << "flipping toggle off moves toward 0";
+
+    states.Clear();
+    c.now = 2000.0;
+    EXPECT_FLOAT_EQ(states.Toggle(c, L"wifi#on", true), 1.f) << "after Clear (re-opening popup), on toggle starts settled at 1";
+}
+
+TEST(PanelFixesTest, StudioDefaultsRecognizeCombinedModes)
+{
+    // Windows stores eye contact as ON | STARE and portrait blur as BLUR | SHALLOWFOCUS.
+    EXPECT_EQ(DecodeStudioMode(StudioEffect::EyeContact, 3, 3), StudioMode::Teleprompter);
+    EXPECT_EQ(DecodeStudioMode(StudioEffect::EyeContact, 3, 1), StudioMode::Standard);
+    EXPECT_EQ(DecodeStudioMode(StudioEffect::EyeContact, 3, 2), StudioMode::Off);
+    EXPECT_EQ(DecodeStudioMode(StudioEffect::Background, 7, 5), StudioMode::PortraitBlur);
+    EXPECT_EQ(DecodeStudioMode(StudioEffect::Background, 7, 3), StudioMode::StandardBlur);
+    EXPECT_EQ(DecodeStudioMode(StudioEffect::Background, 7, 2), StudioMode::Off);
+    EXPECT_EQ(DecodeStudioMode(StudioEffect::Background, 2, 2), StudioMode::Unsupported);
+}
+
+TEST(PanelFixesTest, StudioTileReflectsRefreshedCameraDefaults)
+{
+    StudioState studio;
+    EXPECT_FALSE(studio.Enabled().has_value());
+    studio.modes[size_t(StudioEffect::Framing)] = DecodeStudioMode(StudioEffect::Framing, 1, 0);
+    EXPECT_EQ(studio.Enabled(), false);
+    studio.modes[size_t(StudioEffect::Background)] = DecodeStudioMode(StudioEffect::Background, 7, 1);
+    EXPECT_EQ(studio.Enabled(), true);
+    studio.modes[size_t(StudioEffect::Background)] = DecodeStudioMode(StudioEffect::Background, 7, 0);
+    EXPECT_EQ(studio.Enabled(), false);
+}
+
+TEST(PanelFixesTest, StudioSettingsTargetSelectedCamera)
+{
+    StudioState studio;
+    EXPECT_EQ(studio.SettingsUri(), L"ms-settings:camera");
+
+    // A symbolic link contains both query and fragment delimiters. Windows must get a single, intact cameraId.
+    studio.camera = LR"(\\?\usb#vid_1234&pid_5678&mi_00#7&abc#{e5323777-f976-4f5b-9b55-b94699c46e44}\global)";
+    const winrt::Windows::Foundation::Uri uri(studio.SettingsUri());
+    EXPECT_EQ(uri.SchemeName(), L"ms-settings");
+    EXPECT_EQ(uri.Path(), L"camera");
+    EXPECT_TRUE(uri.Fragment().empty());
+    const auto query = uri.QueryParsed();
+    ASSERT_EQ(query.Size(), 1u);
+    EXPECT_EQ(query.GetFirstValueByName(L"cameraId"), studio.camera);
+}
+
+TEST(PanelFixesTest, BluetoothOpSettlement)
+{
+    BluetoothDevice connected;
+    connected.name = L"Headset";
+    connected.connected = true;
+    BluetoothDevice disconnected = connected;
+    disconnected.connected = false;
+
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Connect, nullptr));
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Connect, &disconnected));
+    EXPECT_TRUE(BluetoothOpSettled(BluetoothOp::Connect, &connected));
+
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Disconnect, &connected));
+    EXPECT_TRUE(BluetoothOpSettled(BluetoothOp::Disconnect, &disconnected));
+    EXPECT_TRUE(BluetoothOpSettled(BluetoothOp::Disconnect, nullptr));
+
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Forget, &connected));
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Forget, &disconnected));
+    EXPECT_TRUE(BluetoothOpSettled(BluetoothOp::Forget, nullptr));
 }
 
 } // namespace

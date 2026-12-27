@@ -1,4 +1,5 @@
 #include "render/wifi_glyph.h"
+#include "shell/gpu_engines.h"
 #include "shell/network_monitor.h"
 #include "shell/radios.h"
 #include "shell/system_status.h"
@@ -12,6 +13,53 @@
 using namespace atrium;
 
 namespace {
+
+TEST(GpuEnginesTest, ProcessesShareAnEngineOnlyOnTheSameAdapter)
+{
+    constexpr std::wstring_view kFirst = L"pid_1234_luid_0x00000000_0x00012345_phys_0_eng_0_engtype_3D";
+    constexpr std::wstring_view kSecond = L"pid_56789_luid_0x00000000_0x00012345_phys_0_eng_1_engtype_3D";
+    EXPECT_EQ(GpuEngines::ProcessId(kFirst), 1234u);
+    EXPECT_EQ(GpuEngines::ProcessId(kSecond), 56789u);
+    EXPECT_EQ(GpuEngines::Key(kFirst), L"luid_0x00000000_0x00012345|engtype_3D");
+    EXPECT_EQ(GpuEngines::Key(kFirst), GpuEngines::Key(kSecond));
+    EXPECT_NE(GpuEngines::Key(kFirst), GpuEngines::Key(L"pid_1234_luid_0x00000000_0x00067890_phys_0_eng_0_engtype_3D"));
+    EXPECT_NE(GpuEngines::Key(kFirst), GpuEngines::Key(L"pid_1234_luid_0x00000000_0x00012345_phys_0_eng_1_engtype_Copy"));
+}
+
+TEST(NetworkMonitorTest, SharingCountersPreservesIndependentHistoryAndBaselines)
+{
+    MIB_IF_TABLE2 table{};
+    table.NumEntries = 1;
+    auto& link = table.Table[0];
+    link.InterfaceLuid.Value = 1;
+    link.MediaConnectState = MediaConnectStateConnected;
+    link.InterfaceAndOperStatusFlags.HardwareInterface = true;
+    NetworkMonitor bar, widget;
+    bar.SetActive(true);
+    auto observe = [&](uint64_t ms, uint64_t bytes) {
+        link.InOctets = bytes;
+        bar.Observe(table, ms);
+        widget.Observe(table, ms);
+    };
+    observe(1000, 100);
+    EXPECT_FALSE(widget.Linked());
+    widget.SetActive(true);
+    observe(2000, 400);
+    EXPECT_DOUBLE_EQ(bar.DownBps(), 300);
+    EXPECT_DOUBLE_EQ(widget.DownBps(), 0);
+    observe(3000, 900);
+    EXPECT_DOUBLE_EQ(widget.DownBytes(), 500);
+    EXPECT_EQ(widget.History().size(), 1u);
+    EXPECT_EQ(bar.History().size(), 2u);
+    bar.SetActive(false);
+    observe(4000, 1000);
+    bar.SetActive(true);
+    observe(5000, 1200);
+    EXPECT_TRUE(bar.History().empty());
+    EXPECT_DOUBLE_EQ(bar.DownBytes(), 800);
+    EXPECT_EQ(widget.History().size(), 3u);
+    EXPECT_DOUBLE_EQ(widget.DownBps(), 200);
+}
 
 TEST(NetworkMonitorTest, LinkSpeedMbps)
 {

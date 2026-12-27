@@ -93,14 +93,23 @@ bool ImeShouldWakeOnKey(DWORD vk, bool down, bool switchModifierDown, bool synth
 // messages carry a deadline. `askIme` false reads the identity alone.
 ImeStatus QueryImeStatus(HWND foreground, bool askIme = true);
 
-// The events that may have changed the state: the foreground changing, the IME
-// window showing or hiding, and the keys that switch it (Shift, CapsLock,
-// Win+Space, Ctrl+Space). EVENT_OBJECT_IME_CHANGE is deliberately left out: it
-// fires for every composition or candidate change, which would read the IME on
-// every key of a sentence. A read then runs on its own thread — the control
-// messages cross into the foreground process and may block — and only the
-// finished result is posted to `window` as `message` (a Sample*, owned by the
-// receiver). No timer, no polling: with nothing switching, nothing is read.
+// IME_CHANGE also fires for composition and candidate updates. Coalesce passive
+// events until they settle. A click requests a switch and reads back its result
+// immediately, satisfying any pending refresh in the same pass.
+struct ImeReadSchedule {
+    DWORD timeout = INFINITE;
+
+    bool Advance(DWORD wait, bool toggle)
+    {
+        const bool ready = wait == WAIT_TIMEOUT || toggle;
+        timeout = ready ? INFINITE : 80;
+        return ready;
+    }
+};
+
+// The control messages cross into the foreground process and may block. Only
+// the finished result is posted to `window` as `message` (a Sample*, owned by
+// the receiver). No polling while idle.
 class ImeWatcher {
 public:
     struct Sample {
@@ -133,6 +142,8 @@ private:
     std::atomic<bool> toggle_{false}; // a click waits for the worker
     std::atomic<bool> caps_{false}; // the latch (hook flips on VK_CAPITAL, worker resyncs on foreground change)
     bool capsDown_ = false;         // ignores VK_CAPITAL auto-repeat
+    bool winDown_ = false;          // a Windows key is held (tracked in key order on the hook thread)
+    bool winSpace_ = false;         // Space pressed while Win held: a Win+Space switch is in progress
     HWINEVENTHOOK foreground_ = nullptr;
     HWINEVENTHOOK ime_ = nullptr;
     int keyToken_ = 0; // the shared keyboard hook's registration

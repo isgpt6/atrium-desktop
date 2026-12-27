@@ -249,6 +249,18 @@ void MonitorCapture::SetPaused(bool paused)
         lost_ = true;
 }
 
+winrt::com_ptr<ID3D11Texture2D> CaptureFrameTexture(const wgc::Direct3D11CaptureFrame& frame, winrt::Windows::Graphics::SizeInt32 size)
+{
+    auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+    winrt::com_ptr<ID3D11Texture2D> texture;
+    winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(texture.put())));
+    D3D11_TEXTURE2D_DESC desc{};
+    texture->GetDesc(&desc);
+    if (desc.Width != UINT(size.Width) || desc.Height != UINT(size.Height))
+        return nullptr;
+    return texture;
+}
+
 ID3D11Texture2D* MonitorCapture::Acquire()
 {
     Release();
@@ -273,17 +285,20 @@ ID3D11Texture2D* MonitorCapture::Acquire()
             latest.Close();
             return nullptr;
         }
-        if (cs.Width != size_.Width || cs.Height != size_.Height) {
-            // Resolution changed: later frames come at the new size.
-            size_ = cs;
-            const auto format = advancedColor_ ? wgd::DirectXPixelFormat::R16G16B16A16Float : wgd::DirectXPixelFormat::B8G8R8A8UIntNormalized;
-            pool_.Recreate(device_, format, kBuffers, size_);
-            Log(L"capture: monitor resized to %dx%d", size_.Width, size_.Height);
+        if (cs.Width == size_.Width && cs.Height == size_.Height) {
+            texture_ = CaptureFrameTexture(latest, cs);
+            if (texture_) {
+                frame_ = std::move(latest);
+                return texture_.get();
+            }
         }
-        frame_ = latest;
-        auto access = frame_.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
-        winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(texture_.put())));
-        return texture_.get();
+        // Return the old surface before requesting a frame of the new size.
+        std::exchange(latest, nullptr).Close();
+        const auto format = advancedColor_ ? wgd::DirectXPixelFormat::R16G16B16A16Float : wgd::DirectXPixelFormat::B8G8R8A8UIntNormalized;
+        pool_.Recreate(device_, format, kBuffers, cs);
+        size_ = cs;
+        Log(L"capture: monitor resized to %dx%d", size_.Width, size_.Height);
+        return nullptr;
     } catch (const winrt::hresult_error&) {
         if (latest)
             latest.Close();
@@ -427,18 +442,20 @@ void DuplicationCapture::SetPaused(bool paused)
 
 void DuplicationCapture::OnFailure(HRESULT hr)
 {
+    dup_ = nullptr;
     // A desktop transition can invalidate just the duplication interface. Allow one
-    // reopen per successful stream, then leave persistent failures to the session backoff.
-    state_ = hr == DXGI_ERROR_ACCESS_LOST && state_ == State::Streaming ? State::Reopen : State::Lost;
+    // reopen on a current adapter. Hot unplug can invalidate the entire factory.
+    MONITORINFO info{sizeof(info)};
+    const bool reopen = hr == DXGI_ERROR_ACCESS_LOST && state_ == State::Streaming && gpu_.factory->IsCurrent() && GetMonitorInfoW(monitor_, &info);
+    state_ = reopen ? State::Reopen : State::Lost;
 }
 
 ID3D11Texture2D* DuplicationCapture::Acquire()
 {
     Release();
-    if (paused_ || Lost() || !dup_)
+    if (paused_ || Lost())
         return nullptr;
     if (state_ == State::Reopen) {
-        dup_ = nullptr;
         HRESULT why = gpu_.device->GetDeviceRemovedReason();
         bool elsewhere = false;
         if (FAILED(why) || !Open(why, elsewhere)) {
@@ -447,6 +464,8 @@ ID3D11Texture2D* DuplicationCapture::Acquire()
             return nullptr;
         }
     }
+    if (!dup_)
+        return nullptr;
 
     DXGI_OUTDUPL_FRAME_INFO info{};
     winrt::com_ptr<IDXGIResource> resource;

@@ -59,6 +59,8 @@ add_library(atrium_core_lib STATIC
     shell/pipe_io.cpp
     shell/process_integrity.cpp
     shell/shell_icon.cpp
+    shell/icon_pack.cpp
+    shell/icon_pack_loader.cpp
     shell/task_launch.cpp
     shell/task_model.cpp
     shell/task_model_actions.cpp
@@ -66,9 +68,20 @@ add_library(atrium_core_lib STATIC
     shell/task_model_windows.cpp
     shell/app_processes.cpp
     shell/app_catalog.cpp
+    shell/clipboard_atrium.cpp
+    shell/clipboard_codec.cpp
+    shell/clipboard_history.cpp
+    shell/clipboard_store.cpp
+    shell/drag_out.cpp
+    shell/drop_target.cpp
+    shell/file_sizes.cpp
+    shell/recent_files.cpp
+    shell/shelf_store.cpp
     shell/system_search.cpp
     shell/system_search_scope.cpp
     shell/file_search.cpp
+    shell/wsl_snapshot.cpp
+    shell/wsl_search.cpp
     shell/quick_answer.cpp
     shell/system_settings.cpp
     shell/system_settings_index.cpp
@@ -87,6 +100,8 @@ add_library(atrium_core_lib STATIC
     shell/audio_devices.cpp
     shell/taskbar_audio.cpp
     shell/audio_meter.cpp
+    shell/music_pulse.cpp
+    shell/lyrics.cpp
     shell/media_app.cpp
     shell/media_players.cpp
     shell/media_session.cpp
@@ -95,6 +110,7 @@ add_library(atrium_core_lib STATIC
     shell/projection.cpp
     shell/quick_links.cpp
     shell/quick_toggles.cpp
+    shell/vpn.cpp
     shell/games.cpp
     shell/launchpad_categories.cpp
     shell/launchpad_order.cpp
@@ -146,6 +162,7 @@ add_library(atrium_core_lib STATIC
     ui/glass_menu.cpp
     ui/kit.cpp
     ui/menu_bar.cpp
+    ui/menu_bar_input.cpp
     ui/menu_bar_paint.cpp
     ui/ime_bubble.cpp
     ui/ime_bubble_model.cpp
@@ -156,16 +173,30 @@ add_library(atrium_core_lib STATIC
     ui/launchpad_categories_ui.cpp
     ui/launchpad_input.cpp
     ui/launchpad_drag.cpp
+    ui/desktop_lyrics.cpp
+    ui/immersive_light.cpp
+    ui/lyric_stage.cpp
     ui/now_playing_card.cpp
+    ui/sidebar.cpp
+    ui/sidebar_input.cpp
+    ui/sidebar_items.cpp
+    ui/sidebar_model.cpp
+    ui/sidebar_motion.cpp
+    ui/sidebar_paint.cpp
     ui/spotlight.cpp
     ui/spotlight_input.cpp
+    ui/spotlight_layout.cpp
     ui/spotlight_paint.cpp
+    ui/spotlight_results.cpp
+    ui/text_field.cpp
+    ui/text_selection.cpp
     ui/stage_host.cpp
     ui/stage_manager.cpp
     ui/stage_layout.cpp
     ui/stage_paint.cpp
     ui/stage_fade.cpp
     ui/stage_min_intercept.cpp
+    ui/stage_rules.cpp
     ui/stage_windows.cpp
     ui/window_snapshot.cpp
     shell/weather.cpp
@@ -184,6 +215,13 @@ add_library(atrium_core_lib STATIC
     shell/earbuds/earbuds_video.cpp
     shell/network_monitor.cpp
     shell/system_monitor.cpp
+    shell/gpu_engines.cpp
+    shell/program_info.cpp
+    shell/app_usage.cpp
+    shell/battery_info.cpp
+    ui/control_system.cpp
+    ui/control_studio.cpp
+    shell/studio_effects.cpp
     shell/logon_task.cpp
     ui/window_peek.cpp
     ui/window_preview.cpp
@@ -222,13 +260,14 @@ target_link_libraries(atrium_core_lib PUBLIC
     atrium_index
     windowsapp d3d11 dxgi dxguid dcomp d2d1 dwrite shcore user32 gdi32 shell32 ole32
     dwmapi version propsys shlwapi xmllite oleaut32 uuid imm32 powrprof wlanapi windowscodecs winhttp setupapi taskschd
-    iphlpapi pdh advapi32 comctl32 icu wbemuuid secur32 winsqlite3 bcrypt dxva2 wtsapi32 ws2_32)
+    iphlpapi pdh advapi32 comctl32 icu wbemuuid secur32 winsqlite3 bcrypt dxva2 wtsapi32 ws2_32 rasapi32 bthprops mfplat mf mfuuid delayimp)
 
 add_executable(atrium_core WIN32 main.cpp app_launch.cpp app_runtime.cpp app_bars.cpp app_menubar.cpp app_handlers.cpp core.rc core.manifest)
 # build/win-x64/<Config>/Atrium.exe
 set_target_properties(atrium_core PROPERTIES OUTPUT_NAME "Atrium" RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 # The interface face (D40) next to the exe, as in the package.
-set(ui_fonts MiSans-Medium.otf MiSans-Demibold.otf MiSans-Semibold.otf)
+set(ui_fonts MiSans-Medium.otf MiSans-Demibold.otf MiSans-Semibold.otf EBGaramond.ttf EBGaramond-OFL.txt
+    NotoSerifSC-SemiBold.otf NotoSerifSC-OFL.txt)
 list(TRANSFORM ui_fonts PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/../../assets/fonts/)
 add_custom_command(TARGET atrium_core POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:atrium_core>/Fonts
