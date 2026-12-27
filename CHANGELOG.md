@@ -6,7 +6,8 @@
 
 | 版本 | 状态 | 内容 |
 | --- | --- | --- |
-| `3.3.1` | 待发布 | 同步上游 v3.3.0（Spotlight / 多显示器 / 触控手势 / 控制中心重做 / HDR 修复）；入耳胶囊、外设小组件、性能优化、自更新源全部保留 |
+| `3.4.1` | 待发布 | 同步上游 v3.4.0（侧边栏 / Atrium 歌词 / 逐屏设置 / WSL 搜索 / 图标包 / 浮标通知 / 菜单栏网速与系统面板 / 控制中心 VPN）；蓝牙耳机、截图按钮、隐藏桌面、菜单栏标题、外设小组件、性能优化、自更新源全部保留 |
+| `3.3.1` | 未单独发布（并入 `3.4.1`） | 同步上游 v3.3.0（Spotlight / 多显示器 / 触控手势 / 控制中心重做 / HDR 修复）；内容随 `3.4.1` 一起发布 |
 | `3.2.1` | 已发布（2026-12-07） | 性能优化：AVX2 / LTO-data 编译选项、零分配栏位 diff、时钟缓存 |
 | `3.3.0` | **作废**（预发布） | 外设电量顶栏与桌面小组件；次版本号是本 fork 自行升的，不符合规则 |
 | `3.3.2` | **作废**（预发布） | DDC/CI 外接显示器亮度、CI 改造；同上 |
@@ -15,7 +16,41 @@
 
 `3.3.0` 与 `3.3.2` 的代码没有丢，已随 `3.2.2` 一起发布；两个 tag 与 Release 保留作为历史记录，但标记为预发布，不再作为版本依据，也不再是内置更新检查指向的「最新版」。
 
-## 3.3.1（同步上游 v3.3.0，待发布）
+## 3.4.1（同步上游 v3.4.0，待发布）
+
+### 上游同步
+
+合并上游 `wynter-yaxley/atrium-desktop` v3.4.0（`faf3d9e`，相对 v3.3.0 累计 207 个提交）：
+
+- **新功能**：侧边栏（剪贴板 / 最近打开 / 中转站，Ctrl+Alt+V 唤出）；Atrium 歌词（桌面逐字歌词、译文、流光 / 天际屏、沉浸模式、菜单栏歌词）；显示器逐块设置（任务栏、菜单栏、侧边栏、台前调度、小组件可按屏配置）；聚焦搜索支持 WSL；图标包（任务栏、开始菜单、启动台等全链路换图标）；同一应用取消窗口合并；浮标通知；菜单栏网速与系统面板；控制中心 VPN；设置中心可直接搜索选项。
+- **修复与清理**：见上游 v3.4.0 发布说明（HDR、玻璃渲染、多显示器、睡眠唤醒、输入法等大量修复）。
+
+### Fork 定制保留情况
+
+- **蓝牙耳机**：入耳胶囊、开盖卡片、面板、设置页预览、`WM_EARBUDS` / `WM_PREVIEW_EARBUDS` 全部保留；消息号顺延为 `WM_APP+35..37`，避让上游新占用的 32..34。
+- **截图按钮与截图可见模式**：`SetScreenshotVisible`、冻结采样、`#screenshot` 菜单项、`screenshotDwellMs`、`kScreenshotTimer` 保留。
+- **隐藏桌面与白名单**：`ApplyDesktopHiding`、`DesktopIconHider`、白名单 organizer 保留；Desktop 设置页索引改为 **22**（上游新增 Sidebar=20、App icons=21），`--page desktop` 与托盘 / Dock 跳转同步更新。
+- **菜单栏左侧标题**：`SetTitle`、`NormalizeMenuBarTitle` 保留，与上游新版 `MenuBar::Apply(..., visibility, appsRunningOnly)` 合并。
+- **外设电量**：桌面「外设电量」小组件、控制中心外设数据层保留；`WidgetKind::Peripherals` 继续复用蓝牙绘制。
+- **性能优化**：AVX2 / `/Gw` `/GF` `/Oi` 编译选项、`ClockCache`、后台图标工作线程与快速身份种子保留。
+- **自更新源**：3 处 URL 仍指向 `isgpt6/atrium-desktop`。
+- **设置窗口激活修复**：`ActivateExistingSettingsWindow(exe, page, widget, addFrom)` 合并上游页面 / 小组件直达参数；`CreateProcessW` 直启、`AllowSetForegroundWindow(ASFW_ANY)`、最小化恢复兜底保留。
+- **CI**：推送差异分档、`package_only`、并发取消、`release.yml` 先验 `ci-gate` 再打包且公开发布，全部保留。
+
+### 兼容性处理（合并冲突要点）
+
+- `kStacksKey` 改由上游 `shell/drop_paths.h` 提供，`bar.h` 删除重复定义。
+- 上游移除 `DesktopWidgets::onRight_`，同步删除过时的 `SetOnRight`。
+- `DesktopWidgets` 合并上游 `menuSamplesNetwork` / `OrganizerPins` / `SetMenuGpu` 与 fork 的 `SetPeripherals` / `SetWhitelist`。
+- `native/core/CMakeLists.txt` 合并新增链接库 `rasapi32 bthprops mfplat mf mfuuid delayimp` 与 `/DELAYLOAD` 行。
+- `widget_faces` / `widget_storage` 追加 `WeatherCalendar` 与 `Peripherals` 的绘制与存取分支。
+
+### 已知事项
+
+- `PrivilegeLifecycleTest.PipeAndMutexAcls` 在开发机（Windows 11 24H2）失败；该测试与 `process_integrity.cpp` 与上游逐字一致，疑为系统对命名管道自动附加 ACE 的行为，待 CI 复核。
+- 入耳胶囊、隐藏桌面白名单、截图模式等 fork 定制仍需在实机日常使用中观察；上游新功能（侧边栏、歌词、图标包、WSL 搜索等）待逐项体验确认。
+
+## 3.3.1（同步上游 v3.3.0，未单独发布，并入 3.4.1）
 
 ### 上游同步
 

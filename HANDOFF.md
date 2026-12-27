@@ -56,7 +56,8 @@ curl -s -x socks5h://127.0.0.1:10808 -H "Authorization: Bearer $TOKEN" \
 | --- | --- |
 | HEAD | `7685448`（2026-12-27：合并上游 v3.4.0 `faf3d9e` + 34 个冲突文件修复，本地 merge commit，**尚未 push**） |
 | 版本号 | `3.4.1`（上游 v3.4.0 → 本 fork 3.4.x；本地 ctest 892/893 通过，Settings publish 与 `LocalizationChecks` 通过；**尚未打 tag / 未发 Release**） |
-| 正式 Release | `v3.3.1`（`v3.4.1` 待确认后再推 tag；历史作废号 `v3.3.0`、`v3.3.2` 已标 pre-release，不再作为版本依据） |
+| 正式 Release | `v3.2.3`（当前最新非 pre-release；`3.3.1` 从未单独打 tag / 发布，其内容随 `3.4.1` 一起发布；`v3.4.1` 待 CI 绿后推 tag） |
+| 作废 Release | `v3.3.0`、`v3.3.2` —— 代码已并入 3.2.2，tag 与 Release 保留但**已标 pre-release**，不再作为版本依据 |
 | 历史正式版 | `v3.2.1`（性能优化）、`v3.2.2`、`v3.2.3`（EncoDeck 弹窗） |
 | 部署状态 | `D:\桌面美化\Atrium\` 已部署 3.4.1（Atrium.exe / AtriumIndexer.exe / Settings 3.4.1.0 + locales），2026-12-27 12:18 启动正常，设置窗口置前与 `--page desktop` 切换验证通过；部署前备份在 `D:\桌面美化\_backup_atrium_before_upstream_341\` |
 | CI | 尚未 push，`3.4.1` 的 CI 未触发；结论以推后的 GitHub Actions 为准 |
