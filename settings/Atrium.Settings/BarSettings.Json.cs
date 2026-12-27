@@ -452,7 +452,7 @@ internal sealed partial class BarSettings
         s.RemoteVisible = Flag("remoteVisible", f.RemoteVisible);
         s.RemoteAuto = o != null && !o.ContainsKey("remoteAuto") && (o.ContainsKey("rustDeskAuto") || o.ContainsKey("uuAuto"))
             ? Flag("rustDeskAuto", false) || Flag("uuAuto", false) : Flag("remoteAuto", f.RemoteAuto);
-        s.ScreenshotDwellMs = (int)Math.Clamp(Num("screenshotDwellMs", f.ScreenshotDwellMs), 3000, 60000);
+        s.ScreenshotDwellMs = (int)Math.Round(Math.Clamp(Num("screenshotDwellMs", f.ScreenshotDwellMs), 3000, 60000), MidpointRounding.AwayFromZero);
         s.PauseDuringGames = Flag("pauseDuringGames", f.PauseDuringGames);
         s.WinKeyStart = Flag("winKeyStart", f.WinKeyStart);
         s.WinNumbers = Flag("winNumbers", f.WinNumbers);
@@ -500,6 +500,10 @@ internal sealed partial class BarSettings
         s.MenuBarStyle = menuBarStyle is "dark" or "transparent" or "system" ? menuBarStyle : "light";
         s.MenuBarTitle = NormalizeMenuBarTitle(Str("menuBarTitle", f.MenuBarTitle));
         var menuBarItems = ReadStringArray(o, "menuBarItems", f.MenuBarItems);
+        // v3 added the screenshot camera to the menu bar; files saved before it list menuBarItems
+        // explicitly without it. Bring it in once when migrating; from v3 on removing it sticks.
+        bool preScreenshot = o?["version"] is JsonValue pv && pv.TryGetValue(out double pvd) && pvd < 3;
+        if (preScreenshot && o!.ContainsKey("menuBarItems") && !menuBarItems.Contains("screenshot")) menuBarItems.Add("screenshot");
         s.MenuBarItems = [.. MenuBarItemIds.Where(id => MenuBarFixedItemIds.Contains(id) || menuBarItems.Contains(id))];
         double rawButton = o?["controlButtonSize"] is JsonValue bv && bv.TryGetValue(out double bx) && double.IsFinite(bx) ? bx : f.ControlButtonSize;
         s.ControlButtonSize = (int)Math.Round(Math.Clamp(rawButton, 56, 72), MidpointRounding.AwayFromZero);

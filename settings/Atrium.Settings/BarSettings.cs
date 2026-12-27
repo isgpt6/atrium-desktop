@@ -17,7 +17,7 @@ internal sealed record GlassMaterial(string Preset, double Transparency, double 
 // Mirrors native/core/settings.h (same keys, ranges and presets). Lengths in DIP.
 internal sealed partial class BarSettings
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     // The surfaces' own materials in settings.json, by MaterialSurface (kMaterialKeys).
     public static readonly string?[] MaterialKeys = [null, "materialTaskbar", "materialStart", "materialLaunchpad", "materialSpotlight", "materialWidgets"];
@@ -133,10 +133,10 @@ internal sealed partial class BarSettings
     public static readonly string[] MenuBarItemIds =
     [
         "atrium", "settings", "files", "lyrics", "sysmon", "netspeed", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control",
-        "nowplaying", "clock",
+        "nowplaying", "screenshot", "clock",
     ];
     public static readonly string[] MenuBarDefaultItemIds =
-        ["atrium", "settings", "files", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control", "nowplaying", "clock"];
+        ["atrium", "settings", "files", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control", "nowplaying", "screenshot", "clock"];
     public static readonly string[] MenuBarFixedItemIds = ["weather", "bluetooth", "battery", "network"];
     public List<string> MenuBarItems { get; set; } = [.. MenuBarDefaultItemIds];
     public const int MaxMenuBarApps = 16;
