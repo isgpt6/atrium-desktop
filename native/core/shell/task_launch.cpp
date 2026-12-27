@@ -536,12 +536,12 @@ void RaiseTaskWindow(HWND h, HWND ui, UINT restoreMsg, const std::function<void(
     if (!isFront() && IsWindowVisible(target) && !IsIconic(target) && !IsHungAppWindow(target)) {
         // Minimizing and restoring is the taskbar click's own way to hand a window the foreground
         // when both SetForegroundWindow and SwitchToThisWindow were refused.
-        ShowWindow(target, SW_MINIMIZE);
+        ShowWindowAsync(target, SW_MINIMIZE);
         for (int i = 0; i < 20 && !IsIconic(target); ++i)
-            Sleep(10);
-        ShowWindow(target, SW_RESTORE);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        ShowWindowAsync(target, SW_RESTORE);
         for (int i = 0; i < 40 && !isFront(); ++i)
-            Sleep(10);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 

@@ -31,11 +31,21 @@ struct KindName {
     const wchar_t* name;
 };
 
-const KindName kKinds[] = {{WidgetKind::Clock, L"clock"},         {WidgetKind::Calendar, L"calendar"}, {WidgetKind::Battery, L"battery"},
-                           {WidgetKind::Digital, L"digital"},     {WidgetKind::System, L"system"},     {WidgetKind::Notes, L"notes"},
-                           {WidgetKind::Reminders, L"reminders"}, {WidgetKind::Photos, L"photos"},     {WidgetKind::Weather, L"weather"},
-                           {WidgetKind::Bluetooth, L"bluetooth"}, {WidgetKind::Network, L"network"},   {WidgetKind::Music, L"music"},
-                           {WidgetKind::DeskFiles, L"deskfiles"}, {WidgetKind::DeskApps, L"deskapps"}, {WidgetKind::WeatherCalendar, L"weathercalendar"},
+const KindName kKinds[] = {{WidgetKind::Clock, L"clock"},
+                           {WidgetKind::Calendar, L"calendar"},
+                           {WidgetKind::Battery, L"battery"},
+                           {WidgetKind::Digital, L"digital"},
+                           {WidgetKind::System, L"system"},
+                           {WidgetKind::Notes, L"notes"},
+                           {WidgetKind::Reminders, L"reminders"},
+                           {WidgetKind::Photos, L"photos"},
+                           {WidgetKind::Weather, L"weather"},
+                           {WidgetKind::Bluetooth, L"bluetooth"},
+                           {WidgetKind::Network, L"network"},
+                           {WidgetKind::Music, L"music"},
+                           {WidgetKind::DeskFiles, L"deskfiles"},
+                           {WidgetKind::DeskApps, L"deskapps"},
+                           {WidgetKind::WeatherCalendar, L"weathercalendar"},
                            {WidgetKind::Peripherals, L"peripherals"}};
 
 } // namespace

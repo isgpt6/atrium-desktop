@@ -168,8 +168,7 @@ std::optional<int> SettingsPageIndex(const wchar_t* page)
     static constexpr std::pair<std::wstring_view, int> kPages[] = {
         {L"material", 0}, {L"shape", 1},      {L"dock", 2},     {L"notify", 3},     {L"widgets", 4},  {L"stage", 5},  {L"displays", 6}, {L"system", 7},
         {L"design", 8},   {L"about", 9},      {L"start", 10},   {L"tray", 11},      {L"status", 12},  {L"clock", 13}, {L"ime", 14},     {L"nowplaying", 15},
-        {L"stacks", 16},  {L"launchpad", 17}, {L"menubar", 18}, {L"spotlight", 19}, {L"sidebar", 20}, {L"icons", 21},
-        {L"desktop", 22},
+        {L"stacks", 16},  {L"launchpad", 17}, {L"menubar", 18}, {L"spotlight", 19}, {L"sidebar", 20}, {L"icons", 21}, {L"desktop", 22},
     };
     const std::wstring_view id(page);
     for (const auto& [name, index] : kPages) {

@@ -136,7 +136,10 @@ internal sealed partial class BarSettings
         "nowplaying", "screenshot", "clock",
     ];
     public static readonly string[] MenuBarDefaultItemIds =
-        ["atrium", "settings", "files", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control", "nowplaying", "screenshot", "clock"];
+    [
+        "atrium", "settings", "files", "tray", "ime", "weather", "bluetooth",
+        "battery", "network", "spotlight", "control", "nowplaying", "screenshot", "clock",
+    ];
     public static readonly string[] MenuBarFixedItemIds = ["weather", "bluetooth", "battery", "network"];
     public List<string> MenuBarItems { get; set; } = [.. MenuBarDefaultItemIds];
     public const int MaxMenuBarApps = 16;

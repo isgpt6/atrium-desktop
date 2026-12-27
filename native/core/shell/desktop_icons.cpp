@@ -431,7 +431,7 @@ void DesktopIconHider::Apply(bool on)
         Log(L"desktop icons: no view to %s", on ? L"hide" : L"show");
         return;
     }
-    ShowWindow(listView, on ? SW_HIDE : SW_SHOW);
+    ShowWindowAsync(listView, on ? SW_HIDE : SW_SHOW);
     Log(L"desktop icons: window %s", on ? L"hidden" : L"shown");
 }
 

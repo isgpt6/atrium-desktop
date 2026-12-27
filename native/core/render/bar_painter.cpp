@@ -1042,8 +1042,7 @@ D2D1_RECT_F BarPainter::EarbudsPlate(const BarScene& scene) const
     const float bx = (plate.left + plate.right) / 2;
     const float grow = wave_.Scale(bx, std::max(1.f, plate.right - plate.left));
     const float shift = MapX(bx) - bx;
-    return D2D1::RectF(bx + grow * (plate.left + shift - bx), plate.top,
-                       bx + grow * (plate.right + shift - bx), plate.bottom);
+    return D2D1::RectF(bx + grow * (plate.left + shift - bx), plate.top, bx + grow * (plate.right + shift - bx), plate.bottom);
 }
 
 void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& scene, const D2D1_RECT_F& plate, float hover, float lift, D2D1_COLOR_F ink)
@@ -1120,8 +1119,7 @@ void BarPainter::DrawEarbudsCapsule(ID2D1DeviceContext2* d2d, const BarScene& sc
     const float hoverK = (1 + 0.03f * hover) * (1 + 0.04f * lift);
     const float up = 0.8f * s * hover + 1.2f * s * lift;
     const D2D1_POINT_2F contentAnchor(pill.rect.left + (pill.rect.right - pill.rect.left) / 2, pill.rect.bottom);
-    d2d->SetTransform(D2D1::Matrix3x2F::Scale(fit * hoverK, fit * hoverK, contentAnchor) *
-                      D2D1::Matrix3x2F::Translation(0, -up));
+    d2d->SetTransform(D2D1::Matrix3x2F::Scale(fit * hoverK, fit * hoverK, contentAnchor) * D2D1::Matrix3x2F::Translation(0, -up));
     const float alpha = open * cellFade;
     float x = x0;
 
