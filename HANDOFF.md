@@ -54,13 +54,14 @@ curl -s -x socks5h://127.0.0.1:10808 -H "Authorization: Bearer $TOKEN" \
 
 | 项 | 状态 |
 | --- | --- |
-| HEAD | `7685448`（2026-12-27：合并上游 v3.4.0 `faf3d9e` + 34 个冲突文件修复，本地 merge commit，**尚未 push**） |
-| 版本号 | `3.4.1`（上游 v3.4.0 → 本 fork 3.4.x；本地 ctest 892/893 通过，Settings publish 与 `LocalizationChecks` 通过；**尚未打 tag / 未发 Release**） |
-| 正式 Release | `v3.2.3`（当前最新非 pre-release；`3.3.1` 从未单独打 tag / 发布，其内容随 `3.4.1` 一起发布；`v3.4.1` 待 CI 绿后推 tag） |
-| 作废 Release | `v3.3.0`、`v3.3.2` —— 代码已并入 3.2.2，tag 与 Release 保留但**已标 pre-release**，不再作为版本依据 |
+| HEAD | `9ee5ad3`（2026-12-27：lint/tidy 清理完成，已推 origin/main 且 CI 全绿；下文 docs 提交仅更新记录） |
+| 版本号 | `3.4.1`（上游 v3.4.0 → 本 fork 3.4.x；ci-gate 绿，SettingsChecks 189 键 / 1133 差分、LocalizationChecks、893 原生测试全过） |
+| 正式 Release | `v3.4.1`（2026-12-27 发布，Latest，非 pre-release：`Atrium-3.4.1-win-x64.zip`、`Atrium-3.4.1-symbols-win-x64.zip`、`SHA256SUMS.txt`）；`3.3.1` 未单独发布，内容随 `3.4.1` 发布；`v3.3.0`/`v3.3.2` 标记 pre-release 作废 |
 | 历史正式版 | `v3.2.1`（性能优化）、`v3.2.2`、`v3.2.3`（EncoDeck 弹窗） |
-| 部署状态 | `D:\桌面美化\Atrium\` 已部署 3.4.1（Atrium.exe / AtriumIndexer.exe / Settings 3.4.1.0 + locales），2026-12-27 12:18 启动正常，设置窗口置前与 `--page desktop` 切换验证通过；部署前备份在 `D:\桌面美化\_backup_atrium_before_upstream_341\` |
-| CI | 尚未 push，`3.4.1` 的 CI 未触发；结论以推后的 GitHub Actions 为准 |
+| 部署状态 | `D:\桌面美化\Atrium\` 已部署 3.4.1 最终版（Atrium.exe / AtriumIndexer.exe / Settings 3.4.1+9ee5ad3 + locales），2026-12-27 14:37 启动正常，设置窗口可打开；部署前备份在 `D:\桌面美化\_backup_atrium_before_upstream_341\` |
+| CI | 2026-12-27 `ci-gate` 绿（build-and-test 893/893，lint 通过）；曾遇 `BarShutdownTest.SharedShutdownDeadline` 偶发计时抖动，重跑通过 |
+
+> 2026-12-27 收尾修复（使 CI 首次转绿）：补齐 7 个截图文案本地化键（zh-Hans/ru/tr）；schema 补 `menuBarTitle`/`hideDesktop`/`desktopWhitelist`/`screenshotDwellMs` 并把 `version` 升到 3、默认 `menuBarItems` 含 `screenshot`；C# `BarSettings.CurrentVersion` 同步为 3 并移植 pre-v3 的截屏迁移；`docs/SETTINGS-PROTOCOL.md` 补齐三键与相机条目；clang-format/行宽/tidy 清理（`ShowWindowAsync`、`sleep_for`、`std::numbers::pi_v`、`emplace_back`、拆分 `RaiseByMinimizeRestore`、删除未用的 `FindExistingSettingsWindow`）。发布包本地以 `verify-package.ps1 -SmokeStart` 预检通过。
 
 > `3.4.1` 合并要点：上游新功能（`WidgetKind::WeatherCalendar`、歌词、VPN、图标包、侧边栏 Sidebar=20 / 应用图标 App icons=21 设置页、`SetMenuGpu`/`menuSamplesNetwork`）全部吸收；fork 消息号顺延为 `WM_APP+35..37`（`WM_PERIPHERAL_BATTERIES`/`WM_EARBUDS`/`WM_PREVIEW_EARBUDS`，避让上游 32..34）；Desktop 设置页索引改为 **22**，`SettingsPageIndex` 与 `PageFromArgs` 同步；`kStacksKey` 改由上游 `drop_paths.h` 提供（`bar.h` 不再重复定义）；`DesktopWidgets::SetOnRight` 随上游移除 `onRight_` 删除。已知：`PrivilegeLifecycleTest.PipeAndMutexAcls` 本机失败，但该测试与 `process_integrity.cpp` 与上游逐字一致（疑为 Win11 24H2 命名管道 DACL 行为），非合并引入。
 
