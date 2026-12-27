@@ -54,13 +54,14 @@ curl -s -x socks5h://127.0.0.1:10808 -H "Authorization: Bearer $TOKEN" \
 
 | 项 | 状态 |
 | --- | --- |
-| HEAD | `25a2b8c`（2026-12-17：合并上游 v3.3.0 + 耳机胶囊入库 + 合并修复，已推 origin/main） |
-| 版本号 | `3.3.1`（上游 v3.3.0 → 本 fork 3.3.x；本地 699 单测全过，`LOCAL_VERIFY_OK`，**尚未打 tag / 未发 Release**） |
-| 正式 Release | `v3.2.3`（当前最新非 pre-release；`v3.3.1` 待用户确认后推 tag） |
-| 作废 Release | `v3.3.0`、`v3.3.2` —— 代码已并入 3.2.2，tag 与 Release 保留但**已标 pre-release**，不再作为版本依据 |
+| HEAD | `7685448`（2026-12-27：合并上游 v3.4.0 `faf3d9e` + 34 个冲突文件修复，本地 merge commit，**尚未 push**） |
+| 版本号 | `3.4.1`（上游 v3.4.0 → 本 fork 3.4.x；本地 ctest 892/893 通过，Settings publish 与 `LocalizationChecks` 通过；**尚未打 tag / 未发 Release**） |
+| 正式 Release | `v3.3.1`（`v3.4.1` 待确认后再推 tag；历史作废号 `v3.3.0`、`v3.3.2` 已标 pre-release，不再作为版本依据） |
 | 历史正式版 | `v3.2.1`（性能优化）、`v3.2.2`、`v3.2.3`（EncoDeck 弹窗） |
-| 部署状态 | `D:\桌面美化\Atrium\` 已部署 3.3.1（Atrium.exe 3.3.1 / AtriumIndexer.exe 3.3.1.4 / Settings 3.3.1.0），2026-12-17 启动运行正常；部署前全量备份在 `D:\桌面美化\_backup_atrium_pre330\`（507 文件 / 262.5 MB） |
-| CI | `build` 与 `codeql` 正在 `25a2b8c` 上运行（2026-12-17 14:34 触发）；结论以 GitHub Actions 为准 |
+| 部署状态 | `D:\桌面美化\Atrium\` 已部署 3.4.1（Atrium.exe / AtriumIndexer.exe / Settings 3.4.1.0 + locales），2026-12-27 12:18 启动正常，设置窗口置前与 `--page desktop` 切换验证通过；部署前备份在 `D:\桌面美化\_backup_atrium_before_upstream_341\` |
+| CI | 尚未 push，`3.4.1` 的 CI 未触发；结论以推后的 GitHub Actions 为准 |
+
+> `3.4.1` 合并要点：上游新功能（`WidgetKind::WeatherCalendar`、歌词、VPN、图标包、侧边栏 Sidebar=20 / 应用图标 App icons=21 设置页、`SetMenuGpu`/`menuSamplesNetwork`）全部吸收；fork 消息号顺延为 `WM_APP+35..37`（`WM_PERIPHERAL_BATTERIES`/`WM_EARBUDS`/`WM_PREVIEW_EARBUDS`，避让上游 32..34）；Desktop 设置页索引改为 **22**，`SettingsPageIndex` 与 `PageFromArgs` 同步；`kStacksKey` 改由上游 `drop_paths.h` 提供（`bar.h` 不再重复定义）；`DesktopWidgets::SetOnRight` 随上游移除 `onRight_` 删除。已知：`PrivilegeLifecycleTest.PipeAndMutexAcls` 本机失败，但该测试与 `process_integrity.cpp` 与上游逐字一致（疑为 Win11 24H2 命名管道 DACL 行为），非合并引入。
 
 > `v3.3.0` / `v3.3.2` 的来历：本 fork 早期自行升了次版本号，违反了"前两位跟上游"的规则。处置方式是**不重写历史**，把两个 Release 标 pre-release，把代码并进 `3.2.2`。**不要再删 tag 或改 tag 指向**，已发布的号只增不减。
 
@@ -72,7 +73,7 @@ curl -s -x socks5h://127.0.0.1:10808 -H "Authorization: Bearer $TOKEN" \
 2. **自更新源切换** — 3 处 URL 指向 `isgpt6/atrium-desktop`，不是上游。同步时务必核查（2026-12-17 已核查 ✓）。
 3. **外接显示器亮度（DDC/CI）** — **已退役**：上游 v3.3.0 原生提供每显示器亮度（「显示器」页，内置屏 WMI + 外接屏 DDC/CI），fork 的 `ddc_brightness` 平行实现于 2026-12-17 同步时删除，避免重复滑条与 I2C 争用。不要再恢复。
 4. **OPPO 蓝牙耳机模块** — §2.4。纯矢量绘制、`ATRIUM_EARBUDS_TRACE=1` 抓包、`ATRIUM_EARBUDS_DEMO=1` 假数据调试。机型常量已从真机抓包确认（降噪 `0` 关 / `5` 降噪 / `2` 通透），仅剩 `ParseWear` 一处 `stage0-air4pro:` 占位。2026-12-17 起：入耳胶囊已作为任务栏布局条目入库（`db566ba`），开盖卡片 / 胶囊 / 面板 / 设置页预览全套保留。
-5. **设置窗口前台激活修复（`220c51e`）** — 见 §8。2026-12-17 同步时并入上游新的 `ActivateExistingWindow`（AttachThreadInput 挂接保留在函数内）。
+5. **设置窗口前台激活修复（`220c51e`）** — 见 §8。2026-12-27 同步 v3.4.0 后合并为 `ActivateExistingSettingsWindow(exe, page, widget, addFrom)`：优先同 exe 窗口、其次任意 `Atrium.Settings.Window`，`AllowSetForegroundWindow(pid)` → `ActivateSettingsWindow`（BringWindowToTop/SetForegroundWindow/最小化恢复）→ `PostMessageW(kOpenPageMessage, pageIndex, WidgetTarget)`；冷启动走 `CreateProcessW` 直启（保留 `AllowSetForegroundWindow(ASFW_ANY)` 与 `--add-from/--widget` 参数）。
 6. **外设电量** — 数据层（`bluetooth_batteries` 融合 2.4 GHz HID，`hid_batteries`）保留；桌面「外设电量」小组件保留，但 `Peripherals`  kind 现在直接用上游 `PaintBluetooth` 的面绘制（与蓝牙小组件同一视觉），设置画廊的独立「外设」预览已删（`fe129d6`）；控制中心的外设顶栏随 v3.3.0 重做退役（上游蓝牙页原生显示电量）。
 7. **菜单栏截图按钮（`291b55f`）** — 菜单栏右侧新增相机条目，点击后让 Atrium 短暂出现在截图/录屏里（几秒后自动恢复隐藏）。**背景**：Atrium 用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 把自己排除出截图，DXGI Desktop Duplication 不可用（`0x887A0002`，混合显卡独显直连的 DXGI 枚举怪象）时会回退到 Windows.Graphics.Capture，导致所有截图工具都看不到 Atrium。**实现**：新增运行时「截图模式」`SetScreenshotVisible`（`render/capture.h/.cpp`），与既有 `debugCapturable` 做「或」；经 `CaptureSourceChanged` 会话重建触发 `ShowOwnWindowsToCapture` 强制窗口可见 + 玻璃背景 `freeze`（避免采样自己）；菜单栏 `#screenshot` 条目（`Icon::Camera`）+ `onScreenshot` 回调 → 进截图模式 → 唤起 `ms-screenclip:` → `kScreenshotTimer` 到期 `EndScreenshot`。**时长**：`screenshotDwellMs` 设置项（默认 10s，clamp 3–60s），设置页 System 下拉（5/10/15/30s）。**迁移**：`kVersion` 2→3，pre-3 的 settings.json 因 `menuBarItems` 显式列出条目而缺 `screenshot`，读取时一次性补入（用户之后删了则保持删除）。**同步冲突点**：上游 `90ffb5b`、`7dc8f41`、`cf93578` 也改了 `capture.cpp`/`bar_render.cpp` 附近，merge 时这两处有小范围冲突，需手动核对「截图模式」的 `freeze` 与 `CaptureSourceChanged` 逻辑是否仍成立。
 8. **隐藏桌面（`032faeb`）** — `hideDesktop` 开关隐藏桌面图标窗口（`SysListView32`），白名单 `desktopWhitelist` 里的项目由专用 organizer 保持可见；图标位置原样不动，关闭或退出 Atrium 即恢复。另附带一个前台窗口修复（taskbar 点击在 `SetForegroundWindow`/`SwitchToThisWindow` 都被拒时回退到 minimize-then-restore）。
