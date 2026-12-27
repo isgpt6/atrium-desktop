@@ -480,6 +480,20 @@ void RestoreOffscreenWindowIfNeeded(HWND h)
         ShowWindowAsync(h, SW_RESTORE);
 }
 
+// Minimizing and restoring is the taskbar click's own way to hand a window the foreground when both
+// SetForegroundWindow and SwitchToThisWindow were refused.
+void RaiseByMinimizeRestore(HWND target, const std::function<bool()>& isFront)
+{
+    if (!IsWindowVisible(target) || IsIconic(target) || IsHungAppWindow(target))
+        return;
+    ShowWindowAsync(target, SW_MINIMIZE);
+    for (int i = 0; i < 20 && !IsIconic(target); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    ShowWindowAsync(target, SW_RESTORE);
+    for (int i = 0; i < 40 && !isFront(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+}
+
 } // namespace
 
 void RaiseTaskWindow(HWND h, HWND ui, UINT restoreMsg, const std::function<void(HWND)>& deferActivate, const std::function<bool(HWND)>& isPending)
@@ -533,16 +547,8 @@ void RaiseTaskWindow(HWND h, HWND ui, UINT restoreMsg, const std::function<void(
     }
     if (IsWindowVisible(target))
         SwitchToThisWindow(target, TRUE);
-    if (!isFront() && IsWindowVisible(target) && !IsIconic(target) && !IsHungAppWindow(target)) {
-        // Minimizing and restoring is the taskbar click's own way to hand a window the foreground
-        // when both SetForegroundWindow and SwitchToThisWindow were refused.
-        ShowWindowAsync(target, SW_MINIMIZE);
-        for (int i = 0; i < 20 && !IsIconic(target); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        ShowWindowAsync(target, SW_RESTORE);
-        for (int i = 0; i < 40 && !isFront(); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    if (!isFront())
+        RaiseByMinimizeRestore(target, isFront);
 }
 
 } // namespace atrium::detail

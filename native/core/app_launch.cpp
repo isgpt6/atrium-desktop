@@ -119,22 +119,6 @@ bool QuitOtherInstance(HWND other, DWORD timeoutMs, const std::wstring& expected
     return exited;
 }
 
-// The settings window while one is open (packaged with the marker property: App.xaml.cs SetProp).
-HWND FindExistingSettingsWindow()
-{
-    HWND found = nullptr;
-    EnumWindows(
-        [](HWND window, LPARAM param) -> BOOL {
-            if (GetPropW(window, L"Atrium.Settings.Window") != nullptr) {
-                *reinterpret_cast<HWND*>(param) = window;
-                return FALSE;
-            }
-            return TRUE;
-        },
-        reinterpret_cast<LPARAM>(&found));
-    return found;
-}
-
 // Brings the settings window forward from this (foreground-entitled) process: raise and activate first,
 // and if Windows still keeps it behind, minimize and restore as a taskbar click does, which always hands
 // it the foreground.

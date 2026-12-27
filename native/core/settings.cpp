@@ -1002,7 +1002,7 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
     // once, when migrating those older files; from v3 onward a user who removes it keeps it removed.
     bool preScreenshot = o.HasKey(L"version") && o.GetNamedValue(L"version").ValueType() == json::JsonValueType::Number && o.GetNamedNumber(L"version") < 3;
     if (preScreenshot && o.HasKey(L"menuBarItems") && std::ranges::find(s.menuBarItems, L"screenshot") == s.menuBarItems.end())
-        s.menuBarItems.push_back(L"screenshot");
+        s.menuBarItems.emplace_back(L"screenshot");
     if (o.HasKey(L"controlButtonSize") && o.GetNamedValue(L"controlButtonSize").ValueType() == json::JsonValueType::Number) {
         const double raw = o.GetNamedNumber(L"controlButtonSize");
         if (raw == raw)

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace atrium {
 
@@ -253,7 +254,7 @@ void BarExtrasPainter::DrawEarbuds(ID2D1DeviceContext2* d2d, D2D1_RECT_F r, ID2D
         if (FAILED(factory->CreateRoundedRectangleGeometry(
                 D2D1::RoundedRect(D2D1::RectF(mx - len / 2 - half, my - half, mx + len / 2 + half, my + half), half, half), stem.put())))
             return;
-        const D2D1_MATRIX_3X2_F turn = D2D1::Matrix3x2F::Rotation(std::atan2(b.y - a.y, b.x - a.x) * 180.f / 3.14159265f, D2D1::Point2F(mx, my));
+        const D2D1_MATRIX_3X2_F turn = D2D1::Matrix3x2F::Rotation(std::atan2(b.y - a.y, b.x - a.x) * 180.f / std::numbers::pi_v<float>, D2D1::Point2F(mx, my));
 
         // The hairline where the tip meets the head: the tip reads as a part of its own.
         const D2D1_POINT_2F c0 = at(9.1f, 6.7f), c1 = at(9.1f, 10.3f);
